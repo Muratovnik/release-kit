@@ -1,0 +1,27 @@
+description = """
+relkit --version --json writes one envelope for the command ["version"] with a null
+root and the pinned engine versions under data.engines, and the summary line on
+standard error. It needs no relkit.toml and reads no engine."""
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"README.md" = "# Example\n"
+
+[run]
+args = ["--version", "--json"]
+
+[expect]
+exit = 0
+stderr = ["relkit version: pass (exit 0, "]
+json = """
+{
+  "tool_version": "${any}",
+  "command": ["version"],
+  "root": null,
+  "data": {"engines": {"betterleaks": "1.8.1", "lychee": "0.24.2", "git-cliff": "2.14.1"}},
+  "errors": [],
+  "warnings": [],
+  "next_action": null
+}
+"""

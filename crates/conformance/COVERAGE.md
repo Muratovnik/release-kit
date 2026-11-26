@@ -39,7 +39,7 @@ also touches them.
 | `--require-overlay` | withdrawn | — (overlay is withdrawn) |
 | `exposure` | withdrawn | — (a subset of `audit`) |
 | `overlay` | withdrawn | — |
-| `--version` | later slice | — |
+| `--version`, as text and under `--json` | port | `version-names-the-engine-pins`, `version-json-lists-the-engine-pins` |
 | bad usage under `--json` | port | `audit-usage-error-json` |
 
 ## `relkit.toml` keys (`[exposure]`)

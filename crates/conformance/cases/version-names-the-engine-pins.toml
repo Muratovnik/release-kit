@@ -1,0 +1,20 @@
+description = """
+relkit --version prints the release-kit version and the pinned Betterleaks and Lychee
+versions on one line, then the summary line, both on standard output. It needs no
+relkit.toml and reads no engine."""
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"README.md" = "# Example\n"
+
+[run]
+args = ["--version"]
+
+[expect]
+exit = 0
+stdout = [
+  "release-kit ",
+  " (Betterleaks 1.8.1, Lychee 0.24.2)",
+  "relkit version: pass (exit 0, ",
+]
