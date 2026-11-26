@@ -63,6 +63,15 @@ security, and it costs the reader a concrete reference in exchange for nothing.
   agree and the updater refuses changed artifacts under the same version. Never replace an
   already-published release asset with different bytes, including packaged docs.
 
+## Python implementation freeze
+
+The tool is being ported to Rust. From release 0.37.0 until the Python implementation
+under `src/releasekit` is removed, that implementation takes fixes only: no new
+command, flag, finding kind, `relkit.toml` key or JSON field. New capability goes into
+the Rust implementation. A Python fix still needs a test that fails without it, and
+that test drives the `relkit` command line and checks its exit code, `--json` output
+or stderr, so the Rust port can carry the same case.
+
 ## Service-file ownership
 
 - Keep service files, scratch space, diagnostics and backups inside the owning
