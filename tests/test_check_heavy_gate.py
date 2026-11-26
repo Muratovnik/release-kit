@@ -69,7 +69,7 @@ class CheckHeavyGateTests(unittest.TestCase):
             return []
         return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
-    def check(self, *other_gates):
+    def check(self, *other_gates, argv=()):
         """Run `check.main` with the stand-in runner as the test suite and this PATH."""
         tests = str(self.runner)
         output = io.StringIO()
@@ -80,7 +80,7 @@ class CheckHeavyGateTests(unittest.TestCase):
             patch.dict(os.environ, {"PATH": path}),
             contextlib.redirect_stdout(output),
         ):
-            code = check.main()
+            code = check.main(argv)
         return code, output.getvalue()
 
     def test_without_a_gate_the_suite_runs_directly_with_the_runners_default(self):
@@ -212,6 +212,34 @@ class CheckHeavyGateTests(unittest.TestCase):
                 added = check.conformance(environment)
                 self.assertEqual(str(expected), added[check.UNDER_TEST])
                 self.assertEqual(sys.executable, added[check.UNDER_TEST_PYTHON])
+                self.assertEqual("reference", added[check.LEDGER])
+
+    def test_the_second_suite_run_tests_the_built_rust_relkit_with_its_ledger(self):
+        name = "relkit.exe" if sys.platform == "win32" else "relkit"
+        environment = {"CARGO_TARGET_DIR": "build/rust", "KEPT": "1"}
+        rust = check.gate_environment(check.RUST_SUITE, environment)
+        self.assertEqual(str(ROOT / "build" / "rust" / "debug" / name), rust[check.UNDER_TEST])
+        self.assertEqual("rust", rust[check.LEDGER])
+        self.assertEqual("1", rust["KEPT"])
+        reference = check.gate_environment([check.CARGO, "test", check.CARGO_JOBS], environment)
+        self.assertEqual("reference", reference[check.LEDGER])
+        self.assertEqual(environment, check.gate_environment([check.CARGO, "fmt"], environment))
+        # The binary is built before the run that tests it.
+        self.assertLess(check.GATES.index(check.RUST_BUILD), check.GATES.index(check.RUST_SUITE))
+
+    def test_rust_mode_runs_every_cargo_gate_and_nothing_else(self):
+        self.assertEqual(check.GATES, check.selected(rust_only=False))
+        rust = check.selected(rust_only=True)
+        self.assertEqual([gate for gate in check.GATES if gate[:1] == [check.CARGO]], list(rust))
+        self.assertEqual(["fmt", "clippy", "test", "build", "test"], [gate[1] for gate in rust])
+        self.assertIn(check.RUST_SUITE, rust)
+        # From the command line: the unittest suite does not start.
+        code, output = self.check(argv=["--rust"])
+        self.assertEqual(0, code, output)
+        self.assertEqual([], self.calls("runner"))
+        code, output = self.check()
+        self.assertEqual(0, code, output)
+        self.assertEqual(1, len(self.calls("runner")))
 
     def test_the_rules_file_declares_the_kind_check_runs_cargo_as(self):
         rules = tomllib.loads((ROOT / ".heavy-gate.toml").read_text(encoding="utf-8"))
@@ -219,7 +247,7 @@ class CheckHeavyGateTests(unittest.TestCase):
         self.assertLessEqual(kind["workers"]["min"], check.CARGO_WANT)
         self.assertGreaterEqual(kind["workers"]["max"], check.CARGO_WANT)
         heavy = [" ".join(gate[:2]) for gate in check.GATES if check.CARGO_JOBS in gate]
-        self.assertEqual(["cargo clippy", "cargo test"], heavy)
+        self.assertEqual(["cargo clippy", "cargo test", "cargo build", "cargo test"], heavy)
         for prefix in heavy:
             self.assertIn(prefix, kind["commands"])
         self.assertEqual(check.CARGO_JOBS, kind["suggest"])

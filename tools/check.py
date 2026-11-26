@@ -18,17 +18,25 @@ Without the gate, on any system, the suite runs directly with the runner's defau
 The Rust workspace's gates follow: `cargo fmt --check`, `cargo clippy` with warnings
 denied and `cargo test`, whose conformance suite runs this source tree's Python
 reference (`relkit-reference`, with the interpreter running this check) as the relkit
-under test. Clippy and the tests go through the gate as the kind `cargo`, with K as
-cargo's `--jobs`. A machine without `cargo` fails the check: it is a requirement.
+under test with the reference's ledger. Then `relkit`, the Rust implementation, is
+built and the conformance cases run a second time against it with the Rust ledger,
+which lists the cases it does not meet yet. Clippy, the build and the tests go through
+the gate as the kind `cargo`, with K as cargo's `--jobs`. A machine without `cargo`
+fails the check: it is a requirement. Each gate reports how long it took.
+
+`--rust` runs only the Rust gates, for a change that touches no Python: the unittest
+suite and Ruff are skipped, the conformance runs against both implementations are not.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import shutil
 import sys
 import tempfile
+import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -43,6 +51,11 @@ TESTS = "tools/parallel_tests.py"
 CARGO = "cargo"
 #: Where the gate puts the K it grants; a cargo gate without the gate drops the word.
 CARGO_JOBS = "--jobs={k}"
+#: The conformance cases against the Rust implementation, after it is built. The run
+#: selects the whole workspace, as `cargo test` does, so Cargo resolves the same
+#: dependency features and reuses that build instead of compiling the suite again.
+RUST_BUILD = [CARGO, "build", "-p", "relkit", "--bin", "relkit", CARGO_JOBS]
+RUST_SUITE = [CARGO, "test", "--workspace", "--test", "cases", CARGO_JOBS]
 GATES = (
     # Same discovery, same tests, spread over processes; see tools/parallel_tests.py.
     [TESTS],
@@ -51,6 +64,8 @@ GATES = (
     [CARGO, "fmt", "--check"],
     [CARGO, "clippy", "--all-targets", CARGO_JOBS, "--", "-D", "warnings"],
     [CARGO, "test", CARGO_JOBS],
+    RUST_BUILD,
+    RUST_SUITE,
 )
 #: The file beside the gate's entry points that names how to start it without a shell.
 HEAVY_GATE_ENTRY = "heavy-gate.json"
@@ -65,6 +80,8 @@ HEAVY_GATE_NO_ROOM = 75
 #: The conformance suite's executable under test, and the Python the reference shim runs.
 UNDER_TEST = "RELKIT_UNDER_TEST"
 UNDER_TEST_PYTHON = "RELKIT_UNDER_TEST_PYTHON"
+#: The ledger, in `crates/conformance/ledgers/`, of what an implementation does not meet.
+LEDGER = "RELKIT_CONFORMANCE_LEDGER"
 
 
 def temporary_directory() -> str:
@@ -165,20 +182,55 @@ def command(arguments: Sequence[str], environment: Mapping[str, str]) -> list[st
     ]
 
 
+def built(environment: Mapping[str, str], name: str) -> Path:
+    """The debug executable `name` in the target directory `CARGO_TARGET_DIR` names
+    (relative to this root) or `target/`."""
+    target = Path(environment.get("CARGO_TARGET_DIR") or "target")
+    executable = f"{name}.exe" if sys.platform == "win32" else name
+    return (target if target.is_absolute() else ROOT / target) / "debug" / executable
+
+
 def conformance(environment: Mapping[str, str]) -> dict[str, str]:
     """What `cargo test` adds: the Python reference as the conformance suite's relkit.
 
-    `cargo test` builds the shim before the suite starts, in the target directory
-    `CARGO_TARGET_DIR` names (relative to this root) or `target/`. The reference runs
-    under the interpreter running this check, so a result names one Python.
+    `cargo test` builds the shim before the suite starts. The reference runs under the
+    interpreter running this check, so a result names one Python.
     """
-    target = Path(environment.get("CARGO_TARGET_DIR") or "target")
-    executable = "relkit-reference.exe" if sys.platform == "win32" else "relkit-reference"
-    shim = (target if target.is_absolute() else ROOT / target) / "debug" / executable
-    return {UNDER_TEST: str(shim), UNDER_TEST_PYTHON: sys.executable}
+    return {
+        UNDER_TEST: str(built(environment, "relkit-reference")),
+        UNDER_TEST_PYTHON: sys.executable,
+        LEDGER: "reference",
+    }
 
 
-def main() -> int:
+def rust_conformance(environment: Mapping[str, str]) -> dict[str, str]:
+    """What the second suite run adds: the built Rust `relkit` and its ledger."""
+    return {UNDER_TEST: str(built(environment, "relkit")), LEDGER: "rust"}
+
+
+def gate_environment(arguments: Sequence[str], environment: Mapping[str, str]) -> dict[str, str]:
+    """The environment one gate runs with: a conformance run names its relkit and ledger."""
+    if list(arguments) == RUST_SUITE:
+        return {**environment, **rust_conformance(environment)}
+    if list(arguments[:2]) == [CARGO, "test"]:
+        return {**environment, **conformance(environment)}
+    return dict(environment)
+
+
+def selected(rust_only: bool) -> tuple[list[str], ...]:
+    """The gates a run executes: all of them, or with `--rust` only cargo's."""
+    return tuple(gate for gate in GATES if not rust_only or gate[:1] == [CARGO])
+
+
+def main(argv: Sequence[str] = ()) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], allow_abbrev=False)
+    parser.add_argument(
+        "--rust",
+        action="store_true",
+        help="run only the Rust gates, for a change that touches no Python",
+    )
+    options = parser.parse_args(list(argv))
+    gates = selected(options.rust)
     scratch = temporary_directory()
     if scratch != tempfile.gettempdir():
         print(f"check: temp directory canonicalized to {scratch}", flush=True)
@@ -191,14 +243,14 @@ def main() -> int:
         "TEMP": scratch,
         "TMP": scratch,
     }
-    if any(arguments[:1] == [CARGO] for arguments in GATES) and cargo(environment) is None:
+    if any(arguments[:1] == [CARGO] for arguments in gates) and cargo(environment) is None:
         print(
             "check: cargo is not on PATH. The Rust gates are part of this check: install "
             "rustup, which reads the toolchain rust-toolchain.toml pins, and run again",
             flush=True,
         )
         return 1
-    for arguments in GATES:
+    for arguments in gates:
         argv = command(arguments, environment)
         gated = argv != direct(arguments, environment)
         kind = CARGO_KIND if arguments[:1] == [CARGO] else HEAVY_GATE_KIND
@@ -206,15 +258,19 @@ def main() -> int:
         program = CARGO if arguments[:1] == [CARGO] else "python"
         words = arguments[1:] if arguments[:1] == [CARGO] else arguments
         print(f"check: {program} {' '.join(words)}{through}", flush=True)
+        started = time.monotonic()
         # Relay cancellation so a nested cleanup failure reaches the check owner.
         completed = processes.run(
             argv,
             cwd=ROOT,
-            env={**environment, **conformance(environment)}
-            if arguments[:2] == [CARGO, "test"]
-            else environment,
+            env=gate_environment(arguments, environment),
             check=False,
             timeout=GATE_TIMEOUT_SECONDS,
+        )
+        print(
+            f"check: {program} {' '.join(words)}: exit {completed.returncode} after "
+            f"{time.monotonic() - started:.1f}s",
+            flush=True,
         )
         if completed.returncode == HEAVY_GATE_NO_ROOM and gated:
             print(
@@ -228,4 +284,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))

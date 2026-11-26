@@ -94,9 +94,18 @@ python tools/check.py
 It runs stdlib unittest discovery, Ruff lint and Ruff format checks with the exact
 source import path and a canonical temporary directory. This matters on hosts
 where the system temporary path contains a link. It then runs the Rust workspace's
-gates: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and
-`cargo test`. The toolchain is pinned in `rust-toolchain.toml`; a machine without
-`cargo` fails the check.
+gates: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
+`cargo test`, the build of the Rust `relkit` (`crates/relkit`) and a second run of
+the conformance cases against that build. The toolchain is pinned in
+`rust-toolchain.toml`; a machine without `cargo` fails the check. Each gate reports
+how long it took.
+
+For a change that touches no Python, run only the Rust gates; they skip the
+unittest suite and Ruff, not the conformance runs against both implementations:
+
+```text
+python tools/check.py --rust
+```
 
 `cargo test` includes the black-box conformance suite in `crates/conformance`, the
 specification any `relkit` implementation must meet. Each file in
@@ -114,6 +123,20 @@ set, run the suite alone, or the cases whose names contain a word, with:
 ```text
 cargo test -p conformance --test cases -- push
 ```
+
+The cases describe the contract, not one implementation. What an implementation does
+not meet is listed in its ledger in `crates/conformance/ledgers/`, which
+`RELKIT_CONFORMANCE_LEDGER` selects by name: `rust.toml` lists under `[pending]` the
+cases the Rust implementation does not meet yet, each with the surface it needs, and
+`reference.toml` lists under `[differs]` the cases the reference meets differently by
+design, each with its record in `crates/conformance/DIFFERENCES.md`. Without the
+variable the suite is strict. Every case still runs: a listed case passes while its
+result differs and fails once it is met, until it is removed from the ledger; a ledger
+naming an unknown case or record fails every case, and a harness error (no executable,
+a fixture that cannot be built, a missing engine archive, an invalid case) is never
+absorbed. `tools/check.py` runs the reference with `reference` and the built Rust
+`relkit` with `rust`. When the Rust implementation meets a case, remove the case from
+`rust.toml` in the same change.
 
 Discovery is the stdlib's, but the tests run across processes through
 `tools/parallel_tests.py`, because the suite is dominated by integration tests that
