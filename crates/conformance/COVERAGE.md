@@ -5,6 +5,9 @@ must meet and a gap is visible. One row per surface item: a command or flag, a
 `relkit.toml` key, an owner-policy file or setting, a finding kind or a behaviour the
 documentation promises. A case file may cover several rows.
 
+Where the Rust implementation is meant to differ from the Python reference,
+[DIFFERENCES.md](DIFFERENCES.md) records the difference and its approval.
+
 Status:
 
 - **port**: carried into any new implementation as it is; the cases specify it.

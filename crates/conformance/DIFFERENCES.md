@@ -1,0 +1,71 @@
+# Intended differences from the Python reference
+
+The Rust implementation of `relkit` must reach the verdicts of the Python reference,
+release 0.37.0. A verdict may differ only where an entry below records the difference,
+and every entry is approved by the maintainer. The Rust implementation is not written
+yet, so each entry describes its intended behaviour.
+
+Each entry has a stable id, used as its anchor: an entry is never renumbered, and the id
+of a removed entry is not reused.
+
+## <a id="d1"></a>D1. Windows system proxy
+
+**What differs.** The Rust implementation takes a proxy only from the environment
+variables (`HTTPS_PROXY` and its relatives). On Windows, Python's `urllib` also reads
+the manual system proxy from the registry (`ProxyEnable`, `ProxyServer`,
+`ProxyOverride`); the Rust implementation does not. Behind a proxy set only there, its
+engine download fails, and the error suggests setting `HTTPS_PROXY`.
+
+**Why.** The environment variables are the proxy setting every platform shares; the
+registry lookup is Windows-only behaviour of Python's standard library. Only the engine
+download is affected, and an operator can also provision the engines without a download
+(`RELKIT_CACHE_DIR`, `RELKIT_BETTERLEAKS`, `RELKIT_LYCHEE`).
+
+Approved by the maintainer on 2026-11-26.
+
+## <a id="d2"></a>D2. Owner pattern syntax
+
+**What differs.** The expressions of `[[patterns]]` in `.publication-owner.toml` use the
+syntax of the Rust `regex` crate. Look-around, backreferences, atomic groups and
+conditionals are refused when the policy loads: the audit exits 2 and names the
+pattern, as it refuses an invalid expression today
+(`audit-invalid-owner-pattern-is-refused`). Python's `re` accepts them. Two
+consequences of the same syntax: the flag `(?a)` is not accepted, and `$` matches only
+at the end of the text, where in Python it also matches before a final newline.
+
+**Why.** Matching time is linear in the length of the text, so no owner pattern can stall
+an audit: there is no backtracking limit to reach and no refusal while scanning. Python's
+`re` backtracks, and a pattern's matching time can grow exponentially with the text.
+
+Approved by the maintainer on 2026-11-26.
+
+## <a id="d3"></a>D3. Character classes
+
+**What differs.** `\w`, `\b`, `\d`, `\s` and case-insensitive matching in owner patterns
+follow the `regex` crate, which uses the Unicode definitions of UTS #18. The known
+differences from Python:
+
+- Python's `\w` matches "other number" characters (category No, such as `²` and `½`);
+  the crate's does not.
+- The crate's `\w` matches combining marks (Mn, Mc, Me), connector punctuation and some
+  symbol and format characters; Python's does not.
+- `\s` matches U+001C to U+001F only in Python.
+- `(?i)[a-z]` matches U+0130 and U+0131 only in Python.
+- `\b` inherits the differences of `\w`.
+
+**Why.** These are the classes of the expression engine chosen in [D2](#d2); matching
+Python's would mean a second definition of each class beside the engine's own.
+
+Approved by the maintainer on 2026-11-26.
+
+## <a id="d4"></a>D4. Unicode versions
+
+**What differs.** NFKC normalisation, full case folding and the format category (Cf) come
+from ICU4X data, Unicode 18.0. The classes of owner patterns come from `regex-syntax`,
+Unicode 16.0. The reference runs on Python 3.15.2, Unicode 17.0. Results differ only for
+characters added in Unicode 17.0 and 18.0.
+
+**Why.** Each library carries its own Unicode tables, and the Rust implementation uses
+them as shipped.
+
+Approved by the maintainer on 2026-11-26.
