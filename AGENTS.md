@@ -107,7 +107,8 @@ fails, never skips, without it. `tools/check.py` names the Python reference shim
 `relkit-reference` (built by the same `cargo test`, running this source tree under the
 check's interpreter). Cases that provision an engine from a local source copy the
 official archives from `RELKIT_CONFORMANCE_ENGINES`, else `RELKIT_CACHE_DIR`, else
-`.cache/release-kit/`; a missing archive fails those cases. With `RELKIT_UNDER_TEST`
+`.cache/release-kit/`; a missing archive fails those cases, and
+`python tools/provision_engines.py` provisions them. With `RELKIT_UNDER_TEST`
 set, run the suite alone, or the cases whose names contain a word, with:
 
 ```text

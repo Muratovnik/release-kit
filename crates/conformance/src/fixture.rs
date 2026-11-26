@@ -228,8 +228,9 @@ impl Scratch {
         if copied == 0 {
             return Err(format!(
                 "no {name} {version} archive in {}: this case needs the official archives. \
-                 Point {ENGINE_SOURCE} at a directory laid out as relkit's engine cache, or \
-                 provision the pinned engines into the cache relkit uses for this repository",
+                 Run `python tools/provision_engines.py` to provision the pinned engines \
+                 into the cache relkit uses for this repository, or point {ENGINE_SOURCE} \
+                 at a directory laid out as relkit's engine cache",
                 source.display()
             ));
         }

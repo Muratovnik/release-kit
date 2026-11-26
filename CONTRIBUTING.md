@@ -48,7 +48,9 @@ For CLI development, run `python tools/check.py`. It runs stdlib tests, Ruff lin
 and format checks with a canonical temporary path, important on macOS, then
 `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`,
 which includes the black-box conformance suite against the Python reference (see
-AGENTS.md). Without `cargo` the check fails.
+AGENTS.md). Without `cargo` the check fails. The suite's engine cases need the
+official engine archives: run `python tools/provision_engines.py` once per checkout or
+cache (it downloads and verifies them; a verified cache is reused).
 On a machine with a heavy-process gate (`heavy-gate.json` on PATH, protocol 1), the
 tests run through it as the `tests` kind of `.heavy-gate.toml`, and `cargo clippy` and
 `cargo test` as the `cargo` kind, with the worker count it grants; when it has no room

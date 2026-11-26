@@ -23,4 +23,6 @@ jobs:
         with:
           python-version: "3.11"
       - run: python -m pip install --disable-pip-version-check --requirement requirements-dev.txt uv
+      # The conformance suite's engine cases need the official archives.
+      - run: python tools/provision_engines.py
       - run: python tools/check_distribution.py
