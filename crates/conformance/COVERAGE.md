@@ -1,0 +1,122 @@
+# Conformance coverage: surface → cases
+
+Which public surface of `relkit` the cases in `cases/` specify, so a port knows what it
+must meet and a gap is visible. One row per surface item: a command or flag, a
+`relkit.toml` key, an owner-policy file or setting, a finding kind or a behaviour the
+documentation promises. A case file may cover several rows.
+
+Status:
+
+- **port**: carried into any new implementation as it is; the cases specify it.
+- **port, simplified**: carried in a smaller form; the cases specify the part that stays.
+- **withdrawn**: not carried; no case, and a new implementation may refuse it.
+- **later slice**: carried, specified by cases of a later slice (another scope or command).
+- **not black-box**: carried, but no observable command result distinguishes it; the
+  Python unit tests named in the note keep it.
+
+This table covers `relkit audit` in the worktree scope (the default) with owner policy
+and engines. The index (`--staged`), commit, push and history scopes, `protect`, `update`,
+`notes` and `release` are later slices; their rows appear only where a worktree case
+also touches them.
+
+## Commands and flags
+
+| Surface | Status | Cases |
+| --- | --- | --- |
+| `audit` (worktree scope, default) | port | every `audit-*` case; `audit-worktree-clean` |
+| `audit --json` envelope, exit/status pairing | port | every case with `expect.json`; `audit-usage-error-json` |
+| exit codes `0`, `1`, `2` | port | `audit-worktree-clean`, `audit-worktree-private-value`, `audit-configured-missing-policy-refuses` |
+| summary line `relkit audit: <status> (exit N, X.Xs)` | port | `audit-summary-and-stage-lines-without-json`, `audit-findings-in-text-output` |
+| stage lines and the elapsed-time report; `data.timing` | port | `audit-summary-and-stage-lines-without-json`, `audit-timing-in-json`, `audit-engine-operational-exit-refuses` |
+| `--root` | port | `audit-root-flag-names-the-repository` |
+| `--owner` | port | `audit-owner-flag-requires-the-guard`, `audit-owner-flag-follows-the-sibling-policy`, `audit-owner-without-policy-refuses` |
+| `--sandbox` | port, simplified | `audit-owner-flag-follows-the-sibling-policy` |
+| `--strict` | port, simplified | `audit-strict-fails-on-a-remaining-baseline` |
+| `--no-download` | port | `engine-local-archive`, `engine-tampered-archive`, `audit-no-download-without-a-cached-engine-refuses` |
+| `--require-overlay` | withdrawn | — (overlay is withdrawn) |
+| `exposure` | withdrawn | — (a subset of `audit`) |
+| `overlay` | withdrawn | — |
+| `--version` | later slice | — |
+| bad usage under `--json` | port | `audit-usage-error-json` |
+
+## `relkit.toml` keys (`[exposure]`)
+
+| Key | Status | Cases |
+| --- | --- | --- |
+| `exclude` | port | `audit-excluded-path-is-not-scanned`, `audit-configured-owner-pattern-in-file-content`, `audit-exclusions-never-suppress-external-lfs-content`, `audit-owner-policy-files-cannot-be-excluded-or-baselined` |
+| `baseline` | port, simplified | `audit-recorded-finding-passes-and-is-reported`, `audit-second-kind-in-a-recorded-file-still-fails`, `audit-record-that-no-longer-matches-fails`, `audit-strict-fails-on-a-remaining-baseline`, `audit-owner-privacy-cannot-be-baseline-debt` |
+| `private_paths` | port | `audit-private-path-surfaces`, `audit-declared-private-paths-keep-structural-exceptions` |
+| `private_files` | port | `audit-private-path-surfaces` |
+| `private_suffixes` | port | `audit-private-path-surfaces`, `audit-untracked-candidate-is-scanned` |
+| `required_ignores` | port | `audit-required-ignores` |
+| `allowed_users` | port | `audit-allowed-users-add-a-project-placeholder` |
+| `betterleaks_config` | port | `audit-default-secret-rules-reject-a-credential`, `audit-project-secret-policy-replaces-the-default` |
+| `hosted_ci = "public-only"` | port | `audit-hosted-ci-public-only` |
+| `forbid_png_metadata` | port | `audit-png-metadata` |
+| `forbid_ai_attribution` | port | `audit-ai-attribution` |
+| `forbid_internal_planning` | port | `audit-internal-planning-and-machine-observation` |
+| `forbid_machine_observations` | port | `audit-internal-planning-and-machine-observation` |
+| `[exposure.providers.*] role, allowed_surfaces` | port | `audit-provider-surface`, `audit-provider-cannot-be-an-owner-workflow` |
+| `provenance_required`, `[exposure.provenance]` | port | `audit-provenance` |
+| `owner_identities` | later slice (history) | — |
+| `check_secrets`, `check_links` | withdrawn | — (cases still set them to keep engines out of policy cases; see below) |
+| `forbidden_suffixes`, `allowed_identities`, `include_candidates`, `inspect_archives` | withdrawn | — (the behaviour of the last two defaults stays: `audit-untracked-candidate-is-scanned`, archive cases) |
+| `[changelog]`, `[release]` keys | later slice | — |
+| renamed changelog profile `vue-like`, profile `legacy` | withdrawn | — |
+
+Engines stay out of the policy cases through `check_secrets = false` and
+`check_links = false`, the two keys the suite itself relies on. A port that withdraws
+them needs another way to run a case without engines, or these cases change.
+
+## Owner policy
+
+| Surface | Status | Cases |
+| --- | --- | --- |
+| `.publication-private-values` | port | `audit-worktree-private-value`, `audit-private-values-are-case-insensitive-and-cover-paths`, `audit-wrapped-owner-value-is-still-private`, `audit-utf16-owner-value-is-scanned` |
+| `.publication-owner.toml` `owner_workflows` | port | `audit-owner-workflow-and-patterns`, `audit-owner-privacy-cannot-be-baseline-debt` |
+| `.publication-owner.toml` `[[patterns]]` (`personal-data`, `machine-observation`) | port | `audit-owner-workflow-and-patterns`, `audit-configured-owner-pattern-in-file-content` |
+| invalid pattern refused | port | `audit-invalid-owner-pattern-is-refused` |
+| empty or missing policy is no owner pass | port | `audit-owner-without-policy-refuses` |
+| `RELKIT_PRIVATE_ROOT` | port | `audit-worktree-private-value`, `audit-relative-environment-root-resolves-from-the-parent`, `audit-environment-override-precedes-the-local-setting` |
+| local `releasekit.privateRoot` | port | `audit-configured-owner-pattern-in-file-content`, `audit-configured-policy-applies-without-the-guard-requirement`, `audit-configured-missing-policy-refuses`, `audit-duplicate-local-setting-refuses` |
+| sibling `<checkout>-private` only with `--owner` | port | `audit-unconfigured-sibling-is-ignored`, `audit-owner-flag-follows-the-sibling-policy` |
+| owner-policy filenames private in any public tree | port | `audit-owner-policy-files-cannot-be-excluded-or-baselined` |
+| `install.conf.yaml` overlay manifest | withdrawn | — |
+| owner pre-push guard required by `--owner`; commit guard as a warning | port | `audit-owner-flag-requires-the-guard` |
+
+## Finding kinds
+
+| Kind | Status | Cases |
+| --- | --- | --- |
+| `home-directory` | port | `audit-escaped-windows-path-is-a-finding`, `audit-home-paths-and-placeholder-users`, `audit-allowed-users-add-a-project-placeholder` |
+| `escapes-repository` | port | `audit-climb-out-of-the-repository` |
+| `forbidden-kind` | port | `audit-forbidden-extension-even-when-unreadable-as-text` |
+| `private-value` | port | `audit-worktree-private-value` and the owner-policy rows |
+| `private-path` | port | `audit-private-path-surfaces`, `audit-owner-policy-files-cannot-be-excluded-or-baselined` |
+| `not-ignored` | port | `audit-required-ignores` |
+| `owner-workflow`, `personal-data`, `machine-observation` | port | `audit-owner-workflow-and-patterns`, `audit-configured-owner-pattern-in-file-content` |
+| `internal-planning` | port | `audit-internal-planning-and-machine-observation` |
+| `ai-attribution` | port | `audit-ai-attribution` |
+| `provider-surface` | port | `audit-provider-surface` |
+| `png-metadata` | port | `audit-png-metadata` |
+| `provenance-missing`, `provenance-conflict`, `machine-derived` | port | `audit-provenance` |
+| `external-content` | port | `audit-exclusions-never-suppress-external-lfs-content`, `audit-unsupported-compressed-file-is-external-content` |
+| `external-repository` | port | `audit-gitlink-is-an-unaudited-external-repository` |
+| `archive-path` | port | `audit-archive-entries-cannot-escape-the-artifact`, `audit-archive-symlinks` |
+| `archive-limit` | port | `audit-unreadable-archive-is-archive-limit` |
+| archive contents (`private-value` in an entry, nested, by content) | port | `audit-private-values-inside-archives` |
+| `hosted-ci` | port | `audit-hosted-ci-public-only` |
+| overlay kinds | withdrawn | — |
+| Betterleaks findings (engine exit `10`) | port | `engine-stand-in-finding`, `audit-default-secret-rules-reject-a-credential` |
+| Lychee link findings (engine exit `2`) | port | `audit-broken-local-link` |
+| engine operational failure (`engine_error`, exit `2`) | port | `audit-engine-operational-exit-refuses`, `engine-tampered-archive` |
+
+## Scope boundary of the worktree
+
+| Behaviour | Status | Cases |
+| --- | --- | --- |
+| untracked, unignored candidates are judged; ignored files are not | port | `audit-untracked-candidate-is-scanned` |
+| the worktree is read, not the index: an unstaged edit or deletion counts | port | `audit-worktree-reads-the-worktree-not-the-index` |
+| symlinks, junctions and reparse points in the worktree | not black-box | portable fixtures cannot make them on every host; the Python scope tests keep them |
+| engine scratch cleanup, `engine_cleanup_unconfirmed` | not black-box | needs an engine that cannot be stopped; the Python engine tests keep it |
+| engine provisioning from a verified local archive | port | `engine-local-archive`, `engine-tampered-archive`, `audit-no-download-without-a-cached-engine-refuses` |
