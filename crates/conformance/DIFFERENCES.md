@@ -33,6 +33,11 @@ pattern, as it refuses an invalid expression today
 consequences of the same syntax: the flag `(?a)` is not accepted, and `$` matches only
 at the end of the text, where in Python it also matches before a final newline.
 
+The same syntax and the same refusal apply to `[release] version_pattern` in
+`relkit.toml`. That expression runs in multi-line mode on text whose CRLF line endings
+became LF, as in the reference, and in that mode `$` matches before every newline in
+both engines, so the consequence for `$` above does not apply to it.
+
 **Why.** Matching time is linear in the length of the text, so no owner pattern can stall
 an audit: there is no backtracking limit to reach and no refusal while scanning. Python's
 `re` backtracks, and a pattern's matching time can grow exponentially with the text.
@@ -53,6 +58,10 @@ differences from Python:
 - `(?i)[a-z]` matches U+0130 and U+0131 only in Python.
 - `\b` inherits the differences of `\w`.
 
+The same classes, with the same differences, apply to `[release] version_pattern`. The
+audit only compiles that expression; a release compares the version it finds with the
+requested one, so a difference stops the release with a version error.
+
 **Why.** These are the classes of the expression engine chosen in [D2](#d2); matching
 Python's would mean a second definition of each class beside the engine's own.
 
@@ -61,8 +70,8 @@ Approved by the maintainer on 2026-11-26.
 ## <a id="d4"></a>D4. Unicode versions
 
 **What differs.** NFKC normalisation, full case folding and the format category (Cf) come
-from ICU4X data, Unicode 18.0. The classes of owner patterns come from `regex-syntax`,
-Unicode 16.0. The reference runs on Python 3.15.2, Unicode 17.0. Results differ only for
+from ICU4X data, Unicode 18.0. The classes of owner patterns and of
+`[release] version_pattern` come from `regex-syntax`, Unicode 16.0. The reference runs on Python 3.15.2, Unicode 17.0. Results differ only for
 characters added in Unicode 17.0 and 18.0.
 
 **Why.** Each library carries its own Unicode tables, and the Rust implementation uses
