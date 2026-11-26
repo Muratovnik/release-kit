@@ -430,7 +430,7 @@ impl Repository<'_> {
                 stdin: None,
                 watched: None,
             };
-            self.compare(&pair);
+            self.compare_with_fallback(pair);
         }
         drop(scratch);
         Ok(())
