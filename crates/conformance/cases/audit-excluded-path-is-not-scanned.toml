@@ -1,0 +1,37 @@
+description = """
+exclude lets a repository hold fixtures of what its rules detect: an excluded path is
+not judged and is listed as excluded, while the same content outside the pattern still
+fails."""
+
+[[fixture.commits]]
+message = "test: add a fixture"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+exclude = ["tests/*"]
+"""
+"tests/fixture.toml" = '''
+command = "python C:\\Users\\someone\\adapter.py"
+'''
+"config.toml" = '''
+command = "python C:\\Users\\someone\\adapter.py"
+'''
+
+[run]
+args = ["audit", "--json"]
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {
+    "exposure": {
+      "new": [{"path": "config.toml", "kind": "home-directory"}],
+      "excluded": ["tests/fixture.toml"]
+    }
+  }
+}
+"""

@@ -1,0 +1,48 @@
+description = """
+Home paths in POSIX, WSL and file-URL spellings and an account under a real-looking
+domain are home-directory findings. Built-in placeholder accounts (runneradmin,
+example), accounts under reserved example domains and an https route that only looks
+like a user directory are not."""
+
+[[fixture.commits]]
+message = "docs: add notes"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+"""
+"posix.txt" = "cwd=\"/home/someone/src\"\n"
+"wsl.txt" = "/mnt/c/Users/someone/private.txt\n"
+"url.txt" = "file:///home/someone/private.txt\n"
+"domain.txt" = "/home/dev@acme.com/x\n"
+"placeholders.txt" = '''
+https://example.com/Users/someone/profile
+C:\Users\runneradmin\work
+/home/example/project
+C:\Users\alice@example.com\x
+/home/dev@company.invalid/x
+/home/qa@host.test/x
+'''
+
+[run]
+args = ["audit", "--json"]
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {
+    "exposure": {
+      "new": [
+        "<any order>",
+        {"path": "domain.txt", "kind": "home-directory"},
+        {"path": "posix.txt", "kind": "home-directory"},
+        {"path": "url.txt", "kind": "home-directory"},
+        {"path": "wsl.txt", "kind": "home-directory"}
+      ]
+    }
+  }
+}
+"""

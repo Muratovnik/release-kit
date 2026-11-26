@@ -1,0 +1,44 @@
+description = """
+Uncommitted is not safe: an untracked, unignored file is one `git add -A` away from the
+history, so the worktree audit judges it like a tracked one. An ignored file is not
+judged."""
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\nignored.md\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+private_suffixes = [".local.md"]
+"""
+"kept.md" = "clean\n"
+
+[fixture.worktree.files]
+"scratch.md" = '''
+command = "python C:\\Users\\someone\\adapter.py"
+'''
+"scratch.local.md" = "internal\n"
+"ignored.md" = '''
+command = "python C:\\Users\\someone\\adapter.py"
+'''
+
+[run]
+args = ["audit", "--json"]
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {
+    "exposure": {
+      "new": [
+        "<any order>",
+        {"path": "scratch.md", "kind": "home-directory"},
+        {"path": "scratch.local.md", "kind": "private-path"}
+      ]
+    }
+  }
+}
+"""

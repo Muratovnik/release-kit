@@ -1,0 +1,38 @@
+description = """
+A baseline cannot accept a private owner finding: an owner-workflow finding listed in
+the baseline is still new and fails."""
+
+[fixture.private]
+".publication-private-values" = "# no exact values\n"
+".publication-owner.toml" = '''
+version = 1
+owner_workflows = ["OwnerWorkbench"]
+'''
+
+[[fixture.commits]]
+message = "docs: add notes"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+
+[exposure.baseline]
+"notes.txt" = ["owner-workflow"]
+"""
+"notes.txt" = "OwnerWorkbench instructions\n"
+
+[run]
+args = ["audit", "--json"]
+env = { RELKIT_PRIVATE_ROOT = "${private}" }
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {
+    "exposure": {"new": [{"path": "notes.txt", "kind": "owner-workflow"}], "baselined": []}
+  }
+}
+"""

@@ -1,0 +1,28 @@
+description = """
+A database file is a forbidden-kind publication object by its extension, even when its
+bytes cannot be read as text."""
+
+[[fixture.commits]]
+message = "chore: add state"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+"""
+"placeholder.md" = "x\n"
+[fixture.commits.hex]
+"store.sqlite3" = """
+000162696e617279ff
+"""
+
+[run]
+args = ["audit", "--json"]
+
+[expect]
+exit = 1
+stderr = ["store.sqlite3: forbidden-kind"]
+json = """
+{"data": {"exposure": {"new": [{"path": "store.sqlite3", "kind": "forbidden-kind"}]}}}
+"""

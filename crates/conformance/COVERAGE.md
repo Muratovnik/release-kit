@@ -50,7 +50,7 @@ also touches them.
 | `private_suffixes` | port | `audit-private-path-surfaces`, `audit-untracked-candidate-is-scanned` |
 | `required_ignores` | port | `audit-required-ignores` |
 | `allowed_users` | port | `audit-allowed-users-add-a-project-placeholder` |
-| `betterleaks_config` | port | `audit-default-secret-rules-reject-a-credential`, `audit-project-secret-policy-replaces-the-default` |
+| `betterleaks_config` | port | `audit-project-secret-policy-is-used`, `audit-missing-secret-policy-falls-back-to-the-default` |
 | `hosted_ci = "public-only"` | port | `audit-hosted-ci-public-only` |
 | `forbid_png_metadata` | port | `audit-png-metadata` |
 | `forbid_ai_attribution` | port | `audit-ai-attribution` |
@@ -107,7 +107,7 @@ them needs another way to run a case without engines, or these cases change.
 | archive contents (`private-value` in an entry, nested, by content) | port | `audit-private-values-inside-archives` |
 | `hosted-ci` | port | `audit-hosted-ci-public-only` |
 | overlay kinds | withdrawn | — |
-| Betterleaks findings (engine exit `10`) | port | `engine-stand-in-finding`, `audit-default-secret-rules-reject-a-credential` |
+| Betterleaks findings (engine exit `10`) | port | `engine-stand-in-finding`, `audit-project-secret-policy-is-used` |
 | Lychee link findings (engine exit `2`) | port | `audit-broken-local-link` |
 | engine operational failure (`engine_error`, exit `2`) | port | `audit-engine-operational-exit-refuses`, `engine-tampered-archive` |
 
@@ -120,3 +120,8 @@ them needs another way to run a case without engines, or these cases change.
 | symlinks, junctions and reparse points in the worktree | not black-box | portable fixtures cannot make them on every host; the Python scope tests keep them |
 | engine scratch cleanup, `engine_cleanup_unconfirmed` | not black-box | needs an engine that cannot be stopped; the Python engine tests keep it |
 | engine provisioning from a verified local archive | port | `engine-local-archive`, `engine-tampered-archive`, `audit-no-download-without-a-cached-engine-refuses` |
+
+## Cases of later slices
+
+`push-stdin-judges-only-the-pushed-range` and `push-stdin-private-value` belong to the
+push scope; its slice adds them to this table.

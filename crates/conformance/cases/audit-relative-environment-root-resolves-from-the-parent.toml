@@ -1,0 +1,27 @@
+description = """
+A relative RELKIT_PRIVATE_ROOT resolves from the public checkout's parent directory, so
+`private` next to the checkout is the policy root."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+"""
+"README.md" = "built on Someservice\n"
+
+[run]
+args = ["audit", "--json"]
+env = { RELKIT_PRIVATE_ROOT = "private" }
+
+[expect]
+exit = 1
+json = """
+{"data": {"exposure": {"new": [{"path": "README.md", "kind": "private-value"}]}}}
+"""

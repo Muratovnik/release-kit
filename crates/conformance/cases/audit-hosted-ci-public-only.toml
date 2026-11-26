@@ -1,0 +1,71 @@
+description = """
+hosted_ci = "public-only" requires every job in .github/workflows/*.yml to skip itself
+unless its event proves the repository public. An unguarded job, a guard an alternative
+can bypass, and the bare private check a scheduled run passes are each a hosted-ci
+finding; a fully guarded job passes and a file below the workflows directory is not a
+workflow."""
+
+[[fixture.commits]]
+message = "ci: add workflows"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+hosted_ci = "public-only"
+"""
+".github/workflows/ci.yml" = """
+on: push
+jobs:
+  check:
+    runs-on: ubuntu-latest
+"""
+".github/workflows/guarded.yml" = """
+on: push
+jobs:
+  check:
+    if: ${{ github.event.repository && !github.event.repository.private }}
+    runs-on: ubuntu-latest
+"""
+".github/workflows/bypass.yml" = """
+on: push
+jobs:
+  check:
+    if: ${{ github.event.repository && !github.event.repository.private || always() }}
+    runs-on: ubuntu-latest
+"""
+".github/workflows/scheduled.yml" = """
+on: push
+jobs:
+  check:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+"""
+".github/workflows/fragments/ignored.yml" = """
+on: push
+jobs:
+  check:
+    runs-on: ubuntu-latest
+"""
+
+[run]
+args = ["audit", "--json"]
+
+[expect]
+exit = 1
+stderr = [".github/workflows/ci.yml: hosted-ci (job 'check' can start in a private repository)"]
+json = """
+{
+  "data": {
+    "exposure": {
+      "new": [
+        "<any order>",
+        {"path": ".github/workflows/ci.yml", "kind": "hosted-ci"},
+        {"path": ".github/workflows/bypass.yml", "kind": "hosted-ci"},
+        {"path": ".github/workflows/scheduled.yml", "kind": "hosted-ci"}
+      ]
+    }
+  }
+}
+"""

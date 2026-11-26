@@ -1,0 +1,34 @@
+description = """
+The regression this gate exists for: a Windows home path inside a quoted command or JSON
+arrives with doubled backslashes. A tracked settings file carrying one fails the audit
+as home-directory; a pattern that matched one separator once reported such a tree clean."""
+
+[[fixture.commits]]
+message = "chore: add the adapter settings"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+"""
+"config.toml" = '''
+command = "python C:\\Users\\someone\\adapter.py"
+'''
+
+[run]
+args = ["audit", "--json"]
+
+[expect]
+exit = 1
+stderr = ["config.toml: home-directory", "relkit audit: fail (exit 1, "]
+json = """
+{
+  "command": ["audit"],
+  "data": {
+    "scope": "worktree",
+    "exposure": {"new": [{"path": "config.toml", "kind": "home-directory"}], "baselined": []}
+  },
+  "errors": [{"code": "check_failed"}]
+}
+"""

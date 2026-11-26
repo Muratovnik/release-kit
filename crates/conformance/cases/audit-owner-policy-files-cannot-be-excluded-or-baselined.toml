@@ -1,0 +1,39 @@
+description = """
+The owner-policy file names are private in any public tree, at the root or nested,
+without any project configuration, and neither an exclusion nor a baseline entry
+accepts them."""
+
+[[fixture.commits]]
+message = "chore: add files"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+exclude = [".publication-owner.toml"]
+
+[exposure.baseline]
+"archive/.publication-private-values" = ["private-path"]
+"""
+".publication-owner.toml" = "# synthetic policy\n"
+"archive/.publication-private-values" = "# synthetic values\n"
+
+[run]
+args = ["audit", "--json"]
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {
+    "exposure": {
+      "new": [
+        "<any order>",
+        {"path": ".publication-owner.toml", "kind": "private-path"},
+        {"path": "archive/.publication-private-values", "kind": "private-path"}
+      ]
+    }
+  }
+}
+"""

@@ -1,0 +1,23 @@
+description = """
+Without --json the audit's last stdout line is the summary `relkit audit: pass (exit 0,
+X.Xs)`, preceded by the report of elapsed time per stage; the timestamped stage lines go
+to stderr."""
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+"""
+"README.md" = "# Example\n"
+
+[run]
+args = ["audit"]
+
+[expect]
+exit = 0
+stdout = ["s elapsed; ", "relkit audit: pass (exit 0, "]
+stderr = ["stage policy-rules: start", "stage policy-rules: done ("]

@@ -1,0 +1,31 @@
+description = """
+A Git LFS pointer stands for content the tree does not contain, so it is an
+external-content finding that neither an exclusion nor a baseline entry accepts."""
+
+[[fixture.commits]]
+message = "chore: add an asset"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+exclude = ["tests/*"]
+
+[exposure.baseline]
+"tests/asset.bin" = ["external-content"]
+"""
+"tests/asset.bin" = """
+version https://git-lfs.github.com/spec/v1
+oid sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+size 123
+"""
+
+[run]
+args = ["audit", "--json"]
+
+[expect]
+exit = 1
+json = """
+{"data": {"exposure": {"new": [{"path": "tests/asset.bin", "kind": "external-content"}]}}}
+"""

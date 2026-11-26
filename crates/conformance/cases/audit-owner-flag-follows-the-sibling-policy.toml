@@ -1,0 +1,35 @@
+description = """
+--owner follows the sibling `<checkout>-private` policy when nothing names a root, and
+applies its values. --sandbox, for a disposable clone that carries no guards, skips the
+guard requirement, says so with data.sandbox and a guards_not_checked warning, and keeps
+every verdict on content."""
+
+[fixture.outside]
+"repository-private/.publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+"""
+"README.md" = "built on Someservice\n"
+
+[run]
+args = ["audit", "--owner", "--sandbox", "--json"]
+
+[expect]
+exit = 1
+stderr = ["README.md: private-value"]
+json = """
+{
+  "data": {
+    "sandbox": true,
+    "exposure": {"new": [{"path": "README.md", "kind": "private-value"}]}
+  },
+  "warnings": [{"code": "guards_not_checked"}]
+}
+"""

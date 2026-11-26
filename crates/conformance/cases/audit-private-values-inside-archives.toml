@@ -1,0 +1,65 @@
+description = """
+ZIP-family containers are opened and their entries judged: a private value inside a
+zipapp, inside a ZIP recognised by its content under an unrelated extension, and inside
+a ZIP nested in a ZIP is a private-value finding on the outer artifact, naming the
+archive entry."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: add artifacts"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+"""
+"keep.md" = "clean\n"
+[fixture.commits.hex]
+"artifact.pyz" = """
+504b0304140000000800000021001ba47f7e1300000011000000120000007061
+636b6167652f636f6e6669672e7478742b2d4e2d5608cecf4d2d4e2d2acb4c4e
+e50200504b01021400140000000800000021001ba47f7e130000001100000012
+00000000000000000000008001000000007061636b6167652f636f6e6669672e
+747874504b0506000000000100010040000000430000000000
+"""
+"report.bin" = """
+504b0304140000000800000021001ba47f7e130000001100000011000000776f
+72642f646f63756d656e742e786d6c2b2d4e2d5608cecf4d2d4e2d2acb4c4ee5
+0200504b01021400140000000800000021001ba47f7e13000000110000001100
+00000000000000000000800100000000776f72642f646f63756d656e742e786d
+6c504b050600000000010001003f000000420000000000
+"""
+"bundle.zip" = """
+504b030414000000080000002100eca171f7650000009b0000000a0000006e65
+737465642e7a69700bf0666611616060e06060605064905e525f27ccc0c020c8
+c0c000a20b1293b313d353f50b8a32cb124b52f54a2a4ab475fd74c338ce9df7
+d5f5d3d53aede3f7948921c09b91498401b72930d0c00822b19819e0cdca0692
+62646064706460607001ab0700504b0102140014000000080000002100eca171
+f7650000009b0000000a00000000000000000000008001000000006e65737465
+642e7a6970504b05060000000001000100380000008d0000000000
+"""
+
+[run]
+args = ["audit", "--json"]
+env = { RELKIT_PRIVATE_ROOT = "${private}" }
+
+[expect]
+exit = 1
+stderr = ["archive entry"]
+json = """
+{
+  "data": {
+    "exposure": {
+      "new": [
+        "<any order>",
+        {"path": "artifact.pyz", "kind": "private-value"},
+        {"path": "report.bin", "kind": "private-value"},
+        {"path": "bundle.zip", "kind": "private-value"}
+      ]
+    }
+  }
+}
+"""

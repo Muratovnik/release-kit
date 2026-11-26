@@ -1,0 +1,30 @@
+description = """
+A releasekit.privateRoot that names a missing directory refuses the audit with exit 2;
+an invalid configured choice is never replaced by the sibling, which exists here."""
+
+[fixture]
+config = [["releasekit.privateRoot", "${scratch}/moved-away"]]
+
+[fixture.outside]
+"repository-private/.publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+"""
+"README.md" = "# Example\n"
+
+[run]
+args = ["audit", "--json"]
+
+[expect]
+exit = 2
+stderr = ["moved-away"]
+json = """
+{"command": ["audit"]}
+"""

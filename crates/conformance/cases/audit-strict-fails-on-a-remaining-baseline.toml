@@ -1,0 +1,32 @@
+description = """
+--strict also fails on findings the baseline still accepts, so a repository can check
+that its adoption debt is paid."""
+
+[[fixture.commits]]
+message = "chore: adopt the gate"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+
+[exposure.baseline]
+"config.toml" = ["home-directory"]
+"""
+"config.toml" = '''
+command = "python C:\\Users\\someone\\adapter.py"
+'''
+
+[run]
+args = ["audit", "--strict", "--json"]
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {
+    "exposure": {"new": [], "baselined": [{"path": "config.toml", "kind": "home-directory"}]}
+  }
+}
+"""

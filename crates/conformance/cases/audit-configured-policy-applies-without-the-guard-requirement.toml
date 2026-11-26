@@ -1,0 +1,28 @@
+description = """
+A configured releasekit.privateRoot turns the owner policy on for a plain audit, and the
+audit says so, but it does not demand the pre-push guard that --owner demands: a clean
+tree passes."""
+
+[fixture]
+config = [["releasekit.privateRoot", "${private}"]]
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+"""
+"README.md" = "# Example\n"
+
+[run]
+args = ["audit"]
+
+[expect]
+exit = 0
+stdout = ["owner policy enforced", "relkit audit: pass (exit 0, "]

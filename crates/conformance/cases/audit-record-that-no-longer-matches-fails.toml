@@ -1,0 +1,27 @@
+description = """
+The baseline can only shrink: an entry whose finding is gone is stale and fails the
+audit, so fixing a finding forces the record to be updated in the same change."""
+
+[[fixture.commits]]
+message = "fix: drop the machine path"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+
+[exposure.baseline]
+"config.toml" = ["home-directory"]
+"""
+"config.toml" = "clean = true\n"
+
+[run]
+args = ["audit", "--json"]
+
+[expect]
+exit = 1
+stderr = ["no longer carries"]
+json = """
+{"data": {"exposure": {"new": [], "baselined": []}}, "errors": [{"code": "check_failed"}]}
+"""

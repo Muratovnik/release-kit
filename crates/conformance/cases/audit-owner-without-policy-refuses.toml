@@ -1,0 +1,23 @@
+description = """
+An owner audit needs a policy to apply: with no policy root anywhere, --owner refuses
+with exit 2 instead of giving a structural-only pass."""
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+"""
+"README.md" = "# Example\n"
+
+[run]
+args = ["audit", "--owner", "--sandbox", "--json"]
+
+[expect]
+exit = 2
+json = """
+{"command": ["audit"], "data": {"scope": "worktree"}}
+"""

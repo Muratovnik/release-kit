@@ -1,0 +1,36 @@
+description = """
+A pattern of the owner policy that is not a valid expression refuses the audit with
+exit 2 and names the pattern."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+".publication-owner.toml" = '''
+version = 1
+
+[[patterns]]
+name = "broken"
+kind = "personal-data"
+expression = "["
+'''
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+"""
+"README.md" = "# Example\n"
+
+[run]
+args = ["audit", "--json"]
+env = { RELKIT_PRIVATE_ROOT = "${private}" }
+
+[expect]
+exit = 2
+stderr = ["broken"]
+json = """
+{"command": ["audit"]}
+"""

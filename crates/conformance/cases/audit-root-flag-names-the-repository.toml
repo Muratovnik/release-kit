@@ -1,0 +1,27 @@
+description = """
+--root names the repository the audit judges, and the envelope reports it as root."""
+
+[[fixture.commits]]
+message = "chore: add the adapter settings"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+"""
+"config.toml" = '''
+command = "python C:\\Users\\someone\\adapter.py"
+'''
+
+[run]
+args = ["audit", "--root", "${root}", "--json"]
+
+[expect]
+exit = 1
+json = """
+{
+  "root": "${root}",
+  "data": {"exposure": {"new": [{"path": "config.toml", "kind": "home-directory"}]}}
+}
+"""

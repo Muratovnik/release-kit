@@ -1,0 +1,46 @@
+description = """
+With forbid_png_metadata a PNG carrying a text chunk is a png-metadata finding naming
+the chunk, and a truncated PNG says that metadata cannot be ruled out instead of
+naming a chunk."""
+
+[[fixture.commits]]
+message = "docs: add images"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+forbid_png_metadata = true
+"""
+"placeholder.md" = "x\n"
+[fixture.commits.hex]
+"fixture.png" = """
+89504e470d0a1a0a000000007445587400000000
+"""
+"broken.png" = """
+89504e470d0a1a0a00001000494441540000000000000000
+"""
+
+[run]
+args = ["audit", "--json"]
+
+[expect]
+exit = 1
+stderr = [
+  "fixture.png: png-metadata (PNG tEXt chunk)",
+  "broken.png: png-metadata (PNG chunk stream is truncated; metadata cannot be ruled out)",
+]
+json = """
+{
+  "data": {
+    "exposure": {
+      "new": [
+        "<any order>",
+        {"path": "fixture.png", "kind": "png-metadata"},
+        {"path": "broken.png", "kind": "png-metadata"}
+      ]
+    }
+  }
+}
+"""

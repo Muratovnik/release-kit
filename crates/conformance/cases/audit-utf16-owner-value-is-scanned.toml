@@ -1,0 +1,31 @@
+description = """
+A file encoded as UTF-16 is decoded before the private values are matched, so the
+encoding does not hide a value."""
+
+[fixture.private]
+".publication-private-values" = "SECRET OWNER VALUE\n"
+
+[[fixture.commits]]
+message = "docs: add notes"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+"""
+[fixture.commits.hex]
+"notes.txt" = """
+fffe53004500430052004500540020004f0057004e0045005200200056004100
+4c0055004500
+"""
+
+[run]
+args = ["audit", "--json"]
+env = { RELKIT_PRIVATE_ROOT = "${private}" }
+
+[expect]
+exit = 1
+json = """
+{"data": {"exposure": {"new": [{"path": "notes.txt", "kind": "private-value"}]}}}
+"""

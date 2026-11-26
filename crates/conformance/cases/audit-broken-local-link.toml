@@ -1,0 +1,31 @@
+description = """
+Lychee checks local links offline: a Markdown link to a file that does not exist is a
+link finding, engine exit 2, and fails the audit with exit 1."""
+
+[fixture.engines.lychee]
+version = "0.24.2"
+archives = "official"
+
+[[fixture.commits]]
+message = "docs: link the guide"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = true
+"""
+"README.md" = "# Example\n\nRead the [guide](docs/missing.md).\n"
+
+[run]
+args = ["audit", "--no-download", "--json"]
+
+[run.env]
+RELKIT_CACHE_DIR = "${engine_cache}"
+RELKIT_APPROVED_EXTERNAL_CACHE = "${engine_cache}"
+
+[expect]
+exit = 1
+json = """
+{"data": {"engines": {"betterleaks": null, "lychee": 2}}}
+"""

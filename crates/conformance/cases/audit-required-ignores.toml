@@ -1,0 +1,25 @@
+description = """
+required_ignores names surfaces the repository must ignore. One the .gitignore does not
+ignore is a not-ignored finding, reported by the surface's name; an ignored one passes."""
+
+[[fixture.commits]]
+message = "chore: ignore the client state"
+[fixture.commits.files]
+".gitignore" = ".cache/\n/.codex\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+required_ignores = [".someclient", ".codex"]
+"""
+"keep.md" = "x\n"
+
+[run]
+args = ["audit", "--json"]
+
+[expect]
+exit = 1
+stderr = [".someclient: not-ignored"]
+json = """
+{"data": {"exposure": {"new": [{"path": ".someclient", "kind": "not-ignored"}]}}}
+"""

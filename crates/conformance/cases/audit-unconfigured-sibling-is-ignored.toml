@@ -1,0 +1,27 @@
+description = """
+The sibling `<checkout>-private` directory is a guess, so on its own it never turns the
+owner policy on: a plain audit passes a tree that names one of the sibling's values.
+Clean on purpose; audit-owner-flag-follows-the-sibling-policy is its control."""
+
+[fixture.outside]
+"repository-private/.publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+"""
+"README.md" = "built on Someservice\n"
+
+[run]
+args = ["audit", "--json"]
+
+[expect]
+exit = 0
+json = """
+{"data": {"exposure": {"new": []}}, "errors": []}
+"""

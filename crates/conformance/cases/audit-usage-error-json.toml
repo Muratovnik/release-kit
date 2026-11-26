@@ -1,0 +1,17 @@
+description = """
+An unknown option is a usage error: under --json it is exit 2 with status refused, an
+empty command, a null root and an invalid_arguments error."""
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"README.md" = "# Example\n"
+
+[run]
+args = ["audit", "--no-such-option", "--json"]
+
+[expect]
+exit = 2
+json = """
+{"command": [], "root": null, "errors": [{"code": "invalid_arguments"}]}
+"""

@@ -1,0 +1,36 @@
+description = """
+A baseline records existing adoption debt: a finding it lists passes the audit and is
+reported as baselined, not new."""
+
+[[fixture.commits]]
+message = "chore: adopt the gate"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+
+[exposure.baseline]
+"config.toml" = ["home-directory"]
+"""
+"config.toml" = '''
+command = "python C:\\Users\\someone\\adapter.py"
+'''
+
+[run]
+args = ["audit", "--json"]
+
+[expect]
+exit = 0
+json = """
+{
+  "data": {
+    "exposure": {
+      "new": [],
+      "baselined": [{"path": "config.toml", "kind": "home-directory"}]
+    }
+  },
+  "errors": []
+}
+"""

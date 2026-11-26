@@ -1,0 +1,51 @@
+description = """
+A symlink entry inside an archive may point at a sibling inside the artifact, but one
+that climbs out of the artifact's root is an archive-path finding, and its target
+escapes the repository."""
+
+[[fixture.commits]]
+message = "chore: add artifacts"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+"""
+[fixture.commits.hex]
+"outside.zip" = """
+504b030414000000080000002100377613d60f0000000d0000000c0000007061
+636b6167652f6c696e6bd3d3d3d7d3d32f28ca2c4b2c490500504b0102140314
+000000080000002100377613d60f0000000d0000000c00000000000000000000
+00ffa1000000007061636b6167652f6c696e6b504b050600000000010001003a
+000000390000000000
+"""
+"inside.zip" = """
+504b0304140000000800000021000a4f263d08000000060000000a0000007461
+726765742e7478744bce494dcce30200504b0304140000000800000021000fa0
+a6410f0000000d0000000c0000007061636b6167652f6c696e6bd3d3d32f492c
+4a4f2dd12ba9280100504b01021400140000000800000021000a4f263d080000
+00060000000a00000000000000000000008001000000007461726765742e7478
+74504b01021403140000000800000021000fa0a6410f0000000d0000000c0000
+000000000000000000ffa1300000007061636b6167652f6c696e6b504b050600
+0000000200020072000000690000000000
+"""
+
+[run]
+args = ["audit", "--json"]
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {
+    "exposure": {
+      "new": [
+        "<any order>",
+        {"path": "outside.zip", "kind": "archive-path"},
+        {"path": "outside.zip", "kind": "escapes-repository"}
+      ]
+    }
+  }
+}
+"""

@@ -1,0 +1,38 @@
+description = """
+An engine exit code other than its findings code is an operational failure: the audit
+refuses with exit 2 and an engine_error, records the native code, and marks the engine's
+stage failed, even though a policy rule found a finding in the same run."""
+
+[[fixture.commits]]
+message = "chore: add the adapter settings"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = true
+check_links = false
+"""
+"config.toml" = '''
+command = "python C:\\Users\\someone\\adapter.py"
+'''
+
+[run]
+args = ["audit", "--no-download", "--json"]
+
+[run.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_VERSION = "1.8.1"
+STAND_IN_EXIT = "17"
+
+[expect]
+exit = 2
+stderr = ["stage betterleaks: failed"]
+json = """
+{
+  "data": {
+    "engines": {"betterleaks": 17, "lychee": null},
+    "exposure": {"new": [{"path": "config.toml", "kind": "home-directory"}]}
+  },
+  "errors": ["<any order>", {"code": "check_failed"}, {"code": "engine_error"}]
+}
+"""

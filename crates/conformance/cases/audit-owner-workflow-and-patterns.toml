@@ -1,0 +1,56 @@
+description = """
+The owner policy's .publication-owner.toml declares owner workflows and typed patterns.
+A workflow name split by invisible formatting is still an owner-workflow finding, a
+personal-data pattern and a machine-observation pattern each report their own kind."""
+
+[fixture.private]
+".publication-private-values" = "# no exact values\n"
+".publication-owner.toml" = '''
+version = 1
+owner_workflows = ["OwnerWorkbench"]
+
+[[patterns]]
+name = "private-record-reference"
+kind = "personal-data"
+expression = '\brec_[0-9]{4}\b'
+
+[[patterns]]
+name = "local-inventory-observation"
+kind = "machine-observation"
+expression = "(?i)observed on the maintainer's machine"
+'''
+
+[[fixture.commits]]
+message = "docs: add notes"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+"""
+"AGENTS.md" = "Owner​Workbench internal workflow\n"
+"docs/record.md" = "record rec_1234\n"
+"notes/observed.md" = "This was observed on the maintainer's machine.\n"
+"README.md" = "# Example\n"
+
+[run]
+args = ["audit", "--json"]
+env = { RELKIT_PRIVATE_ROOT = "${private}" }
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {
+    "exposure": {
+      "new": [
+        "<any order>",
+        {"path": "AGENTS.md", "kind": "owner-workflow"},
+        {"path": "docs/record.md", "kind": "personal-data"},
+        {"path": "notes/observed.md", "kind": "machine-observation"}
+      ]
+    }
+  }
+}
+"""

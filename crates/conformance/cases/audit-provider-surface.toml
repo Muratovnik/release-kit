@@ -1,0 +1,29 @@
+description = """
+A public product provider is allowed only on its declared surfaces: a mention outside
+them is a provider-surface finding, while a mention on a declared surface and the
+provider's own declaration in relkit.toml are not."""
+
+[[fixture.commits]]
+message = "docs: describe the provider"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+
+[exposure.providers.Someservice]
+role = "product-data-provider"
+allowed_surfaces = ["src/*", "docs/*"]
+"""
+"AGENTS.md" = "Someservice runs local tasks.\n"
+"docs/provider.md" = "Someservice supplies records.\n"
+
+[run]
+args = ["audit", "--json"]
+
+[expect]
+exit = 1
+json = """
+{"data": {"exposure": {"new": [{"path": "AGENTS.md", "kind": "provider-surface"}]}}}
+"""

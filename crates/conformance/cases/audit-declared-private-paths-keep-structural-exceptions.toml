@@ -1,0 +1,34 @@
+description = """
+A declared private path can still be excluded as a deliberate fixture: the excluded
+file passes, while another file below the same private directory is a private-path
+finding."""
+
+[[fixture.commits]]
+message = "test: add fixtures"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+private_paths = ["fixture-private"]
+exclude = ["fixture-private/settings.txt"]
+"""
+"fixture-private/settings.txt" = "synthetic fixture\n"
+"fixture-private/other.txt" = "synthetic fixture\n"
+
+[run]
+args = ["audit", "--json"]
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {
+    "exposure": {
+      "new": [{"path": "fixture-private/other.txt", "kind": "private-path"}],
+      "excluded": ["fixture-private/settings.txt"]
+    }
+  }
+}
+"""

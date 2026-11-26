@@ -1,0 +1,42 @@
+description = """
+forbid_internal_planning makes planning markers (a card field, a card reference, a
+knowledge-base anchor) internal-planning findings, and forbid_machine_observations makes
+a statement about a real installation a machine-observation finding. Each is its own
+kind."""
+
+[[fixture.commits]]
+message = "docs: add notes"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+forbid_internal_planning = true
+forbid_machine_observations = true
+"""
+"docs/plan.md" = "card: 123\n"
+"docs/fix.md" = "fixed by card #123\n"
+"docs/anchor.md" = "<!-- kb:plan-anchor -->\n"
+"tests/support.py" = "# The real installation has 42 readable fixture folders.\n"
+
+[run]
+args = ["audit", "--json"]
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {
+    "exposure": {
+      "new": [
+        "<any order>",
+        {"path": "docs/plan.md", "kind": "internal-planning"},
+        {"path": "docs/fix.md", "kind": "internal-planning"},
+        {"path": "docs/anchor.md", "kind": "internal-planning"},
+        {"path": "tests/support.py", "kind": "machine-observation"}
+      ]
+    }
+  }
+}
+"""

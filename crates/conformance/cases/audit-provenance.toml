@@ -1,0 +1,46 @@
+description = """
+provenance_required names material whose provenance must be declared: an undeclared
+file is provenance-missing. A file declared machine-derived is a finding even though
+declared, and a file two declarations disagree about is provenance-conflict. A
+synthetic declaration passes."""
+
+[[fixture.commits]]
+message = "test: add generated data"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+provenance_required = ["fixtures/*", "synthetic/*"]
+
+[exposure.provenance]
+"synthetic/*" = "synthetic"
+"derived/*" = "machine-derived"
+"mixed/*" = "synthetic"
+"mixed/deep/*" = "anonymized"
+"""
+"fixtures/data.json" = "{}\n"
+"synthetic/data.json" = "{}\n"
+"derived/data.json" = "{}\n"
+"mixed/deep/data.json" = "{}\n"
+
+[run]
+args = ["audit", "--json"]
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {
+    "exposure": {
+      "new": [
+        "<any order>",
+        {"path": "fixtures/data.json", "kind": "provenance-missing"},
+        {"path": "derived/data.json", "kind": "machine-derived"},
+        {"path": "mixed/deep/data.json", "kind": "provenance-conflict"}
+      ]
+    }
+  }
+}
+"""

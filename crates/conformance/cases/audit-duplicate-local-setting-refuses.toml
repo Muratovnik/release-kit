@@ -1,0 +1,33 @@
+description = """
+Two releasekit.privateRoot values in the local configuration are ambiguous: the audit
+refuses with exit 2 instead of choosing one."""
+
+[fixture]
+config = [
+  ["releasekit.privateRoot", "${private}"],
+  ["releasekit.privateRoot", "${scratch}/other-policy"],
+]
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+"""
+"README.md" = "# Example\n"
+
+[run]
+args = ["audit", "--json"]
+
+[expect]
+exit = 2
+stderr = ["exactly one non-empty value"]
+json = """
+{"command": ["audit"]}
+"""

@@ -1,0 +1,45 @@
+description = """
+private_paths, private_files and private_suffixes declare surfaces that may not be
+published whatever they contain: every file below a private directory, including files
+added later, an exact file name and a suffix are private-path findings. A sibling whose
+name only starts like the private directory is not swept in."""
+
+[[fixture.commits]]
+message = "chore: add files"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+private_paths = [".someclient"]
+private_files = [".env"]
+private_suffixes = [".local.md"]
+"""
+".someclient/a.json" = "{}\n"
+".someclient/nested/b.md" = "hi\n"
+".env" = "MODE=x\n"
+"AGENTS.local.md" = "internal\n"
+".someclientele/notes.md" = "x\n"
+"keep.md" = "x\n"
+
+[run]
+args = ["audit", "--json"]
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {
+    "exposure": {
+      "new": [
+        "<any order>",
+        {"path": ".someclient/a.json", "kind": "private-path"},
+        {"path": ".someclient/nested/b.md", "kind": "private-path"},
+        {"path": ".env", "kind": "private-path"},
+        {"path": "AGENTS.local.md", "kind": "private-path"}
+      ]
+    }
+  }
+}
+"""

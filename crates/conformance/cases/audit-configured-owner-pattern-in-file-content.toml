@@ -1,0 +1,55 @@
+description = """
+A pattern of the owner policy matches file content. With the policy root named by the
+checkout's local releasekit.privateRoot, a plain audit, without --owner, applies the
+policy's personal-data pattern to tracked files, in docs and in an excluded tests
+directory alike: an exclusion never suppresses a private owner rule. A repository once
+published owner planning numbers in a test file because no gate short of the pre-push
+guard applied its pattern."""
+
+[fixture]
+config = [["releasekit.privateRoot", "${private}"]]
+
+[fixture.private]
+".publication-private-values" = "# no exact values\n"
+".publication-owner.toml" = '''
+version = 1
+
+[[patterns]]
+name = "owner-planning-reference"
+kind = "personal-data"
+expression = '(?i)\bTASK-[0-9]+\b'
+'''
+
+[[fixture.commits]]
+message = "feat: notify the person"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+exclude = ["tests/*"]
+"""
+"docs/notes.md" = "Follow-up is tracked as TASK-123.\n"
+"tests/test_notify.py" = "EXPECTED = \"TASK-1568 changed\"\n"
+"README.md" = "# Example\n"
+
+[run]
+args = ["audit", "--json"]
+
+[expect]
+exit = 1
+stderr = ["docs/notes.md: personal-data", "tests/test_notify.py: personal-data"]
+json = """
+{
+  "data": {
+    "exposure": {
+      "new": [
+        "<any order>",
+        {"path": "docs/notes.md", "kind": "personal-data"},
+        {"path": "tests/test_notify.py", "kind": "personal-data"}
+      ]
+    }
+  }
+}
+"""

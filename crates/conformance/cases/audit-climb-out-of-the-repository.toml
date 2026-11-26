@@ -1,0 +1,38 @@
+description = """
+A relative path that climbs out of the repository, into a sibling checkout, is an
+escapes-repository finding in configuration, judged from the root. A climb that comes
+back inside from a nested file is ordinary, and prose may print a path that does not
+resolve here."""
+
+[[fixture.commits]]
+message = "chore: add tasks"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+"""
+"tool.json" = '{"args": ["-File", "../other-checkout/tool.ps1"]}'
+"layout.toml" = "private_root = \"../thing-private\"\n"
+"README.md" = "Set `private_root = \"../thing-private\"` in your layout.\n"
+"tools/config/task.json" = "run \"../../web/build.sh\" from here\n"
+
+[run]
+args = ["audit", "--json"]
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {
+    "exposure": {
+      "new": [
+        "<any order>",
+        {"path": "layout.toml", "kind": "escapes-repository"},
+        {"path": "tool.json", "kind": "escapes-repository"}
+      ]
+    }
+  }
+}
+"""

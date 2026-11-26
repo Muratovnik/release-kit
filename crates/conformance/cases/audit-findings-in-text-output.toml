@@ -1,0 +1,24 @@
+description = """
+Without --json a failing audit names each finding as `path: kind` and ends stdout with
+`relkit audit: fail (exit 1, X.Xs)`."""
+
+[[fixture.commits]]
+message = "chore: add the adapter settings"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+"""
+"config.toml" = '''
+command = "python C:\\Users\\someone\\adapter.py"
+'''
+
+[run]
+args = ["audit"]
+
+[expect]
+exit = 1
+stdout = ["relkit audit: fail (exit 1, "]
+stderr = ["config.toml: home-directory"]

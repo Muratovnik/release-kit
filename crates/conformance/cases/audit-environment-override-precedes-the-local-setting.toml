@@ -1,0 +1,31 @@
+description = """
+A non-empty RELKIT_PRIVATE_ROOT precedes the checkout's releasekit.privateRoot: the
+audit applies the environment's policy and never looks at the configured root, which
+here does not exist and would otherwise refuse the audit."""
+
+[fixture]
+config = [["releasekit.privateRoot", "${scratch}/configured-policy"]]
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+"""
+"README.md" = "built on Someservice\n"
+
+[run]
+args = ["audit", "--json"]
+env = { RELKIT_PRIVATE_ROOT = "${private}" }
+
+[expect]
+exit = 1
+json = """
+{"data": {"exposure": {"new": [{"path": "README.md", "kind": "private-value"}]}}}
+"""

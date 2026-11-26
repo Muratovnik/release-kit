@@ -1,0 +1,40 @@
+description = """
+An archive entry whose name climbs out of the artifact's root is an archive-path
+finding; the climbing name is also judged as a path and escapes the repository."""
+
+[[fixture.commits]]
+message = "chore: add an artifact"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+"""
+[fixture.commits.hex]
+"artifact.zip" = """
+504b0304140000000800000021000a4f263d08000000060000000e0000002e2e
+2f6f7574736964652e7478744bce494dcce30200504b01021400140000000800
+000021000a4f263d08000000060000000e000000000000000000000080010000
+00002e2e2f6f7574736964652e747874504b050600000000010001003c000000
+340000000000
+"""
+
+[run]
+args = ["audit", "--json"]
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {
+    "exposure": {
+      "new": [
+        "<any order>",
+        {"path": "artifact.zip", "kind": "archive-path"},
+        {"path": "artifact.zip", "kind": "escapes-repository"}
+      ]
+    }
+  }
+}
+"""

@@ -1,0 +1,38 @@
+description = """
+A declared private value matches without regard to case, and in a path as well as in
+content."""
+
+[fixture.private]
+".publication-private-values" = "# private\n\n InternalService \n"
+
+[[fixture.commits]]
+message = "docs: add notes"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+"""
+"internalservice/README.md" = "clean\n"
+"notes.md" = "talks to INTERNALSERVICE\n"
+
+[run]
+args = ["audit", "--json"]
+env = { RELKIT_PRIVATE_ROOT = "${private}" }
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {
+    "exposure": {
+      "new": [
+        "<any order>",
+        {"path": "internalservice/README.md", "kind": "private-value"},
+        {"path": "notes.md", "kind": "private-value"}
+      ]
+    }
+  }
+}
+"""

@@ -1,0 +1,23 @@
+description = """
+A file with an archive suffix must be a readable archive: one that is not fails as
+archive-limit rather than passing uninspected."""
+
+[[fixture.commits]]
+message = "chore: add an artifact"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+"""
+"artifact.zip" = "not an archive\n"
+
+[run]
+args = ["audit", "--json"]
+
+[expect]
+exit = 1
+json = """
+{"data": {"exposure": {"new": [{"path": "artifact.zip", "kind": "archive-limit"}]}}}
+"""

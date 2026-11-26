@@ -1,0 +1,27 @@
+description = """
+A compressed format the audit cannot decode fails closed as external-content, whatever
+innocent extension it carries."""
+
+[[fixture.commits]]
+message = "chore: add an asset"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+"""
+[fixture.commits.hex]
+"asset.bin" = """
+1f8b08000000000000ff2b28ca2c4b2c49552848acccc94f4c0100cd25a5c60f
+000000
+"""
+
+[run]
+args = ["audit", "--json"]
+
+[expect]
+exit = 1
+json = """
+{"data": {"exposure": {"new": [{"path": "asset.bin", "kind": "external-content"}]}}}
+"""

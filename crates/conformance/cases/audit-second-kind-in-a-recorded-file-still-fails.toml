@@ -1,0 +1,36 @@
+description = """
+Recording one finding is not a licence for the next one in the same file: a second kind
+in a baselined file is new and fails."""
+
+[[fixture.commits]]
+message = "chore: adopt the gate"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+
+[exposure.baseline]
+"config.toml" = ["home-directory"]
+"""
+"config.toml" = '''
+command = "python C:\\Users\\someone\\adapter.py"
+args = ["../neighbour/tool.ps1"]
+'''
+
+[run]
+args = ["audit", "--json"]
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {
+    "exposure": {
+      "new": [{"path": "config.toml", "kind": "escapes-repository"}],
+      "baselined": [{"path": "config.toml", "kind": "home-directory"}]
+    }
+  }
+}
+"""

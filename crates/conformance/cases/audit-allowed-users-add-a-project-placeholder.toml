@@ -1,0 +1,28 @@
+description = """
+allowed_users declares the project's own placeholder account. It adds to the built-in
+placeholders rather than replacing them, and every other home path still fails."""
+
+[[fixture.commits]]
+message = "docs: add notes"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+allowed_users = ["player"]
+"""
+"game.yml" = '''
+path: 'C:\\Users\\Player\\Documents'
+ci: 'C:\Users\runneradmin\x'
+'''
+"other.txt" = "/home/someone/src\n"
+
+[run]
+args = ["audit", "--json"]
+
+[expect]
+exit = 1
+json = """
+{"data": {"exposure": {"new": [{"path": "other.txt", "kind": "home-directory"}]}}}
+"""

@@ -1,0 +1,36 @@
+description = """
+A name declared both as a public product provider and as an owner workflow is a
+contradiction the audit refuses with exit 2."""
+
+[fixture.private]
+".publication-private-values" = "# no exact values\n"
+".publication-owner.toml" = '''
+version = 1
+owner_workflows = ["OwnerWorkbench"]
+'''
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+
+[exposure.providers.OwnerWorkbench]
+role = "product-data-provider"
+allowed_surfaces = ["docs/*"]
+"""
+"README.md" = "# Example\n"
+
+[run]
+args = ["audit", "--json"]
+env = { RELKIT_PRIVATE_ROOT = "${private}" }
+
+[expect]
+exit = 2
+stderr = ["also declared as owner workflow"]
+json = """
+{"command": ["audit"]}
+"""

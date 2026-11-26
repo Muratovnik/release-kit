@@ -1,0 +1,27 @@
+description = """
+A private value that spans several words is still found when a line break wraps it in
+the file."""
+
+[fixture.private]
+".publication-private-values" = "already holds records, so renaming it would orphan them\n"
+
+[[fixture.commits]]
+message = "docs: add notes"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+"""
+"README.md" = "already holds records, so renaming it would\norphan them\n"
+
+[run]
+args = ["audit", "--json"]
+env = { RELKIT_PRIVATE_ROOT = "${private}" }
+
+[expect]
+exit = 1
+json = """
+{"data": {"exposure": {"new": [{"path": "README.md", "kind": "private-value"}]}}}
+"""

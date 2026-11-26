@@ -1,0 +1,29 @@
+description = """
+A submodule entry (gitlink) points at a commit of another repository that this audit
+cannot inspect: with its directory present in the worktree, as a checkout leaves it, it
+is an external-repository finding."""
+
+[[fixture.commits]]
+message = "chore: vendor a library"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+"""
+"README.md" = "# Example\n"
+[fixture.commits.gitlinks]
+"vendor/library" = "1111111111111111111111111111111111111111"
+
+[fixture.worktree.files]
+"vendor/library/README.md" = "submodule content\n"
+
+[run]
+args = ["audit", "--json"]
+
+[expect]
+exit = 1
+json = """
+{"data": {"exposure": {"new": [{"path": "vendor/library", "kind": "external-repository"}]}}}
+"""
