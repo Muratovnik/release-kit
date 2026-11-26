@@ -1,7 +1,9 @@
 //! The parity tool's controls on a scratch repository with a planted owner-policy
 //! finding: the reference agrees with itself, and a relkit that passes everything is
-//! reported as different.
+//! reported as different. Both engines run as the stand-ins the cases use, through the
+//! environment the tool passes to both implementations.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use conformance::case::Fixture;
@@ -22,8 +24,6 @@ push = true
 ".gitignore" = ".cache/\n"
 "relkit.toml" = """
 [exposure]
-check_secrets = false
-check_links = false
 """
 "README.md" = "# Example\n"
 
@@ -80,7 +80,7 @@ fn compare(left: &Path, right: &Path) -> Comparison {
         Path::new(env!("CARGO_BIN_EXE_relkit-parity")),
         &arguments,
         &scratch.base,
-        scratch.environment(),
+        &environment(&scratch),
         None,
     )
     .expect("relkit-parity runs");
@@ -105,6 +105,24 @@ fn compare(left: &Path, right: &Path) -> Comparison {
         differences,
         report: format!("{}\n{}", output.stdout, output.stderr),
     }
+}
+
+/// The case environment with both engines replaced by their stand-ins, as a case sets
+/// them; the parity tool runs both implementations with its own environment.
+fn environment(scratch: &Scratch) -> Vec<(OsString, OsString)> {
+    let mut environment = scratch.environment().to_vec();
+    for (name, value) in [
+        (
+            "RELKIT_BETTERLEAKS",
+            env!("CARGO_BIN_EXE_stand-in-betterleaks"),
+        ),
+        ("STAND_IN_BETTERLEAKS_VERSION", "1.8.1"),
+        ("RELKIT_LYCHEE", env!("CARGO_BIN_EXE_stand-in-lychee")),
+        ("STAND_IN_LYCHEE_VERSION", "0.24.2"),
+    ] {
+        environment.push((name.into(), value.into()));
+    }
+    environment
 }
 
 fn row<'a>(comparison: &'a Comparison, mode: &str) -> &'a Value {
