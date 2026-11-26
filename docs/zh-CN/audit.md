@@ -48,6 +48,11 @@ allowed_surfaces = ["src/*", "docs/*", "tests/provider/*"]
 "docs/screenshots/*" = "anonymized"
 ```
 
+`exclude`、`provenance_required`、`[exposure.provenance]` 和 `allowed_surfaces` 中的
+路径模式是 shell 风格的 glob，与以 `/` 分隔的仓库路径进行匹配。匹配在所有平台上都区分
+大小写，与 Git 记录路径的方式一致，因此 audit 在 Windows 和 Linux 上给出相同的结论。
+`*` 也匹配 `/`：`tests/*` 覆盖 `tests/a/b.toml`。
+
 供应商的名称并不会仅仅因为所有者使用了它的服务而变成私有信息。供应商角色的词表是封闭
 的：仅属于所有者的工作流不能被重新标注为产品供应商。被声明为 `machine-derived` 的材料
 仍然算作问题，必须在发布前替换；`anonymized` 是项目对「已完成复核」的断言，而不是自动

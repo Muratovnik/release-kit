@@ -1,0 +1,38 @@
+description = """
+A path glob matches the case it is written in, on every platform: Git records paths
+with their case, so `tests/*` does not exclude `Tests/fixture.toml`, and the audit gives
+the same verdict on Windows as on Linux."""
+
+[[fixture.commits]]
+message = "test: add a fixture"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+exclude = ["tests/*"]
+"""
+"Tests/fixture.toml" = '''
+command = "python C:\\Users\\someone\\adapter.py"
+'''
+
+[run]
+args = ["audit", "--json"]
+
+[run.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {
+    "exposure": {
+      "new": [{"path": "Tests/fixture.toml", "kind": "home-directory"}],
+      "excluded": []
+    }
+  }
+}
+"""

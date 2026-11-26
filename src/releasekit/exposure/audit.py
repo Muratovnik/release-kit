@@ -27,7 +27,7 @@ from collections import Counter
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from fnmatch import fnmatch
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 from . import hosted_ci, rules
@@ -299,7 +299,9 @@ def _changed_blob_paths(
             raise RuntimeError("Git history blob/path inventory returned malformed metadata")
         object_id = fields[3].decode("ascii", errors="strict")
         relative = records[index + 1].decode("utf-8", errors="surrogateescape")
-        if set(object_id) != {"0"} and not any(fnmatch(relative, pattern) for pattern in exclude):
+        if set(object_id) != {"0"} and not any(
+            fnmatchcase(relative, pattern) for pattern in exclude
+        ):
             paths.setdefault(object_id, set()).add(relative)
             if symlinks is not None and fields[1] == b"120000":
                 symlinks.add((object_id, relative))
@@ -310,7 +312,7 @@ def _changed_blob_paths(
     # for a blob already seen in commit history. ls-tree preserves names and modes;
     # rev-list --objects only offers one unframed display name per object.
     for mode, object_id, relative in _public_tree_entries(root, scope):
-        if any(fnmatch(relative, pattern) for pattern in exclude):
+        if any(fnmatchcase(relative, pattern) for pattern in exclude):
             continue
         paths.setdefault(object_id, set()).add(relative)
         if symlinks is not None and mode == "120000":
@@ -497,7 +499,7 @@ def _blob_history_failures(
             wrapped: dict[str, bool] = {}
             for relative in sorted(paths[object_id]):
                 details: dict[str, str] = {}
-                excluded = any(fnmatch(relative, pattern) for pattern in exclude)
+                excluded = any(fnmatchcase(relative, pattern) for pattern in exclude)
                 if (
                     not excluded
                     and (object_id, relative) in symlink_blobs
@@ -1168,11 +1170,11 @@ def _provenance_details(
     required: Sequence[str],
     declarations: Mapping[str, str],
 ) -> dict[str, str]:
-    matches = {kind for pattern, kind in declarations.items() if fnmatch(relative, pattern)}
+    matches = {kind for pattern, kind in declarations.items() if fnmatchcase(relative, pattern)}
     found: dict[str, str] = {}
     if len(matches) > 1:
         found[PROVENANCE_CONFLICT] = "path matches conflicting provenance declarations"
-    if any(fnmatch(relative, pattern) for pattern in required) and not matches:
+    if any(fnmatchcase(relative, pattern) for pattern in required) and not matches:
         found[PROVENANCE_MISSING] = "publication candidate has no provenance declaration"
     if "machine-derived" in matches:
         found[MACHINE_DERIVED] = "declared as derived from an owner's machine"
@@ -1464,7 +1466,7 @@ def scan(
     for relative in candidates:
         from_index = staged or relative in skip_worktree
         unsuppressible = {rules.PRIVATE_PATH} if rules.is_owner_policy_path(relative) else set()
-        if any(fnmatch(relative, pattern) for pattern in exclude):
+        if any(fnmatchcase(relative, pattern) for pattern in exclude):
             report.excluded.append(relative)
             unmatched.pop(relative, None)
             is_gitlink = tracked_modes.get(relative) == "160000" and (
@@ -2011,7 +2013,7 @@ def history_failures(
         )
     )
     for relative in sorted(history_paths):
-        excluded = any(fnmatch(relative, pattern) for pattern in exclude)
+        excluded = any(fnmatchcase(relative, pattern) for pattern in exclude)
         if excluded:
             if rules.is_owner_policy_path(relative):
                 failures.append(f"history {relative}: {rules.PRIVATE_PATH}")
@@ -2206,7 +2208,7 @@ def history_failures(
                 # The tree of a pushed commit also holds files the remote already has,
                 # which this push neither adds nor changes.
                 continue
-            if any(fnmatch(relative, pattern) for pattern in exclude):
+            if any(fnmatchcase(relative, pattern) for pattern in exclude):
                 kinds = set(
                     _owner_text_details(
                         content,

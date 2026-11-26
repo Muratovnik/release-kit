@@ -15,7 +15,7 @@ import threading
 import unicodedata
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from fnmatch import fnmatch
+from fnmatch import fnmatchcase
 from functools import lru_cache
 from pathlib import PurePosixPath
 from typing import NamedTuple
@@ -427,7 +427,7 @@ def _provider_surface(
         return ""
     for provider, surfaces in providers.items():
         if _declared_name(prepared, (provider,)) and not any(
-            fnmatch(normalized_path, _normalized_value(surface)) for surface in surfaces
+            fnmatchcase(normalized_path, _normalized_value(surface)) for surface in surfaces
         ):
             return f"provider {provider} is outside its declared surfaces"
     return ""
@@ -588,7 +588,7 @@ def kinds_in_path(
         kinds.add(OWNER_WORKFLOW)
     for provider, surfaces in (providers or {}).items():
         if _normalized(provider).casefold() in folded and not any(
-            fnmatch(normalized, _normalized(item)) for item in surfaces
+            fnmatchcase(normalized, _normalized(item)) for item in surfaces
         ):
             kinds.add(PROVIDER_SURFACE)
     suffixes = DEFAULT_FORBIDDEN_SUFFIXES | {item.lower() for item in forbidden_suffixes}

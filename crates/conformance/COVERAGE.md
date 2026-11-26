@@ -46,7 +46,7 @@ also touches them.
 
 | Key | Status | Cases |
 | --- | --- | --- |
-| `exclude` | port | `audit-excluded-path-is-not-scanned`, `audit-configured-owner-pattern-in-file-content`, `audit-exclusions-never-suppress-external-lfs-content`, `audit-owner-policy-files-cannot-be-excluded-or-baselined` |
+| `exclude` | port | `audit-excluded-path-is-not-scanned`, `audit-exclude-glob-is-case-sensitive`, `audit-configured-owner-pattern-in-file-content`, `audit-exclusions-never-suppress-external-lfs-content`, `audit-owner-policy-files-cannot-be-excluded-or-baselined` |
 | `baseline` | port, simplified | `audit-recorded-finding-passes-and-is-reported`, `audit-second-kind-in-a-recorded-file-still-fails`, `audit-record-that-no-longer-matches-fails`, `audit-strict-fails-on-a-remaining-baseline`, `audit-owner-privacy-cannot-be-baseline-debt` |
 | `private_paths` | port | `audit-private-path-surfaces`, `audit-declared-private-paths-keep-structural-exceptions` |
 | `private_files` | port | `audit-private-path-surfaces` |

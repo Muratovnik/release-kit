@@ -47,6 +47,7 @@
 
 # The baseline, exclusions and file content checks
 "audit-excluded-path-is-not-scanned" = "the baseline, exclusions and file content checks"
+"audit-exclude-glob-is-case-sensitive" = "the baseline, exclusions and file content checks"
 "audit-configured-owner-pattern-in-file-content" = "the baseline, exclusions and file content checks"
 "audit-owner-policy-files-cannot-be-excluded-or-baselined" = "the baseline, exclusions and file content checks"
 "audit-owner-privacy-cannot-be-baseline-debt" = "the baseline, exclusions and file content checks"

@@ -49,6 +49,12 @@ allowed_surfaces = ["src/*", "docs/*", "tests/provider/*"]
 "docs/screenshots/*" = "anonymized"
 ```
 
+The path patterns of `exclude`, `provenance_required`, `[exposure.provenance]` and
+`allowed_surfaces` are shell-style globs matched against repository paths, which use
+`/`. Matching is case-sensitive on every platform, as Git records paths, so an audit
+gives the same verdict on Windows as on Linux. `*` also matches `/`: `tests/*` covers
+`tests/a/b.toml`.
+
 A provider's name is not private just because an owner uses its service. The
 provider role vocabulary is closed: an owner-only workflow cannot be relabeled
 as a product provider. Material declared `machine-derived` remains a finding and
