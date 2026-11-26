@@ -6,7 +6,8 @@ use [SECURITY.md](SECURITY.md) for sensitive reports.
 
 ## Isolated setup
 
-Install Python 3.11+ and Git. From a reviewed source checkout, create a local
+Install Python 3.11+, Git and [rustup](https://rustup.rs/), which provides the Rust
+toolchain `rust-toolchain.toml` pins. From a reviewed source checkout, create a local
 virtual environment; this repository already ignores `.cache/`:
 
 ```text
@@ -44,11 +45,15 @@ Keep cache/temp overrides local to this shell, not global settings.
 ## Checks
 
 For CLI development, run `python tools/check.py`. It runs stdlib tests, Ruff lint
-and format checks with a canonical temporary path, important on macOS.
+and format checks with a canonical temporary path, important on macOS, then
+`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`,
+which includes the black-box conformance suite against the Python reference (see
+AGENTS.md). Without `cargo` the check fails.
 On a machine with a heavy-process gate (`heavy-gate.json` on PATH, protocol 1), the
-tests run through it as the `tests` kind of `.heavy-gate.toml`, with the worker count
-it grants; when it has no room the check exits 75 and says why, and
-`HEAVY_GATE_WAIT=1` waits instead. Everywhere else they run directly.
+tests run through it as the `tests` kind of `.heavy-gate.toml`, and `cargo clippy` and
+`cargo test` as the `cargo` kind, with the worker count it grants; when it has no room
+the check exits 75 and says why, and `HEAVY_GATE_WAIT=1` waits instead. Everywhere
+else they run directly.
 
 For the full development check, install `uv` on PATH using its
 [official instructions](https://docs.astral.sh/uv/getting-started/installation/), then run:

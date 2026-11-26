@@ -10,6 +10,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import tomllib
@@ -151,6 +152,77 @@ class CheckHeavyGateTests(unittest.TestCase):
         environment = {"PATH": os.pathsep.join((str(self.empty), str(self.bin), str(second)))}
         argv = check.command([check.TESTS], environment)
         self.assertEqual([sys.executable, str(self.bin / "gate.py"), "run"], argv[:3])
+
+    def fake_cargo(self) -> str:
+        """An executable named `cargo` in the stand-in gate's directory; never started."""
+        path = self.bin / ("cargo.exe" if sys.platform == "win32" else "cargo")
+        path.write_text("", encoding="utf-8")
+        path.chmod(0o755)
+        found = shutil.which("cargo", path=str(self.bin))
+        self.assertIsNotNone(found)
+        return found
+
+    def test_cargo_builds_go_through_the_gate_as_kind_cargo_with_k_as_jobs(self):
+        self.install_gate()
+        cargo = self.fake_cargo()
+        environment = {"PATH": str(self.bin)}
+        for arguments in (
+            [check.CARGO, "test", check.CARGO_JOBS],
+            [check.CARGO, "clippy", "--all-targets", check.CARGO_JOBS, "--", "-D", "warnings"],
+        ):
+            with self.subTest(arguments=arguments):
+                argv = check.command(arguments, environment)
+                separator = argv.index("--")
+                self.assertEqual(
+                    ["run", "--kind", "cargo", "--want", str(check.CARGO_WANT)],
+                    argv[2:separator],
+                )
+                self.assertEqual([cargo, *arguments[1:]], argv[separator + 1 :])
+
+    def test_without_a_gate_cargo_runs_directly_with_its_own_job_count(self):
+        cargo = self.fake_cargo()
+        argv = check.command(
+            [check.CARGO, "clippy", "--all-targets", check.CARGO_JOBS, "--", "-D", "warnings"],
+            {"PATH": str(self.bin)},
+        )
+        self.assertEqual([cargo, "clippy", "--all-targets", "--", "-D", "warnings"], argv)
+
+    def test_cargo_fmt_is_not_heavy_and_never_reaches_the_gate(self):
+        self.install_gate()
+        cargo = self.fake_cargo()
+        argv = check.command([check.CARGO, "fmt", "--check"], {"PATH": str(self.bin)})
+        self.assertEqual([cargo, "fmt", "--check"], argv)
+
+    def test_a_missing_cargo_fails_the_check_before_any_gate_runs(self):
+        code, output = self.check([check.CARGO, "fmt", "--check"])
+        self.assertEqual(1, code)
+        self.assertIn("cargo is not on PATH", output)
+        self.assertEqual([], self.calls("runner"))
+
+    def test_the_conformance_suite_tests_this_trees_reference_under_this_python(self):
+        name = "relkit-reference.exe" if sys.platform == "win32" else "relkit-reference"
+        outside = self.folder / "elsewhere"
+        for target, expected in (
+            (None, ROOT / "target" / "debug" / name),
+            ("build/rust", ROOT / "build" / "rust" / "debug" / name),
+            (str(outside), outside / "debug" / name),
+        ):
+            with self.subTest(target=target):
+                environment = {} if target is None else {"CARGO_TARGET_DIR": target}
+                added = check.conformance(environment)
+                self.assertEqual(str(expected), added[check.UNDER_TEST])
+                self.assertEqual(sys.executable, added[check.UNDER_TEST_PYTHON])
+
+    def test_the_rules_file_declares_the_kind_check_runs_cargo_as(self):
+        rules = tomllib.loads((ROOT / ".heavy-gate.toml").read_text(encoding="utf-8"))
+        [kind] = [kind for kind in rules["kind"] if kind["name"] == check.CARGO_KIND]
+        self.assertLessEqual(kind["workers"]["min"], check.CARGO_WANT)
+        self.assertGreaterEqual(kind["workers"]["max"], check.CARGO_WANT)
+        heavy = [" ".join(gate[:2]) for gate in check.GATES if check.CARGO_JOBS in gate]
+        self.assertEqual(["cargo clippy", "cargo test"], heavy)
+        for prefix in heavy:
+            self.assertIn(prefix, kind["commands"])
+        self.assertEqual(check.CARGO_JOBS, kind["suggest"])
 
     def test_the_rules_file_declares_the_kind_check_runs_the_suite_as(self):
         rules = tomllib.loads((ROOT / ".heavy-gate.toml").read_text(encoding="utf-8"))

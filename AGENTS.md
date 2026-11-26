@@ -93,7 +93,26 @@ python tools/check.py
 
 It runs stdlib unittest discovery, Ruff lint and Ruff format checks with the exact
 source import path and a canonical temporary directory. This matters on hosts
-where the system temporary path contains a link.
+where the system temporary path contains a link. It then runs the Rust workspace's
+gates: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and
+`cargo test`. The toolchain is pinned in `rust-toolchain.toml`; a machine without
+`cargo` fails the check.
+
+`cargo test` includes the black-box conformance suite in `crates/conformance`, the
+specification any `relkit` implementation must meet. Each file in
+`crates/conformance/cases/` is one case and one test, written as data: fixture
+repository, command, input, environment and expected exit code, JSON and stderr text.
+The suite runs the executable named by the absolute path in `RELKIT_UNDER_TEST` and
+fails, never skips, without it. `tools/check.py` names the Python reference shim
+`relkit-reference` (built by the same `cargo test`, running this source tree under the
+check's interpreter). Cases that provision an engine from a local source copy the
+official archives from `RELKIT_CONFORMANCE_ENGINES`, else `RELKIT_CACHE_DIR`, else
+`.cache/release-kit/`; a missing archive fails those cases. With `RELKIT_UNDER_TEST`
+set, run the suite alone, or the cases whose names contain a word, with:
+
+```text
+cargo test -p conformance --test cases -- push
+```
 
 Discovery is the stdlib's, but the tests run across processes through
 `tools/parallel_tests.py`, because the suite is dominated by integration tests that
