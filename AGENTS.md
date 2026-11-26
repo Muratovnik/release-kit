@@ -69,8 +69,8 @@ The tool is being ported to Rust. From release 0.37.0 until the Python implement
 under `src/releasekit` is removed, that implementation takes fixes only: no new
 command, flag, finding kind, `relkit.toml` key or JSON field. New capability goes into
 the Rust implementation. A Python fix still needs a test that fails without it, and
-that test drives the `relkit` command line and checks its exit code, `--json` output
-or stderr, so the Rust port can carry the same case.
+that test is a case of the conformance suite in `crates/conformance/cases/` (see
+Verification commands), so the Rust implementation has to meet it too.
 
 ## Service-file ownership
 
