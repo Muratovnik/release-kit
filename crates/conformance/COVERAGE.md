@@ -59,14 +59,19 @@ also touches them.
 | `[exposure.providers.*] role, allowed_surfaces` | port | `audit-provider-surface`, `audit-provider-cannot-be-an-owner-workflow` |
 | `provenance_required`, `[exposure.provenance]` | port | `audit-provenance` |
 | `owner_identities` | later slice (history) | — |
-| `check_secrets`, `check_links` | withdrawn | — (cases still set them to keep engines out of policy cases; see below) |
+| `check_secrets`, `check_links` | withdrawn | — (no case sets them; cases run the engine stand-ins instead, see below) |
 | `forbidden_suffixes`, `allowed_identities`, `include_candidates`, `inspect_archives` | withdrawn | — (the behaviour of the last two defaults stays: `audit-untracked-candidate-is-scanned`, archive cases) |
 | `[changelog]`, `[release]` keys | later slice | — |
 | renamed changelog profile `vue-like`, profile `legacy` | withdrawn | — |
 
-Engines stay out of the policy cases through `check_secrets = false` and
-`check_links = false`, the two keys the suite itself relies on. A port that withdraws
-them needs another way to run a case without engines, or these cases change.
+No key switches the engines off, so an audit that reaches them runs both. A case that
+does not exercise a real engine runs the stand-ins this crate builds (`src/bin/`):
+`run.env` sets `RELKIT_BETTERLEAKS` to `${stand_in_betterleaks}` and `RELKIT_LYCHEE` to
+`${stand_in_lychee}`, with the pinned versions in `STAND_IN_BETTERLEAKS_VERSION` and
+`STAND_IN_LYCHEE_VERSION`. Only an override's version is checked, so the command takes
+its whole engine path, with no archive and no network, and each stand-in reports a clean
+scan (exit `0` in `data.engines`) unless the case asks for a finding or a failure. A
+case that exercises a real engine sets only the other engine's stand-in.
 
 ## Owner policy
 
@@ -120,6 +125,7 @@ them needs another way to run a case without engines, or these cases change.
 | symlinks, junctions and reparse points in the worktree | not black-box | portable fixtures cannot make them on every host; the Python scope tests keep them |
 | engine scratch cleanup, `engine_cleanup_unconfirmed` | not black-box | needs an engine that cannot be stopped; the Python engine tests keep it |
 | engine provisioning from a verified local archive | port | `engine-local-archive`, `engine-tampered-archive`, `audit-no-download-without-a-cached-engine-refuses` |
+| operator-provisioned engines (`RELKIT_BETTERLEAKS`, `RELKIT_LYCHEE`), only their version checked | port | `engine-stand-in-finding`, `audit-engine-operational-exit-refuses`, and every case run with the stand-ins |
 
 ## Cases of later slices
 

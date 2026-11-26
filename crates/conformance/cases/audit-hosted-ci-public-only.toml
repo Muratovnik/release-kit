@@ -11,8 +11,6 @@ message = "ci: add workflows"
 ".gitignore" = ".cache/\n"
 "relkit.toml" = """
 [exposure]
-check_secrets = false
-check_links = false
 hosted_ci = "public-only"
 """
 ".github/workflows/ci.yml" = """
@@ -51,6 +49,12 @@ jobs:
 
 [run]
 args = ["audit", "--json"]
+
+[run.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
 
 [expect]
 exit = 1

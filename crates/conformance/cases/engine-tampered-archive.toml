@@ -13,8 +13,6 @@ message = "docs: start the project"
 ".gitignore" = ".cache/\n"
 "relkit.toml" = """
 [exposure]
-check_secrets = true
-check_links = false
 """
 "README.md" = "# Example\n"
 
@@ -24,6 +22,8 @@ args = ["audit", "--no-download", "--json"]
 [run.env]
 RELKIT_CACHE_DIR = "${engine_cache}"
 RELKIT_APPROVED_EXTERNAL_CACHE = "${engine_cache}"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
 
 [expect]
 exit = 2

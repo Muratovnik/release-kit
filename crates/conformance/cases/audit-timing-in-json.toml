@@ -1,7 +1,8 @@
 description = """
 Under --json the worktree audit adds data.timing: the wall time and one object per stage
-that ran, with its name, seconds and whether it ran beside the others; the elapsed
-report and the summary line go to stderr so stdout stays one object."""
+that ran, with its name, seconds and whether it ran beside the others, listed as the
+stages end and so in no fixed order; the elapsed report and the summary line go to
+stderr so stdout stays one object."""
 
 [[fixture.commits]]
 message = "docs: start the project"
@@ -9,13 +10,17 @@ message = "docs: start the project"
 ".gitignore" = ".cache/\n"
 "relkit.toml" = """
 [exposure]
-check_secrets = false
-check_links = false
 """
 "README.md" = "# Example\n"
 
 [run]
 args = ["audit", "--json"]
+
+[run.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
 
 [expect]
 exit = 0
@@ -25,7 +30,14 @@ json = """
   "data": {
     "timing": {
       "elapsed_seconds": "${any}",
-      "stages": [{"name": "policy-rules", "seconds": "${any}", "concurrent": "${any}"}]
+      "stages": [
+        "<any order>",
+        {"name": "provision", "seconds": "${any}", "concurrent": "${any}"},
+        {"name": "snapshot", "seconds": "${any}", "concurrent": "${any}"},
+        {"name": "betterleaks", "seconds": "${any}", "concurrent": "${any}"},
+        {"name": "lychee", "seconds": "${any}", "concurrent": "${any}"},
+        {"name": "policy-rules", "seconds": "${any}", "concurrent": "${any}"}
+      ]
     }
   }
 }

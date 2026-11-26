@@ -14,10 +14,12 @@
 //!
 //! Placeholders in a case: `${scratch}`, `${root}` (the repository and working
 //! directory), `${private}` (the owner-policy directory), `${remote}` (the bare
-//! `origin`), `${engine_cache}`, `${home}`, `${stand_in_betterleaks}`, `${zero}` (the
-//! null object name), `${rev:SPEC}` and `${short:SPEC}` (a full and a 12-character
-//! object name in the repository). Paths are expanded in the run section and written
-//! back as placeholders in the output; revisions are expanded on both sides.
+//! `origin`), `${engine_cache}`, `${home}`, `${stand_in_betterleaks}` and
+//! `${stand_in_lychee}` (the engine stand-ins, for `RELKIT_BETTERLEAKS` and
+//! `RELKIT_LYCHEE`), `${zero}` (the null object name), `${rev:SPEC}` and `${short:SPEC}`
+//! (a full and a 12-character object name in the repository). Paths are expanded in the
+//! run section and written back as placeholders in the output; revisions are expanded on
+//! both sides.
 
 pub mod case;
 pub mod fixture;
@@ -40,6 +42,7 @@ pub const UNDER_TEST: &str = "RELKIT_UNDER_TEST";
 /// Executables of this crate that cases refer to by placeholder.
 pub struct Tools {
     pub stand_in_betterleaks: PathBuf,
+    pub stand_in_lychee: PathBuf,
 }
 
 /// The executable under test, from the value of `RELKIT_UNDER_TEST`.
@@ -69,7 +72,7 @@ pub fn run_case(path: &Path, relkit: &Path, tools: &Tools) -> Result<(), String>
     let scratch = Scratch::new()?;
     scratch.build(&case.fixture)?;
 
-    let paths: [(&str, &Path); 7] = [
+    let paths: [(&str, &Path); 8] = [
         ("scratch", &scratch.base),
         ("root", &scratch.root),
         ("private", &scratch.private),
@@ -77,6 +80,7 @@ pub fn run_case(path: &Path, relkit: &Path, tools: &Tools) -> Result<(), String>
         ("engine_cache", &scratch.engine_cache),
         ("home", &scratch.home),
         ("stand_in_betterleaks", &tools.stand_in_betterleaks),
+        ("stand_in_lychee", &tools.stand_in_lychee),
     ];
     let mut revisions = |name: &str, argument: Option<&str>| -> Result<Option<String>, String> {
         match (name, argument) {

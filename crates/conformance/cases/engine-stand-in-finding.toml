@@ -10,8 +10,6 @@ message = "feat: add settings"
 ".gitignore" = ".cache/\n"
 "relkit.toml" = """
 [exposure]
-check_secrets = true
-check_links = false
 """
 "README.md" = "# Example\n"
 "config/settings.txt" = "token = STAND-IN-SECRET-0001\n"
@@ -21,8 +19,10 @@ args = ["audit", "--no-download", "--json"]
 
 [run.env]
 RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
-STAND_IN_VERSION = "1.8.1"
-STAND_IN_MARKER = "STAND-IN-SECRET"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+STAND_IN_BETTERLEAKS_MARKER = "STAND-IN-SECRET"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
 
 [expect]
 exit = 1
@@ -30,6 +30,6 @@ stderr = ["stand-in betterleaks: finding in config/settings.txt", "relkit audit:
 json = """
 {
   "command": ["audit"],
-  "data": {"scope": "worktree", "engines": {"betterleaks": 10, "lychee": null}}
+  "data": {"scope": "worktree", "engines": {"betterleaks": 10, "lychee": 0}}
 }
 """

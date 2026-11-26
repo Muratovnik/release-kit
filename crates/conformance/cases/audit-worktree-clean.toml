@@ -12,15 +12,19 @@ message = "docs: start the project"
 ".gitignore" = ".cache/\n"
 "relkit.toml" = """
 [exposure]
-check_secrets = false
-check_links = false
 """
 "README.md" = "# Example\n"
 "docs/notes.md" = "This project talks to nobody in particular.\n"
 
 [run]
 args = ["audit", "--json"]
-env = { RELKIT_PRIVATE_ROOT = "${private}" }
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
 
 [expect]
 exit = 0
@@ -31,7 +35,7 @@ json = """
   "root": "${root}",
   "data": {
     "scope": "worktree",
-    "engines": {"betterleaks": null, "lychee": null},
+    "engines": {"betterleaks": 0, "lychee": 0},
     "exposure": {"new": [], "baselined": []}
   },
   "errors": []

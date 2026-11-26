@@ -1,6 +1,7 @@
 description = """
 --no-download makes a missing verified engine an operational failure: with an empty
-engine cache the audit refuses with exit 2 and records no engine result."""
+engine cache the audit refuses with exit 2 and records no engine result. Lychee is the
+stand-in, so the missing engine is Betterleaks."""
 
 [[fixture.commits]]
 message = "docs: start the project"
@@ -8,8 +9,6 @@ message = "docs: start the project"
 ".gitignore" = ".cache/\n"
 "relkit.toml" = """
 [exposure]
-check_secrets = true
-check_links = false
 """
 "README.md" = "# Example\n"
 
@@ -19,6 +18,8 @@ args = ["audit", "--no-download", "--json"]
 [run.env]
 RELKIT_CACHE_DIR = "${engine_cache}"
 RELKIT_APPROVED_EXTERNAL_CACHE = "${engine_cache}"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
 
 [expect]
 exit = 2

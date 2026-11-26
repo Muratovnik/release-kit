@@ -8,6 +8,7 @@ use conformance::{Tools, run_case, under_test};
 fn tools() -> Tools {
     Tools {
         stand_in_betterleaks: PathBuf::from(env!("CARGO_BIN_EXE_stand-in-betterleaks")),
+        stand_in_lychee: PathBuf::from(env!("CARGO_BIN_EXE_stand-in-lychee")),
     }
 }
 

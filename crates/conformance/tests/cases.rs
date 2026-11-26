@@ -39,6 +39,7 @@ fn main() {
                 let relkit = relkit.map_err(Failed::from)?;
                 let tools = Tools {
                     stand_in_betterleaks: PathBuf::from(env!("CARGO_BIN_EXE_stand-in-betterleaks")),
+                    stand_in_lychee: PathBuf::from(env!("CARGO_BIN_EXE_stand-in-lychee")),
                 };
                 run_case(&path, &relkit, &tools).map_err(Failed::from)
             })

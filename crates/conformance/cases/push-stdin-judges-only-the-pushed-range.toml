@@ -17,8 +17,6 @@ push = true
 ".gitignore" = ".cache/\n"
 "relkit.toml" = """
 [exposure]
-check_secrets = false
-check_links = false
 """
 "README.md" = "# Example\n"
 "docs/notes.md" = "An early draft about Someservice.\n"
@@ -31,7 +29,13 @@ message = "docs: rewrite the notes"
 [run]
 args = ["audit", "--push", "--remote", "origin", "--no-download", "--json"]
 stdin = "refs/heads/main ${rev:HEAD} refs/heads/main ${rev:refs/remotes/origin/main}\n"
-env = { RELKIT_PRIVATE_ROOT = "${private}" }
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
 
 [expect]
 exit = 0

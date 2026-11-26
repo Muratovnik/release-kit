@@ -9,8 +9,6 @@ message = "chore: add artifacts"
 ".gitignore" = ".cache/\n"
 "relkit.toml" = """
 [exposure]
-check_secrets = false
-check_links = false
 """
 [fixture.commits.hex]
 "outside.zip" = """
@@ -33,6 +31,12 @@ a6410f0000000d0000000c0000007061636b6167652f6c696e6bd3d3d32f492c
 
 [run]
 args = ["audit", "--json"]
+
+[run.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
 
 [expect]
 exit = 1
