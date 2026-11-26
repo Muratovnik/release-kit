@@ -91,3 +91,27 @@ JSON, so either ending meets them; the test `crates/relkit/tests/line_endings.rs
 on every platform. JSON readers and terminals accept either ending.
 
 Approved by the maintainer on 2026-11-26.
+
+## <a id="d6"></a>D6. Withdrawn `relkit.toml` keys
+
+**What differs.** The Rust implementation does not read these keys of `relkit.toml`:
+`forbidden_suffixes`, `allowed_identities`, `include_candidates`, `inspect_archives`,
+`check_secrets` and `check_links` in `[exposure]`; `section_aliases` and
+`generator.command` in `[changelog]`; `candidate_artifact` in `[release]`; and the
+changelog profiles `legacy` and `vue-like` (the former name of
+`conventional-changelog`). A configuration that sets one is refused when it loads: the
+audit exits 2 and the error names the key or the profile
+(`audit-withdrawn-policy-key-refuses`). The reference reads them. Without a `profile`
+the Rust implementation declares no changelog profile, where the reference assumes
+`legacy`; the audit does not use the profile.
+
+The behaviour the defaults of the withdrawn `[exposure]` switches gave stays: both
+engines run, untracked files that are not ignored are judged, and archives are
+inspected.
+
+**Why.** No adopting repository sets any of them, and every adopter that uses a
+changelog names `strict` or `conventional-changelog`. A key that is read but never set
+is code to carry and test for no one; a key that is silently ignored would let an
+adopter trust a setting that does nothing, so it is refused by name instead.
+
+Approved by the maintainer on 2026-11-26.

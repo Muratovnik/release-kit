@@ -1,0 +1,42 @@
+description = """
+Every audit reads the [release] table of relkit.toml, so an invalid one refuses the
+audit with exit 2 before anything is scanned, not only the release that would use it:
+here a version_pattern without the one capturing group that holds the version."""
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+
+[release]
+version_file = "VERSION"
+version_pattern = "[0-9]+[.][0-9]+[.][0-9]+"
+assets = []
+checks = [["make", "check"]]
+smoke = [["make", "smoke"]]
+smoke_platforms = ["linux"]
+"""
+"README.md" = "# Example\n"
+"VERSION" = "1.2.3\n"
+
+[run]
+args = ["audit", "--json"]
+
+[run.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 2
+stderr = ["release.version_pattern needs exactly one capturing group"]
+json = """
+{
+  "command": ["audit"],
+  "data": {"scope": "worktree"},
+  "errors": [{"code": "configuration_error"}]
+}
+"""

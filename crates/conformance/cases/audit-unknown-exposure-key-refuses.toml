@@ -1,0 +1,33 @@
+description = """
+A key of [exposure] the tool does not know refuses the audit with exit 2 and is named:
+a misspelt rule would otherwise be silently off while the audit reports a pass."""
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+forbid_ai_atribution = true
+"""
+"README.md" = "# Example\n"
+
+[run]
+args = ["audit", "--json"]
+
+[run.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 2
+stderr = ["unknown [exposure] key(s): forbid_ai_atribution"]
+json = """
+{
+  "command": ["audit"],
+  "data": {"scope": "worktree"},
+  "errors": [{"code": "configuration_error"}]
+}
+"""

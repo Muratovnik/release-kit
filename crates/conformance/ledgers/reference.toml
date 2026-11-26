@@ -6,3 +6,6 @@
 # reference meets it, until it is removed from this list.
 
 [differs]
+"audit-withdrawn-policy-key-refuses" = "DIFFERENCES.md#d6"
+"audit-owner-pattern-with-look-around-is-refused" = "DIFFERENCES.md#d2"
+"audit-owner-pattern-with-ascii-flag-is-refused" = "DIFFERENCES.md#d2"

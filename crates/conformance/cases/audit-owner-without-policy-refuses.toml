@@ -23,5 +23,9 @@ STAND_IN_LYCHEE_VERSION = "0.24.2"
 [expect]
 exit = 2
 json = """
-{"command": ["audit"], "data": {"scope": "worktree"}}
+{
+  "command": ["audit"],
+  "data": {"scope": "worktree"},
+  "errors": [{"code": "configuration_error"}]
+}
 """

@@ -29,6 +29,7 @@ also touches them.
 | `audit` (worktree scope, default) | port | every `audit-*` case; `audit-worktree-clean` |
 | `audit --json` envelope, exit/status pairing | port | every case with `expect.json`; `audit-usage-error-json` |
 | exit codes `0`, `1`, `2` | port | `audit-worktree-clean`, `audit-worktree-private-value`, `audit-configured-missing-policy-refuses` |
+| `relkit.toml` missing: exit 2, `configuration_error` | port | `audit-missing-repository-policy-refuses` |
 | summary line `relkit audit: <status> (exit N, X.Xs)` | port | `audit-summary-and-stage-lines-without-json`, `audit-findings-in-text-output` |
 | stage lines and the elapsed-time report; `data.timing` | port | `audit-summary-and-stage-lines-without-json`, `audit-timing-in-json`, `audit-engine-operational-exit-refuses` |
 | `--root` | port | `audit-root-flag-names-the-repository` |
@@ -46,6 +47,7 @@ also touches them.
 
 | Key | Status | Cases |
 | --- | --- | --- |
+| a key `[exposure]` does not know is refused by name | port | `audit-unknown-exposure-key-refuses` |
 | `exclude` | port | `audit-excluded-path-is-not-scanned`, `audit-exclude-glob-is-case-sensitive`, `audit-configured-owner-pattern-in-file-content`, `audit-exclusions-never-suppress-external-lfs-content`, `audit-owner-policy-files-cannot-be-excluded-or-baselined` |
 | `baseline` | port, simplified | `audit-recorded-finding-passes-and-is-reported`, `audit-second-kind-in-a-recorded-file-still-fails`, `audit-record-that-no-longer-matches-fails`, `audit-strict-fails-on-a-remaining-baseline`, `audit-owner-privacy-cannot-be-baseline-debt` |
 | `private_paths` | port | `audit-private-path-surfaces`, `audit-declared-private-paths-keep-structural-exceptions` |
@@ -63,9 +65,11 @@ also touches them.
 | `provenance_required`, `[exposure.provenance]` | port | `audit-provenance` |
 | `owner_identities` | later slice (history) | — |
 | `check_secrets`, `check_links` | withdrawn | — (no case sets them; cases run the engine stand-ins instead, see below) |
-| `forbidden_suffixes`, `allowed_identities`, `include_candidates`, `inspect_archives` | withdrawn | — (the behaviour of the last two defaults stays: `audit-untracked-candidate-is-scanned`, archive cases) |
-| `[changelog]`, `[release]` keys | later slice | — |
-| renamed changelog profile `vue-like`, profile `legacy` | withdrawn | — |
+| `forbidden_suffixes`, `allowed_identities`, `include_candidates`, `inspect_archives` | withdrawn | the Rust implementation refuses them by name ([D6](DIFFERENCES.md#d6)): `audit-withdrawn-policy-key-refuses`; the behaviour of the last two defaults stays: `audit-untracked-candidate-is-scanned`, archive cases |
+| `[changelog]` and `[release]` read and validated by every audit | port | `audit-invalid-changelog-settings-refuse`, `audit-invalid-release-settings-refuse` |
+| `[changelog]`, `[release]` keys, as the commands that use them read them | later slice | — |
+| `[release] version_pattern` compiled with the owner pattern syntax ([D2](DIFFERENCES.md#d2)) | port | `audit-invalid-release-settings-refuse`; the refused constructs by the Rust unit tests in `crates/relkit/src/config.rs` |
+| `[changelog] section_aliases`, `generator.command`, `[release] candidate_artifact`, renamed changelog profile `vue-like`, profile `legacy` | withdrawn | refused by name ([D6](DIFFERENCES.md#d6)); the Rust unit tests in `crates/relkit/src/config.rs` |
 
 No key switches the engines off, so an audit that reaches them runs both. A case that
 does not exercise a real engine runs the stand-ins this crate builds (`src/bin/`):
@@ -84,6 +88,8 @@ case that exercises a real engine sets only the other engine's stand-in.
 | `.publication-owner.toml` `owner_workflows` | port | `audit-owner-workflow-and-patterns`, `audit-owner-privacy-cannot-be-baseline-debt` |
 | `.publication-owner.toml` `[[patterns]]` (`personal-data`, `machine-observation`) | port | `audit-owner-workflow-and-patterns`, `audit-configured-owner-pattern-in-file-content` |
 | invalid pattern refused | port | `audit-invalid-owner-pattern-is-refused` |
+| pattern syntax: look-around, backreferences and `(?a)` refused at load ([D2](DIFFERENCES.md#d2)) | port, simplified | `audit-owner-pattern-with-look-around-is-refused`, `audit-owner-pattern-with-ascii-flag-is-refused`; backreferences, atomic groups and conditionals by the Rust unit tests in `crates/relkit/src/owner.rs` |
+| a provider also declared as an owner workflow is refused | port | `audit-provider-cannot-be-an-owner-workflow` |
 | empty or missing policy is no owner pass | port | `audit-owner-without-policy-refuses` |
 | `RELKIT_PRIVATE_ROOT` | port | `audit-worktree-private-value`, `audit-relative-environment-root-resolves-from-the-parent`, `audit-environment-override-precedes-the-local-setting` |
 | local `releasekit.privateRoot` | port | `audit-configured-owner-pattern-in-file-content`, `audit-configured-policy-applies-without-the-guard-requirement`, `audit-configured-missing-policy-refuses`, `audit-duplicate-local-setting-refuses` |

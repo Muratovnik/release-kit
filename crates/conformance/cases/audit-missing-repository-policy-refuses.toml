@@ -1,0 +1,29 @@
+description = """
+A repository without relkit.toml has declared no policy to audit against: the audit
+refuses with exit 2 and names the missing file instead of auditing with defaults."""
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"README.md" = "# Example\n"
+
+[run]
+args = ["audit", "--json"]
+
+[run.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 2
+stderr = ["relkit.toml is missing from ${root}"]
+json = """
+{
+  "command": ["audit"],
+  "data": {"scope": "worktree"},
+  "errors": [{"code": "configuration_error"}]
+}
+"""

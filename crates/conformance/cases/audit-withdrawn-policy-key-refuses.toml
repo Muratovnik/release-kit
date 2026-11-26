@@ -1,0 +1,34 @@
+description = """
+A relkit.toml key this implementation withdrew refuses the audit with exit 2 and is
+named, so an adopter learns it is no longer read instead of trusting a setting that
+does nothing."""
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+inspect_archives = true
+"""
+"README.md" = "# Example\n"
+
+[run]
+args = ["audit", "--json"]
+
+[run.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 2
+stderr = ["withdrawn [exposure] key(s): inspect_archives"]
+json = """
+{
+  "command": ["audit"],
+  "data": {"scope": "worktree"},
+  "errors": [{"code": "configuration_error"}]
+}
+"""
