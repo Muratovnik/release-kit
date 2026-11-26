@@ -78,3 +78,16 @@ characters added in Unicode 17.0 and 18.0.
 them as shipped.
 
 Approved by the maintainer on 2026-11-26.
+
+## <a id="d5"></a>D5. Line endings of output
+
+**What differs.** The Rust implementation ends every line it writes to standard output
+and standard error with LF, on every platform. On Windows the reference ends them with
+CRLF, because Python's text streams translate each newline there. The files either
+implementation writes already use LF everywhere. The cases expect single lines and
+JSON, so either ending meets them; the test `crates/relkit/tests/line_endings.rs` holds the Rust implementation to LF.
+
+**Why.** LF is the default line ending of this tool, so its output is the same bytes
+on every platform. JSON readers and terminals accept either ending.
+
+Approved by the maintainer on 2026-11-26.
