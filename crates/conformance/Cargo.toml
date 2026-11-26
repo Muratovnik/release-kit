@@ -8,11 +8,13 @@ license.workspace = true
 publish.workspace = true
 
 # The suite's own helpers: case parsing, scratch directories and paths without the
-# Windows verbatim prefix that Git and Python would not read as the same path.
+# Windows verbatim prefix that Git and Python would not read as the same path. JSON
+# objects keep the order they are written in, as relkit's do: Cargo would turn the
+# feature on whenever relkit is built beside this crate, so it is on always.
 [dependencies]
 dunce = "1.0.5"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
 tempfile = "3.27.0"
 toml = "1.2.3"
 

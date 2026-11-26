@@ -214,12 +214,12 @@ mod tests {
             value!({"status": "failed", "data": {"scope": "worktree"}}),
             actual,
         );
-        // Fields are visited in the pattern's key order, which serde_json keeps sorted.
+        // Fields are visited in the order the pattern writes them (`preserve_order`).
         assert_eq!(
             found,
             vec![
-                "$.data.scope: missing, expected \"worktree\"".to_owned(),
                 "$.status: expected \"failed\", got \"ok\"".to_owned(),
+                "$.data.scope: missing, expected \"worktree\"".to_owned(),
             ]
         );
     }
