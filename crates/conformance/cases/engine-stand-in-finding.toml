@@ -1,0 +1,35 @@
+description = """
+RELKIT_BETTERLEAKS selects an operator-provisioned secret engine. A stand-in that
+reports the pinned version is accepted, scans the tracked tree, and its findings exit
+(the --exit-code relkit gives it) makes the audit fail with exit 1 and records the
+engine's native exit code."""
+
+[[fixture.commits]]
+message = "feat: add settings"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = true
+check_links = false
+"""
+"README.md" = "# Example\n"
+"config/settings.txt" = "token = STAND-IN-SECRET-0001\n"
+
+[run]
+args = ["audit", "--no-download", "--json"]
+
+[run.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_VERSION = "1.8.1"
+STAND_IN_MARKER = "STAND-IN-SECRET"
+
+[expect]
+exit = 1
+stderr = ["stand-in betterleaks: finding in config/settings.txt", "relkit audit: fail (exit 1, "]
+json = """
+{
+  "command": ["audit"],
+  "data": {"scope": "worktree", "engines": {"betterleaks": 10, "lychee": null}}
+}
+"""

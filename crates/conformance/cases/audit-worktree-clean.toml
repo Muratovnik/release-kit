@@ -1,0 +1,39 @@
+description = """
+The passing counterpart of audit-worktree-private-value: the same audit with the same
+owner policy over a worktree without the private value exits 0 with status ok, no
+finding and no error."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+"""
+"README.md" = "# Example\n"
+"docs/notes.md" = "This project talks to nobody in particular.\n"
+
+[run]
+args = ["audit", "--json"]
+env = { RELKIT_PRIVATE_ROOT = "${private}" }
+
+[expect]
+exit = 0
+stderr = ["relkit audit: pass (exit 0, "]
+json = """
+{
+  "command": ["audit"],
+  "root": "${root}",
+  "data": {
+    "scope": "worktree",
+    "engines": {"betterleaks": null, "lychee": null},
+    "exposure": {"new": [], "baselined": []}
+  },
+  "errors": []
+}
+"""

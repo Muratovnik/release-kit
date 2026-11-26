@@ -1,0 +1,36 @@
+description = """
+The control for engine-local-archive: the same local source with one byte appended to
+the archive. relkit must refuse to run an engine whose archive does not match its pin,
+an operational failure with exit 2, and must not record an engine result."""
+
+[fixture.engines.betterleaks]
+version = "1.8.1"
+archives = "tampered"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = true
+check_links = false
+"""
+"README.md" = "# Example\n"
+
+[run]
+args = ["audit", "--no-download", "--json"]
+
+[run.env]
+RELKIT_CACHE_DIR = "${engine_cache}"
+RELKIT_APPROVED_EXTERNAL_CACHE = "${engine_cache}"
+
+[expect]
+exit = 2
+stderr = ["SHA-256 mismatch"]
+json = """
+{
+  "command": ["audit"],
+  "data": {"scope": "worktree", "engines": {"betterleaks": null}}
+}
+"""

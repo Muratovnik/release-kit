@@ -1,0 +1,39 @@
+description = """
+An audit of the worktree applies the owner policy RELKIT_PRIVATE_ROOT names and fails
+on a private value in a tracked file: exit 1, the finding as structured exposure data
+and as a check_failed error, and the worktree scope in the envelope."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+"""
+"README.md" = "# Example\n"
+"docs/notes.md" = "This project talks to Someservice.\n"
+
+[run]
+args = ["audit", "--json"]
+env = { RELKIT_PRIVATE_ROOT = "${private}" }
+
+[expect]
+exit = 1
+stderr = ["docs/notes.md: private-value", "relkit audit: fail (exit 1, "]
+json = """
+{
+  "command": ["audit"],
+  "root": "${root}",
+  "data": {
+    "scope": "worktree",
+    "engines": {"betterleaks": null, "lychee": null},
+    "exposure": {"new": [{"path": "docs/notes.md", "kind": "private-value"}], "baselined": []}
+  },
+  "errors": [{"code": "check_failed"}]
+}
+"""

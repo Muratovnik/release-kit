@@ -1,0 +1,45 @@
+description = """
+The pre-push input decides what is judged. The remote already holds a commit with a
+private value; the pushed range on standard input starts after it and adds a clean
+commit, so the push passes with one pushed commit. Together with
+push-stdin-private-value this shows the input is read, not ignored."""
+
+[fixture]
+remote = true
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: an early draft"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+"""
+"README.md" = "# Example\n"
+"docs/notes.md" = "An early draft about Someservice.\n"
+
+[[fixture.commits]]
+message = "docs: rewrite the notes"
+[fixture.commits.files]
+"docs/notes.md" = "Rewritten.\n"
+
+[run]
+args = ["audit", "--push", "--remote", "origin", "--no-download", "--json"]
+stdin = "refs/heads/main ${rev:HEAD} refs/heads/main ${rev:refs/remotes/origin/main}\n"
+env = { RELKIT_PRIVATE_ROOT = "${private}" }
+
+[expect]
+exit = 0
+stderr = ["(owner policy enforced)", "relkit audit: pass (exit 0, "]
+json = """
+{
+  "command": ["audit"],
+  "data": {"scope": "push", "remote": "origin", "pushed_commits": 1},
+  "errors": []
+}
+"""

@@ -12,3 +12,6 @@ __pycache__/
 # file of them must never appear here: the tool exists to keep such lists out of
 # published trees, and shipping one would be the failure it detects.
 /.publication-names
+
+# Rust build output
+/target/

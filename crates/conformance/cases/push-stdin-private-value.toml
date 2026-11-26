@@ -1,0 +1,49 @@
+description = """
+A pre-push audit reads the update lines Git writes to the hook's standard input. The
+pushed commit adds a private value, so the push is refused with exit 1, naming the
+blob and path and the commit and line, and the envelope reports the push scope and one
+pushed commit."""
+
+[fixture]
+remote = true
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+"""
+"README.md" = "# Example\n"
+
+[[fixture.commits]]
+message = "docs: add notes"
+[fixture.commits.files]
+"docs/notes.md" = "This project talks to Someservice.\n"
+
+[run]
+args = ["audit", "--push", "--remote", "origin", "--no-download", "--json"]
+stdin = "refs/heads/main ${rev:HEAD} refs/heads/main ${rev:refs/remotes/origin/main}\n"
+env = { RELKIT_PRIVATE_ROOT = "${private}" }
+
+[expect]
+exit = 1
+stderr = [
+  "history blob ${short:HEAD:docs/notes.md}:docs/notes.md: private-value",
+  "history ${short:HEAD}:docs/notes.md:1: private-value",
+  "relkit audit: fail (exit 1, ",
+]
+# One finding for the blob and one for the line the pushed commit adds.
+json = """
+{
+  "command": ["audit"],
+  "data": {"scope": "push", "remote": "origin", "pushed_commits": 1},
+  "errors": [{"code": "check_failed"}, {"code": "check_failed"}]
+}
+"""

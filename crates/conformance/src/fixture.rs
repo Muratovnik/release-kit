@@ -1,0 +1,267 @@
+//! The world one case runs in: a scratch directory, an environment isolated from the
+//! machine, and the fixture repository built from the case's data.
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+
+use crate::case::{ArchiveSeed, Fixture};
+use crate::process;
+
+/// Variables passed through from the runner's environment, because a process cannot
+/// start or find its tools without them. Everything else is dropped, so nothing the
+/// machine sets (`RELKIT_*`, `GIT_*`, a global hooks path) reaches the command.
+const PASSED_THROUGH: &[&str] = if cfg!(windows) {
+    &[
+        "PATH",
+        "PATHEXT",
+        "SYSTEMROOT",
+        "WINDIR",
+        "COMSPEC",
+        "SYSTEMDRIVE",
+        "NUMBER_OF_PROCESSORS",
+        "PROCESSOR_ARCHITECTURE",
+    ]
+} else {
+    &["PATH"]
+};
+
+/// Prefix of variables passed to the executable under test, to configure a shim.
+pub const UNDER_TEST_PREFIX: &str = "RELKIT_UNDER_TEST_";
+
+/// Directory holding the engine archives cases copy, laid out as relkit's cache.
+pub const ENGINE_SOURCE: &str = "RELKIT_CONFORMANCE_ENGINES";
+
+/// The scratch tree of one case, removed when dropped.
+pub struct Scratch {
+    _directory: tempfile::TempDir,
+    pub base: PathBuf,
+    pub home: PathBuf,
+    pub tmp: PathBuf,
+    pub root: PathBuf,
+    pub private: PathBuf,
+    pub remote: PathBuf,
+    pub engine_cache: PathBuf,
+    environment: Vec<(OsString, OsString)>,
+}
+
+impl Scratch {
+    /// A scratch directory below the canonical temporary directory, with no link in
+    /// its path: relkit refuses service paths that pass through a link.
+    pub fn new() -> Result<Scratch, String> {
+        let temporary = dunce::canonicalize(std::env::temp_dir())
+            .map_err(|error| format!("cannot resolve the temporary directory: {error}"))?;
+        let directory = tempfile::Builder::new()
+            .prefix("relkit-conformance-")
+            .tempdir_in(&temporary)
+            .map_err(|error| format!("cannot create a scratch directory: {error}"))?;
+        let base = dunce::canonicalize(directory.path())
+            .map_err(|error| format!("cannot resolve the scratch directory: {error}"))?;
+        let home = base.join("home");
+        let tmp = base.join("tmp");
+        for directory in [&home, &tmp] {
+            std::fs::create_dir_all(directory)
+                .map_err(|error| format!("cannot create {}: {error}", directory.display()))?;
+        }
+        let global_config = home.join("gitconfig");
+        std::fs::write(&global_config, "")
+            .map_err(|error| format!("cannot write {}: {error}", global_config.display()))?;
+        let mut environment: Vec<(OsString, OsString)> = std::env::vars_os()
+            .filter(|(name, _)| {
+                let name = name.to_string_lossy();
+                PASSED_THROUGH
+                    .iter()
+                    .any(|kept| name.eq_ignore_ascii_case(kept))
+                    || name.starts_with(UNDER_TEST_PREFIX)
+            })
+            .collect();
+        let isolated: [(&str, &Path); 9] = [
+            ("HOME", &home),
+            ("USERPROFILE", &home),
+            ("APPDATA", &home),
+            ("LOCALAPPDATA", &home),
+            ("XDG_CONFIG_HOME", &home),
+            ("GIT_CONFIG_GLOBAL", &global_config),
+            ("TMPDIR", &tmp),
+            ("TEMP", &tmp),
+            ("TMP", &tmp),
+        ];
+        for (name, value) in isolated {
+            environment.push((name.into(), value.into()));
+        }
+        environment.push(("GIT_CONFIG_NOSYSTEM".into(), "1".into()));
+        environment.push(("GIT_TERMINAL_PROMPT".into(), "0".into()));
+        Ok(Scratch {
+            root: base.join("repository"),
+            private: base.join("private"),
+            remote: base.join("remote.git"),
+            engine_cache: base.join("engines"),
+            _directory: directory,
+            base,
+            home,
+            tmp,
+            environment,
+        })
+    }
+
+    /// The isolated environment every process of the case starts from.
+    pub fn environment(&self) -> &[(OsString, OsString)] {
+        &self.environment
+    }
+
+    /// Run Git in `directory` with the isolated environment and a fixed identity.
+    pub fn git(
+        &self,
+        directory: &Path,
+        arguments: &[&str],
+        stdin: Option<&str>,
+    ) -> Result<String, String> {
+        let mut environment = self.environment.clone();
+        environment.extend(
+            [
+                ("GIT_AUTHOR_NAME", "Example Maintainer"),
+                ("GIT_AUTHOR_EMAIL", "maintainer@example.invalid"),
+                ("GIT_COMMITTER_NAME", "Example Maintainer"),
+                ("GIT_COMMITTER_EMAIL", "maintainer@example.invalid"),
+                ("GIT_AUTHOR_DATE", "1767225600 +0000"),
+                ("GIT_COMMITTER_DATE", "1767225600 +0000"),
+            ]
+            .map(|(name, value)| (name.into(), value.into())),
+        );
+        let output = process::run(Path::new("git"), arguments, directory, &environment, stdin)?;
+        if output.code != 0 {
+            return Err(format!(
+                "git {} failed with exit {}: {}",
+                arguments.join(" "),
+                output.code,
+                output.stderr.trim()
+            ));
+        }
+        Ok(output.stdout.trim().to_owned())
+    }
+
+    /// Build the fixture the case describes.
+    pub fn build(&self, fixture: &Fixture) -> Result<(), String> {
+        let branch = fixture.branch.as_deref().unwrap_or("main");
+        std::fs::create_dir_all(&self.root).map_err(|error| error.to_string())?;
+        self.git(&self.root, &["init", "-q", "-b", branch], None)?;
+        if fixture.remote {
+            let remote = self.remote.to_string_lossy().into_owned();
+            self.git(
+                &self.base,
+                &["init", "-q", "--bare", "-b", branch, &remote],
+                None,
+            )?;
+            self.git(&self.root, &["remote", "add", "origin", &remote], None)?;
+        }
+        for (relative, text) in &fixture.private {
+            write(&self.private, relative, text)?;
+        }
+        for (name, seed) in &fixture.engines {
+            self.seed_engine(name, &seed.version, seed.archives)?;
+        }
+        for commit in &fixture.commits {
+            for (relative, text) in &commit.files {
+                write(&self.root, relative, text)?;
+            }
+            for relative in &commit.remove {
+                let path = self.root.join(relative);
+                std::fs::remove_file(&path)
+                    .map_err(|error| format!("cannot remove {}: {error}", path.display()))?;
+            }
+            self.commit(&commit.message)?;
+            if commit.push {
+                self.git(
+                    &self.root,
+                    &["push", "-q", "--no-verify", "origin", branch],
+                    None,
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Commit the whole worktree with plumbing, which runs no hook at all.
+    fn commit(&self, message: &str) -> Result<(), String> {
+        self.git(&self.root, &["add", "-A"], None)?;
+        let tree = self.git(&self.root, &["write-tree"], None)?;
+        let parent = self
+            .git(&self.root, &["rev-parse", "--verify", "-q", "HEAD"], None)
+            .ok();
+        let mut arguments = vec!["commit-tree", tree.as_str()];
+        if let Some(parent) = parent.as_deref() {
+            arguments.extend(["-p", parent]);
+        }
+        let message = if message.ends_with('\n') {
+            message.to_owned()
+        } else {
+            format!("{message}\n")
+        };
+        let commit = self.git(&self.root, &arguments, Some(&message))?;
+        self.git(&self.root, &["update-ref", "HEAD", &commit], None)?;
+        Ok(())
+    }
+
+    /// Copy the archives of one engine version into the case's engine cache.
+    ///
+    /// The source is laid out as relkit's own cache. Only archives are copied, never an
+    /// unpacked executable, so the command under test has to verify and unpack them.
+    fn seed_engine(&self, name: &str, version: &str, seed: ArchiveSeed) -> Result<(), String> {
+        let source_root = engine_source()?;
+        let source = source_root.join(name).join(version);
+        let destination = self.engine_cache.join(name).join(version);
+        std::fs::create_dir_all(&destination).map_err(|error| error.to_string())?;
+        let mut copied = 0;
+        for entry in std::fs::read_dir(&source).into_iter().flatten().flatten() {
+            let file_name = entry.file_name().to_string_lossy().into_owned();
+            if !(file_name.ends_with(".zip") || file_name.ends_with(".tar.gz")) {
+                continue;
+            }
+            let mut bytes = std::fs::read(entry.path())
+                .map_err(|error| format!("cannot read {}: {error}", entry.path().display()))?;
+            if seed == ArchiveSeed::Tampered {
+                bytes.push(0);
+            }
+            std::fs::write(destination.join(&file_name), bytes)
+                .map_err(|error| error.to_string())?;
+            copied += 1;
+        }
+        if copied == 0 {
+            return Err(format!(
+                "no {name} {version} archive in {}: this case needs the official archives. \
+                 Point {ENGINE_SOURCE} at a directory laid out as relkit's engine cache, or \
+                 provision the pinned engines into the cache relkit uses for this repository",
+                source.display()
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Where cases copy engine archives from: `RELKIT_CONFORMANCE_ENGINES`, else the cache
+/// relkit itself would use for this repository (`RELKIT_CACHE_DIR`, else its
+/// `.cache/release-kit`). It is only read.
+pub fn engine_source() -> Result<PathBuf, String> {
+    for name in [ENGINE_SOURCE, "RELKIT_CACHE_DIR"] {
+        if let Some(value) = std::env::var_os(name).filter(|value| !value.is_empty()) {
+            let path = PathBuf::from(value);
+            if !path.is_absolute() {
+                return Err(format!(
+                    "{name} must be an absolute path, not {}",
+                    path.display()
+                ));
+            }
+            return Ok(path);
+        }
+    }
+    Ok(Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(".cache/release-kit"))
+}
+
+fn write(base: &Path, relative: &str, text: &str) -> Result<(), String> {
+    let path = base.join(relative);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    std::fs::write(&path, text).map_err(|error| format!("cannot write {}: {error}", path.display()))
+}

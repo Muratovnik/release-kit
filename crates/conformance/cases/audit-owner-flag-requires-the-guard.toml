@@ -1,0 +1,35 @@
+description = """
+--owner asks for the owner's full audit, which includes the owner's pre-push guard.
+On a clean worktree whose guard is not installed, the audit fails with exit 1 and a
+check_failed error that says how to install it; the missing commit guard is a
+warning."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+"""
+"README.md" = "# Example\n"
+
+[run]
+args = ["audit", "--owner", "--json"]
+env = { RELKIT_PRIVATE_ROOT = "${private}" }
+
+[expect]
+exit = 1
+stderr = ["owner pre-push guard is not installed", "relkit protect install"]
+json = """
+{
+  "command": ["audit"],
+  "data": {"scope": "worktree", "exposure": {"new": []}},
+  "errors": [{"code": "check_failed"}],
+  "warnings": [{"code": "commit_guard"}]
+}
+"""
