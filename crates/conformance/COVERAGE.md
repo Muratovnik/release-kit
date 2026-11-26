@@ -107,7 +107,7 @@ them needs another way to run a case without engines, or these cases change.
 | archive contents (`private-value` in an entry, nested, by content) | port | `audit-private-values-inside-archives` |
 | `hosted-ci` | port | `audit-hosted-ci-public-only` |
 | overlay kinds | withdrawn | — |
-| Betterleaks findings (engine exit `10`) | port | `engine-stand-in-finding`, `audit-project-secret-policy-is-used` |
+| Betterleaks findings (engine exit `10`) | port | `engine-stand-in-finding`, `audit-project-secret-policy-is-used`, `engine-default-rules-find-a-credential` |
 | Lychee link findings (engine exit `2`) | port | `audit-broken-local-link` |
 | engine operational failure (`engine_error`, exit `2`) | port | `audit-engine-operational-exit-refuses`, `engine-tampered-archive` |
 
