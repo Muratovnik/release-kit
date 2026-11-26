@@ -22,6 +22,18 @@ pub fn run<S: AsRef<std::ffi::OsStr>>(
     environment: &[(OsString, OsString)],
     stdin: Option<&str>,
 ) -> Result<Output, String> {
+    run_until(program, arguments, directory, environment, stdin, DEADLINE)
+}
+
+/// [`run`] with its own deadline, for commands that legitimately take longer.
+pub fn run_until<S: AsRef<std::ffi::OsStr>>(
+    program: &Path,
+    arguments: &[S],
+    directory: &Path,
+    environment: &[(OsString, OsString)],
+    stdin: Option<&str>,
+    deadline: Duration,
+) -> Result<Output, String> {
     let mut child = Command::new(program)
         .args(arguments)
         .current_dir(directory)
@@ -51,13 +63,13 @@ pub fn run<S: AsRef<std::ffi::OsStr>>(
         if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
             break status;
         }
-        if started.elapsed() > DEADLINE {
+        if started.elapsed() > deadline {
             let _ = child.kill();
             let _ = child.wait();
             return Err(format!(
                 "{} did not finish within {} seconds and was stopped",
                 program.display(),
-                DEADLINE.as_secs()
+                deadline.as_secs()
             ));
         }
         std::thread::sleep(Duration::from_millis(20));

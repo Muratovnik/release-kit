@@ -22,6 +22,7 @@
 pub mod case;
 pub mod fixture;
 pub mod matching;
+pub mod parity;
 pub mod process;
 
 use std::ffi::OsString;
