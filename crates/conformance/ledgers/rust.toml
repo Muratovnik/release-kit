@@ -1,0 +1,86 @@
+# The cases the Rust relkit does not meet yet, with the surface each one needs.
+#
+# Selected with RELKIT_CONFORMANCE_LEDGER=rust. Every case still runs: a case listed
+# here passes while its result differs, and fails the run once the Rust relkit meets
+# it, until it is removed from this list.
+
+[pending]
+
+# Loading the repository and owner policies
+"audit-configured-missing-policy-refuses" = "loading the repository and owner policies"
+"audit-duplicate-local-setting-refuses" = "loading the repository and owner policies"
+"audit-owner-without-policy-refuses" = "loading the repository and owner policies"
+"audit-invalid-owner-pattern-is-refused" = "loading the repository and owner policies"
+"audit-provider-cannot-be-an-owner-workflow" = "loading the repository and owner policies"
+
+# The worktree audit's run: engines, stages and timing
+"audit-worktree-clean" = "the worktree audit's run: engines, stages and timing"
+"audit-summary-and-stage-lines-without-json" = "the worktree audit's run: engines, stages and timing"
+"audit-timing-in-json" = "the worktree audit's run: engines, stages and timing"
+"engine-stand-in-finding" = "the worktree audit's run: engines, stages and timing"
+"audit-engine-operational-exit-refuses" = "the worktree audit's run: engines, stages and timing"
+
+# The worktree scan and its rules
+"audit-worktree-private-value" = "the worktree scan and its rules"
+"audit-findings-in-text-output" = "the worktree scan and its rules"
+"audit-root-flag-names-the-repository" = "the worktree scan and its rules"
+"audit-ai-attribution" = "the worktree scan and its rules"
+"audit-allowed-users-add-a-project-placeholder" = "the worktree scan and its rules"
+"audit-climb-out-of-the-repository" = "the worktree scan and its rules"
+"audit-escaped-windows-path-is-a-finding" = "the worktree scan and its rules"
+"audit-home-paths-and-placeholder-users" = "the worktree scan and its rules"
+"audit-internal-planning-and-machine-observation" = "the worktree scan and its rules"
+"audit-private-values-are-case-insensitive-and-cover-paths" = "the worktree scan and its rules"
+"audit-wrapped-owner-value-is-still-private" = "the worktree scan and its rules"
+"audit-utf16-owner-value-is-scanned" = "the worktree scan and its rules"
+"audit-private-path-surfaces" = "the worktree scan and its rules"
+"audit-declared-private-paths-keep-structural-exceptions" = "the worktree scan and its rules"
+"audit-forbidden-extension-even-when-unreadable-as-text" = "the worktree scan and its rules"
+"audit-provider-surface" = "the worktree scan and its rules"
+"audit-owner-workflow-and-patterns" = "the worktree scan and its rules"
+"audit-untracked-candidate-is-scanned" = "the worktree scan and its rules"
+"audit-worktree-reads-the-worktree-not-the-index" = "the worktree scan and its rules"
+"audit-relative-environment-root-resolves-from-the-parent" = "the worktree scan and its rules"
+"audit-environment-override-precedes-the-local-setting" = "the worktree scan and its rules"
+"audit-unconfigured-sibling-is-ignored" = "the worktree scan and its rules"
+"audit-configured-policy-applies-without-the-guard-requirement" = "the worktree scan and its rules"
+
+# The baseline, exclusions and file content checks
+"audit-excluded-path-is-not-scanned" = "the baseline, exclusions and file content checks"
+"audit-configured-owner-pattern-in-file-content" = "the baseline, exclusions and file content checks"
+"audit-owner-policy-files-cannot-be-excluded-or-baselined" = "the baseline, exclusions and file content checks"
+"audit-owner-privacy-cannot-be-baseline-debt" = "the baseline, exclusions and file content checks"
+"audit-recorded-finding-passes-and-is-reported" = "the baseline, exclusions and file content checks"
+"audit-second-kind-in-a-recorded-file-still-fails" = "the baseline, exclusions and file content checks"
+"audit-record-that-no-longer-matches-fails" = "the baseline, exclusions and file content checks"
+"audit-strict-fails-on-a-remaining-baseline" = "the baseline, exclusions and file content checks"
+"audit-required-ignores" = "the baseline, exclusions and file content checks"
+"audit-png-metadata" = "the baseline, exclusions and file content checks"
+"audit-provenance" = "the baseline, exclusions and file content checks"
+"audit-gitlink-is-an-unaudited-external-repository" = "the baseline, exclusions and file content checks"
+"audit-exclusions-never-suppress-external-lfs-content" = "the baseline, exclusions and file content checks"
+"audit-unsupported-compressed-file-is-external-content" = "the baseline, exclusions and file content checks"
+
+# Archives and the hosted CI check
+"audit-archive-entries-cannot-escape-the-artifact" = "archives and the hosted CI check"
+"audit-archive-symlinks" = "archives and the hosted CI check"
+"audit-private-values-inside-archives" = "archives and the hosted CI check"
+"audit-unreadable-archive-is-archive-limit" = "archives and the hosted CI check"
+"audit-hosted-ci-public-only" = "archives and the hosted CI check"
+
+# The owner's guard checks
+"audit-owner-flag-requires-the-guard" = "the owner's guard checks (--owner, --sandbox)"
+"audit-owner-flag-follows-the-sibling-policy" = "the owner's guard checks (--owner, --sandbox)"
+
+# Engine provisioning and the engines' own policies
+"engine-local-archive" = "engine provisioning and the engines' own policies"
+"engine-tampered-archive" = "engine provisioning and the engines' own policies"
+"engine-default-rules-find-a-credential" = "engine provisioning and the engines' own policies"
+"audit-no-download-without-a-cached-engine-refuses" = "engine provisioning and the engines' own policies"
+"audit-project-secret-policy-is-used" = "engine provisioning and the engines' own policies"
+"audit-missing-secret-policy-falls-back-to-the-default" = "engine provisioning and the engines' own policies"
+"audit-broken-local-link" = "engine provisioning and the engines' own policies"
+
+# The push audit
+"push-stdin-judges-only-the-pushed-range" = "the push audit (--push)"
+"push-stdin-private-value" = "the push audit (--push)"

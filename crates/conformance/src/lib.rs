@@ -20,9 +20,12 @@
 //! (a full and a 12-character object name in the repository). Paths are expanded in the
 //! run section and written back as placeholders in the output; revisions are expanded on
 //! both sides.
+//!
+//! What an implementation is known not to meet is listed in a ledger; see [`ledger`].
 
 pub mod case;
 pub mod fixture;
+pub mod ledger;
 pub mod matching;
 pub mod parity;
 pub mod process;
@@ -66,8 +69,45 @@ pub fn under_test(value: Option<OsString>) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// Run one case file against `relkit` and describe every way the result differs.
-pub fn run_case(path: &Path, relkit: &Path, tools: &Tools) -> Result<(), String> {
+/// The case files in `cases/`, in name order.
+pub fn case_files() -> Result<Vec<PathBuf>, String> {
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("cases");
+    let mut cases: Vec<PathBuf> = std::fs::read_dir(&directory)
+        .map_err(|error| format!("cannot read {}: {error}", directory.display()))?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "toml")
+        })
+        .collect();
+    cases.sort();
+    if cases.is_empty() {
+        return Err(format!("no case in {}", directory.display()));
+    }
+    Ok(cases)
+}
+
+/// A case's name: its file name without `.toml`.
+pub fn case_name(path: &Path) -> String {
+    path.file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// What running a case established about the relkit under test.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    /// The result is the one the case expects.
+    Meets,
+    /// The result differs; every difference, with the output, for a reader.
+    Misses(String),
+}
+
+/// Run one case file against `relkit` and describe every way the result differs. An
+/// error is a failure of the harness, not a result: the case could not be read, its
+/// fixture could not be built or the command could not be run to its end.
+pub fn run_case(path: &Path, relkit: &Path, tools: &Tools) -> Result<Verdict, String> {
     let case = Case::read(path)?;
     let scratch = Scratch::new()?;
     scratch.build(&case.fixture)?;
@@ -167,16 +207,16 @@ pub fn run_case(path: &Path, relkit: &Path, tools: &Tools) -> Result<(), String>
     }
 
     if differences.is_empty() {
-        return Ok(());
+        return Ok(Verdict::Meets);
     }
-    Err(format!(
+    Ok(Verdict::Misses(format!(
         "{}\n{}\n\nrelkit: {}\nargs: {arguments:?}\n--- stdout (normalised) ---\n{}\n--- stderr (normalised) ---\n{}",
         case.description.trim(),
         differences.join("\n"),
         relkit.display(),
         clip(&stdout),
         clip(&stderr),
-    ))
+    )))
 }
 
 /// Check the process boundary `docs/cli-json.md` states, then the case's pattern.

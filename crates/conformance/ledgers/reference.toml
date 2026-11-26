@@ -1,0 +1,8 @@
+# The cases the Python reference meets differently by design, each with the record
+# of the approved difference: "case" = "DIFFERENCES.md#<id>".
+#
+# Selected with RELKIT_CONFORMANCE_LEDGER=reference. Every case still runs: a case
+# listed here passes while the reference's result differs, and fails the run once the
+# reference meets it, until it is removed from this list.
+
+[differs]
