@@ -1,0 +1,68 @@
+[package]
+name = "relkit"
+description = "The relkit publication gate"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The version relkit reports is not this package's: build.rs reads it from the one
+# place the project declares it, src/releasekit/__init__.py.
+
+[lib]
+name = "relkit"
+path = "src/lib.rs"
+
+[[bin]]
+name = "relkit"
+path = "src/main.rs"
+
+[dependencies]
+# Command line; no prefix abbreviations of long flags.
+clap = { version = "4.6.10", features = ["derive"] }
+# JSON written byte for byte as Python's json.dumps writes it; key order kept.
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
+toml = "1.2.3"
+# Owner patterns; regex-syntax names a refused construct without printing the pattern.
+regex = "1.13.2"
+regex-syntax = "0.8.12"
+icu_normalizer = "2.4.0"
+icu_casemap = "2.4.0"
+icu_properties = "2.4.0"
+rayon = "1.12.0"
+# Archives: the compression methods Python's zipfile reads.
+zip = { version = "9.8.2", default-features = false, features = ["deflate", "bzip2", "lzma", "zstd"] }
+flate2 = "1.1.11"
+tar = "0.4.46"
+sha2 = "0.11.2"
+process-wrap = { version = "=11.0.0", default-features = false, features = ["std", "job-object", "kill-on-drop", "creation-flags", "process-group"] }
+ctrlc = { version = "3.5.3", features = ["termination"] }
+ureq = { version = "=3.5.2", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-platform-verifier = "=0.7.1"
+jiff = "1.0.3"
+dunce = "1.0.5"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+rcgen = "0.14.10"
+
+# The package declares every dependency of the implementation ahead of the modules that
+# will use them, so work on one module never edits this manifest. Drop this allowance
+# once every module is written.
+[lints.cargo]
+unused_dependencies = "allow"

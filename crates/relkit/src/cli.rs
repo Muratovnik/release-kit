@@ -1,0 +1,489 @@
+//! The command line: the parsed invocation, the commands it runs and the summary line.
+//!
+//! The arguments are the reference's, spelled out in full: a long flag is never
+//! accepted by a prefix of its name. Under `--json` standard output is exactly one
+//! envelope, a usage error included; the summary line then goes to standard error.
+
+use std::ffi::OsString;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use clap::error::ErrorKind;
+use clap::{ArgGroup, Args, CommandFactory, Parser, Subcommand};
+use serde_json::{Map, Value};
+
+use crate::engines;
+use crate::output::{Report, VERSION, dumps};
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "relkit",
+    bin_name = "relkit",
+    about = "Publication gate for any repository",
+    disable_version_flag = true,
+    disable_help_subcommand = true,
+    args_override_self = true
+)]
+struct Invocation {
+    /// Emit one versioned JSON result
+    #[arg(long, global = true)]
+    json: bool,
+    /// Show release-kit and engine versions
+    #[arg(long = "version")]
+    show_version: bool,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Run the complete publication gate: policy, secrets, links, history.
+    Audit(Audit),
+}
+
+/// The arguments of `relkit audit`, every one the reference accepts.
+#[derive(Debug, Args)]
+#[command(
+    args_override_self = true,
+    group = ArgGroup::new("scope").multiple(false)
+)]
+struct Audit {
+    /// Repository to audit
+    #[arg(long, default_value = ".")]
+    root: PathBuf,
+    /// Inspect publishable branches and tags; requires a clean worktree
+    #[arg(long, group = "scope")]
+    history: bool,
+    /// Read tracked content from the Git index
+    #[arg(long, group = "scope")]
+    staged: bool,
+    /// Inspect only the commits a push publishes, from pre-push hook input on standard
+    /// input; needs --remote, not a clean worktree
+    #[arg(long, group = "scope")]
+    push: bool,
+    /// Judge only what the next commit adds (staged diff, new paths, message) against
+    /// the owner policy; fast enough for a commit hook
+    #[arg(long, group = "scope")]
+    commit: bool,
+    /// With --push: the destination remote Git passes the hook
+    #[arg(long, default_value = "")]
+    remote: String,
+    /// With --commit: the commit message file Git passes a commit-msg hook
+    #[arg(long, default_value = "")]
+    message: String,
+    /// Fail on every baselined policy finding
+    #[arg(long)]
+    strict: bool,
+    /// Require the private owner policy and the managed guards; without it the policy
+    /// still applies when this checkout configures releasekit.privateRoot
+    #[arg(long)]
+    owner: bool,
+    /// Withdrawn: this implementation has no overlay check
+    #[arg(long)]
+    require_overlay: bool,
+    /// This checkout is a disposable clone: do not require the owner's pre-push and
+    /// commit guards; every verdict on content stays
+    #[arg(long)]
+    sandbox: bool,
+    /// Require the pinned engines to be present in the release-kit cache
+    #[arg(long)]
+    no_download: bool,
+}
+
+/// How one invocation ended, for the summary line.
+struct Ended {
+    /// The subcommand path the line names: `audit`, `version`, `usage`.
+    command: String,
+    /// The line's word when the exit code alone does not decide it.
+    status: Option<&'static str>,
+    code: u8,
+}
+
+/// Run relkit with `arguments`, the program name first, and return its exit code.
+pub fn main(arguments: impl IntoIterator<Item = OsString>) -> u8 {
+    let started = Instant::now();
+    let arguments: Vec<OsString> = arguments.into_iter().collect();
+    let options = options(&arguments);
+    let json = options.iter().any(|argument| argument == "--json");
+    let Some(ended) = execute(&arguments, json) else {
+        // Help was asked for: usage, not a result, and no summary line.
+        return 0;
+    };
+    let line = summary_line(
+        &ended.command,
+        ended.status.unwrap_or_else(|| summary_status(ended.code)),
+        ended.code,
+        started.elapsed().as_secs_f64(),
+    );
+    // With --json stdout is exactly the envelope, so the line goes to stderr; otherwise
+    // it is the last line of stdout.
+    if json {
+        let _ = writeln!(std::io::stderr(), "{line}");
+    } else {
+        let mut stdout = std::io::stdout().lock();
+        let _ = writeln!(stdout, "{line}");
+        let _ = stdout.flush();
+    }
+    ended.code
+}
+
+/// The arguments after the program name and before a `--`.
+fn options(arguments: &[OsString]) -> &[OsString] {
+    let after = arguments.get(1..).unwrap_or_default();
+    match after.iter().position(|argument| argument == "--") {
+        Some(end) => &after[..end],
+        None => after,
+    }
+}
+
+fn execute(arguments: &[OsString], json: bool) -> Option<Ended> {
+    let invocation = match Invocation::try_parse_from(arguments) {
+        Ok(invocation) => invocation,
+        Err(error) if matches!(error.kind(), ErrorKind::DisplayHelp) => {
+            let _ = error.print();
+            return None;
+        }
+        Err(error) => return Some(usage_error(arguments, &error, json)),
+    };
+    if invocation.show_version {
+        return Some(Ended {
+            command: "version".into(),
+            status: None,
+            code: version(json),
+        });
+    }
+    match invocation.command {
+        Some(Command::Audit(audit)) => Some(Ended {
+            command: "audit".into(),
+            status: None,
+            code: run_audit(&audit, json),
+        }),
+        None => {
+            let error =
+                Invocation::command().error(ErrorKind::MissingSubcommand, "a command is required");
+            Some(usage_error(arguments, &error, json))
+        }
+    }
+}
+
+/// Exit 2 for arguments relkit does not accept: under `--json` an envelope with no
+/// command, a null root and an `invalid_arguments` error, otherwise the usage text.
+fn usage_error(arguments: &[OsString], error: &clap::Error, json: bool) -> Ended {
+    if json {
+        let rendered = error.to_string();
+        let first = rendered.lines().next().unwrap_or_default();
+        let message = first.strip_prefix("error: ").unwrap_or(first);
+        let mut report = Report::default();
+        report.error("invalid_arguments", message);
+        print_envelope(report.envelope(&[], None, 2));
+    } else {
+        let _ = error.print();
+    }
+    Ended {
+        command: spelled_command(options(arguments)),
+        status: Some("error"),
+        code: 2,
+    }
+}
+
+/// The reference's commands, and the actions a command takes as its first positional
+/// argument, so a rejected invocation is still named by the command it spelled.
+const COMMANDS: &[(&str, &[&str])] = &[
+    (
+        "release",
+        &[
+            "next", "prepare", "bundle", "promote", "draft", "plan", "run", "resume", "status",
+            "verify", "notes", "abandon", "unlock",
+        ],
+    ),
+    ("update", &[]),
+    ("audit", &[]),
+    ("exposure", &[]),
+    ("notes", &[]),
+    ("overlay", &[]),
+    ("protect", &["install", "check"]),
+];
+
+/// The subcommand path named in an invocation the parser rejected, or `usage`.
+fn spelled_command(options: &[OsString]) -> String {
+    for (index, token) in options.iter().enumerate() {
+        let Some((name, actions)) = COMMANDS.iter().find(|(name, _)| token == name) else {
+            continue;
+        };
+        let action = options[index + 1..]
+            .iter()
+            .find_map(|item| actions.iter().find(|action| item == *action));
+        return match action {
+            Some(action) => format!("{name} {action}"),
+            None => (*name).to_owned(),
+        };
+    }
+    "usage".into()
+}
+
+fn version(json: bool) -> u8 {
+    if json {
+        let mut report = Report::default();
+        let engines: Map<String, Value> = engines::PINS
+            .iter()
+            .map(|pin| (pin.name.to_owned(), pin.version.into()))
+            .collect();
+        report.data.insert("engines".into(), Value::Object(engines));
+        print_envelope(report.envelope(&["version"], None, 0));
+    } else {
+        print_line(&format!(
+            "release-kit {VERSION} (Betterleaks {}, Lychee {})",
+            engines::BETTERLEAKS.version,
+            engines::LYCHEE.version
+        ));
+    }
+    0
+}
+
+fn run_audit(audit: &Audit, json: bool) -> u8 {
+    let mut report = Report::default();
+    let (code, message) = refusal(audit);
+    let _ = writeln!(std::io::stderr(), "relkit audit: {message}");
+    report.error(code, message);
+    let exit_code = 2;
+    if json {
+        let root = absolute(&audit.root);
+        print_envelope(report.envelope(&["audit"], Some(&root.to_string_lossy()), exit_code));
+    }
+    exit_code
+}
+
+/// Why this implementation does not run the audit these arguments ask for: the error
+/// code and a message. A withdrawn flag is refused for good; a mode is refused until
+/// this implementation carries it, and never falls through to another mode.
+fn refusal(audit: &Audit) -> (&'static str, String) {
+    if audit.require_overlay {
+        return (
+            "invalid_arguments",
+            "--require-overlay is withdrawn: this implementation has no overlay check".into(),
+        );
+    }
+    let modes = [
+        (audit.staged, "--staged", "the index audit"),
+        (audit.commit, "--commit", "the commit audit"),
+        (!audit.message.is_empty(), "--message", "the commit audit"),
+        (audit.push, "--push", "the push audit"),
+        (!audit.remote.is_empty(), "--remote", "the push audit"),
+        (audit.history, "--history", "the history audit"),
+        (audit.owner, "--owner", "the owner audit"),
+        (audit.sandbox, "--sandbox", "the owner audit"),
+        (audit.strict, "--strict", "the baseline check"),
+        (audit.no_download, "--no-download", "engine provisioning"),
+    ];
+    let message = match modes.iter().find(|(given, _, _)| *given) {
+        Some((_, flag, mode)) => {
+            format!("{flag}: {mode} is not available in this implementation yet")
+        }
+        None => "the worktree audit is not available in this implementation yet".into(),
+    };
+    ("not_implemented", message)
+}
+
+/// `root` made absolute against the working directory as Python's `Path.absolute`
+/// makes it: `.` components dropped, `..` kept, no link resolved.
+fn absolute(root: &Path) -> PathBuf {
+    let joined = match std::env::current_dir() {
+        Ok(directory) => directory.join(root),
+        Err(_) => root.to_path_buf(),
+    };
+    joined.components().collect()
+}
+
+/// The closed set of words the summary line uses for an exit code; `error` is a usage
+/// error or a bug, where no command-specific verdict exists.
+fn summary_status(code: u8) -> &'static str {
+    match code {
+        0 => "pass",
+        1 => "fail",
+        2 => "refused",
+        3 => "pending",
+        _ => "error",
+    }
+}
+
+/// `relkit audit: pass (exit 0, 12.3s)`: the same line for every command and outcome.
+pub fn summary_line(command: &str, status: &str, code: u8, seconds: f64) -> String {
+    format!("relkit {command}: {status} (exit {code}, {seconds:.1}s)")
+}
+
+fn print_envelope(envelope: Value) {
+    print_line(&dumps(&envelope));
+}
+
+/// One line on stdout; a closed stdout is the reader's choice, not an error of ours.
+fn print_line(line: &str) {
+    let mut stdout = std::io::stdout().lock();
+    let _ = writeln!(stdout, "{line}");
+    let _ = stdout.flush();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(arguments: &[&str]) -> Result<Invocation, clap::Error> {
+        Invocation::try_parse_from(std::iter::once("relkit").chain(arguments.iter().copied()))
+    }
+
+    fn audit(arguments: &[&str]) -> Audit {
+        let invocation = parse(&[&["audit"], arguments].concat()).expect("valid arguments");
+        match invocation.command {
+            Some(Command::Audit(audit)) => audit,
+            None => panic!("no command"),
+        }
+    }
+
+    #[test]
+    fn every_flag_of_the_reference_parses() {
+        let parsed = audit(&[
+            "--root",
+            "repository",
+            "--remote",
+            "origin",
+            "--message",
+            "message.txt",
+            "--strict",
+            "--owner",
+            "--require-overlay",
+            "--sandbox",
+            "--no-download",
+            "--json",
+        ]);
+        assert_eq!(parsed.root, Path::new("repository"));
+        assert_eq!(
+            (parsed.remote.as_str(), parsed.message.as_str()),
+            ("origin", "message.txt")
+        );
+        assert!(parsed.strict && parsed.owner && parsed.require_overlay);
+        assert!(parsed.sandbox && parsed.no_download);
+        for scope in ["--history", "--staged", "--push", "--commit"] {
+            assert!(parse(&["audit", scope]).is_ok(), "{scope}");
+        }
+    }
+
+    #[test]
+    fn a_prefix_of_a_flag_is_not_the_flag() {
+        for arguments in [
+            &["audit", "--stag"][..],
+            &["audit", "--no-down"],
+            &["audit", "--ro", "."],
+            &["--vers"],
+            &["--js", "audit"],
+            &["aud"],
+        ] {
+            let error = parse(arguments).expect_err("an abbreviation must be refused");
+            assert_ne!(error.kind(), ErrorKind::DisplayHelp, "{arguments:?}");
+        }
+    }
+
+    #[test]
+    fn scopes_exclude_each_other_but_a_repeat_is_the_same_flag() {
+        let error = parse(&["audit", "--staged", "--history"]).expect_err("two scopes");
+        assert_eq!(error.kind(), ErrorKind::ArgumentConflict);
+        assert!(parse(&["audit", "--staged", "--staged", "--json", "--json"]).is_ok());
+        assert_eq!(audit(&["--root", "a", "--root", "b"]).root, Path::new("b"));
+    }
+
+    #[test]
+    fn json_is_accepted_before_and_after_the_command_and_version_only_before() {
+        assert!(parse(&["--json", "audit"]).expect("before").json);
+        assert!(parse(&["audit", "--json"]).expect("after").json);
+        assert!(
+            parse(&["--version", "--json"])
+                .expect("version")
+                .show_version
+        );
+        assert!(parse(&["audit", "--version"]).is_err());
+    }
+
+    #[test]
+    fn a_mode_not_carried_yet_is_refused_and_never_runs_another_mode() {
+        for (flag, value, mode) in [
+            ("--staged", None, "the index audit"),
+            ("--commit", None, "the commit audit"),
+            ("--message", Some("message.txt"), "the commit audit"),
+            ("--push", None, "the push audit"),
+            ("--remote", Some("origin"), "the push audit"),
+            ("--history", None, "the history audit"),
+            ("--owner", None, "the owner audit"),
+            ("--sandbox", None, "the owner audit"),
+        ] {
+            let arguments: Vec<&str> = std::iter::once(flag).chain(value).collect();
+            let (code, message) = refusal(&audit(&arguments));
+            assert_eq!(code, "not_implemented", "{flag}");
+            assert_eq!(
+                message,
+                format!("{flag}: {mode} is not available in this implementation yet")
+            );
+        }
+        let (code, message) = refusal(&audit(&["--require-overlay", "--staged"]));
+        assert_eq!(code, "invalid_arguments");
+        assert!(message.contains("withdrawn"), "{message}");
+    }
+
+    #[test]
+    fn a_rejected_invocation_is_named_by_the_command_it_spelled() {
+        let spelled = |arguments: &[&str]| {
+            let arguments: Vec<OsString> = arguments.iter().map(OsString::from).collect();
+            spelled_command(&arguments)
+        };
+        assert_eq!(spelled(&["audit", "--no-such-option", "--json"]), "audit");
+        assert_eq!(
+            spelled(&["--json", "protect", "--bad", "check"]),
+            "protect check"
+        );
+        assert_eq!(spelled(&["release", "plan", "v1", "--bad"]), "release plan");
+        assert_eq!(spelled(&["--bad"]), "usage");
+        assert_eq!(spelled(&[]), "usage");
+    }
+
+    #[test]
+    fn options_end_at_a_double_dash() {
+        let arguments: Vec<OsString> = ["relkit", "audit", "--", "--json"]
+            .iter()
+            .map(OsString::from)
+            .collect();
+        assert_eq!(options(&arguments), &arguments[1..2]);
+    }
+
+    #[test]
+    fn the_root_is_made_absolute_without_resolving_it() {
+        let directory = std::env::current_dir().expect("working directory");
+        assert_eq!(absolute(Path::new(".")), directory);
+        let kept = absolute(Path::new("a/./b/../c"));
+        let expected: PathBuf = directory.join("a").join("b").join("..").join("c");
+        assert_eq!(kept, expected);
+    }
+
+    #[test]
+    fn the_summary_line_rounds_seconds_as_python_does() {
+        // What CPython 3.15.2 printed for `f"{seconds:.1f}"` of each value.
+        let cases = [
+            (0.0, "0.0"),
+            (0.04, "0.0"),
+            (0.05, "0.1"),
+            (0.15, "0.1"),
+            (0.25, "0.2"),
+            (0.35, "0.3"),
+            (0.45, "0.5"),
+            (1.25, "1.2"),
+            (12.34, "12.3"),
+            (99.95, "100.0"),
+            (2.675, "2.7"),
+        ];
+        for (seconds, shown) in cases {
+            assert_eq!(
+                summary_line("audit", "pass", 0, seconds),
+                format!("relkit audit: pass (exit 0, {shown}s)")
+            );
+        }
+        assert_eq!(summary_status(2), "refused");
+        assert_eq!(summary_status(5), "error");
+    }
+}
