@@ -37,6 +37,31 @@ pub struct Fixture {
     /// Commits made in order on the branch, without running any hook.
     #[serde(default)]
     pub commits: Vec<Commit>,
+    /// Repository-local Git settings, each `[key, value]` added in order with
+    /// `git config --local --add` right after `git init`, so a key may repeat.
+    /// Path placeholders in the value are expanded.
+    #[serde(default)]
+    pub config: Vec<(String, String)>,
+    /// Changes left in the worktree after the last commit, never committed.
+    #[serde(default)]
+    pub worktree: Worktree,
+    /// Files written below `${scratch}`, outside the repository, by scratch-relative
+    /// path: such as a sibling owner-policy directory `repository-private/...`.
+    #[serde(default)]
+    pub outside: BTreeMap<String, String>,
+}
+
+/// Uncommitted changes to the worktree: written, written as bytes, or removed.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Worktree {
+    #[serde(default)]
+    pub files: BTreeMap<String, String>,
+    /// Files given as hexadecimal bytes, for content that is not text.
+    #[serde(default)]
+    pub hex: BTreeMap<String, String>,
+    #[serde(default)]
+    pub remove: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -62,9 +87,17 @@ pub struct Commit {
     /// Files written before the commit, by repository-relative path, byte for byte.
     #[serde(default)]
     pub files: BTreeMap<String, String>,
+    /// Files written before the commit as hexadecimal bytes, for content that is not
+    /// text, such as an archive or an image.
+    #[serde(default)]
+    pub hex: BTreeMap<String, String>,
     /// Files removed before the commit.
     #[serde(default)]
     pub remove: Vec<String>,
+    /// Submodule entries (mode 160000) added to the index, by path, naming a commit
+    /// by its full object name; the commit need not exist here.
+    #[serde(default)]
+    pub gitlinks: BTreeMap<String, String>,
     /// Push the branch to `origin` after this commit.
     #[serde(default)]
     pub push: bool,

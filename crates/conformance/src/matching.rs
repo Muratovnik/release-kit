@@ -112,14 +112,24 @@ impl Normaliser {
 /// The wildcard string that matches any value, `null` included.
 pub const ANY: &str = "${any}";
 
+/// The first element of an array pattern whose other elements match in any order.
+pub const ANY_ORDER: &str = "<any order>";
+
 /// Match `actual` against the pattern `expected` and describe every difference.
 ///
 /// An object pattern names the fields that must be present and match; other fields are
 /// allowed, as `docs/cli-json.md` tells consumers to tolerate them. An array pattern
-/// matches an array of the same length element by element. Other values must be equal.
+/// matches an array of the same length element by element; one that starts with
+/// [`ANY_ORDER`] matches an array of its other elements' length in any order, as the
+/// contract leaves the order of findings open. Other values must be equal.
 pub fn json(expected: &Value, actual: &Value, at: &str, differences: &mut Vec<String>) {
     match (expected, actual) {
         (Value::String(pattern), _) if pattern == ANY => {}
+        (Value::Array(patterns), Value::Array(items))
+            if patterns.first().and_then(Value::as_str) == Some(ANY_ORDER) =>
+        {
+            any_order(&patterns[1..], items, at, differences);
+        }
         (Value::Object(fields), Value::Object(present)) => {
             for (name, pattern) in fields {
                 let path = format!("{at}.{name}");
@@ -144,6 +154,38 @@ pub fn json(expected: &Value, actual: &Value, at: &str, differences: &mut Vec<St
         }
         _ if expected == actual => {}
         _ => differences.push(format!("{at}: expected {expected}, got {actual}")),
+    }
+}
+
+/// Pair each pattern with the first unpaired item it matches. Patterns in a case are
+/// distinct findings, so a first match is the match; overlapping patterns would need
+/// an order that makes a greedy pairing succeed.
+fn any_order(patterns: &[Value], items: &[Value], at: &str, differences: &mut Vec<String>) {
+    if patterns.len() != items.len() {
+        differences.push(format!(
+            "{at}: expected {} item(s) in any order, got {}: {}",
+            patterns.len(),
+            items.len(),
+            Value::Array(items.to_vec())
+        ));
+        return;
+    }
+    let mut paired = vec![false; items.len()];
+    for pattern in patterns {
+        let found = (0..items.len()).find(|&index| {
+            let mut found = Vec::new();
+            !paired[index] && {
+                json(pattern, &items[index], at, &mut found);
+                found.is_empty()
+            }
+        });
+        match found {
+            Some(index) => paired[index] = true,
+            None => differences.push(format!(
+                "{at}: no item matches {pattern} among {}",
+                Value::Array(items.to_vec())
+            )),
+        }
     }
 }
 
@@ -194,6 +236,17 @@ mod tests {
             1
         );
         assert!(differences(value!({"lychee": ANY}), value!({"lychee": null})).is_empty());
+    }
+
+    #[test]
+    fn an_any_order_pattern_pairs_every_item_once() {
+        let actual = value!([{"path": "b", "kind": "x"}, {"path": "a", "kind": "x"}]);
+        let pattern = value!([ANY_ORDER, {"path": "a"}, {"path": "b"}]);
+        assert!(differences(pattern, actual.clone()).is_empty());
+        let twice = value!([ANY_ORDER, {"path": "a"}, {"path": "a"}]);
+        assert_eq!(differences(twice, actual.clone()).len(), 1);
+        let short = value!([ANY_ORDER, {"path": "a"}]);
+        assert_eq!(differences(short, actual).len(), 1);
     }
 
     #[test]

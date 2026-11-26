@@ -4,7 +4,9 @@
 //! version the command under test expects. A directory scan (`... dir PATH`) reports
 //! every file below PATH that contains `$STAND_IN_MARKER` on standard error and exits
 //! with the value given to `--exit-code`, as Betterleaks does for a finding; with no
-//! such file it exits 0. Any other invocation is not modelled and exits 2.
+//! such file it exits 0. `STAND_IN_EXIT`, when set, is the exit code of every scan
+//! instead, to model an engine that fails operationally. Any other invocation is not
+//! modelled and exits 2.
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -50,6 +52,13 @@ fn main() -> ExitCode {
     found.sort();
     for path in &found {
         eprintln!("stand-in betterleaks: finding in {path}");
+    }
+    if let Some(code) = std::env::var("STAND_IN_EXIT")
+        .ok()
+        .and_then(|value| value.parse::<u8>().ok())
+    {
+        eprintln!("stand-in betterleaks: failing with exit {code} as STAND_IN_EXIT asks");
+        return ExitCode::from(code);
     }
     if found.is_empty() {
         ExitCode::SUCCESS

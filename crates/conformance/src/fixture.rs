@@ -1,10 +1,12 @@
 //! The world one case runs in: a scratch directory, an environment isolated from the
 //! machine, and the fixture repository built from the case's data.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use crate::case::{ArchiveSeed, Fixture};
+use crate::matching;
 use crate::process;
 
 /// Variables passed through from the runner's environment, because a process cannot
@@ -144,6 +146,14 @@ impl Scratch {
         let branch = fixture.branch.as_deref().unwrap_or("main");
         std::fs::create_dir_all(&self.root).map_err(|error| error.to_string())?;
         self.git(&self.root, &["init", "-q", "-b", branch], None)?;
+        for (key, value) in &fixture.config {
+            let value = self.expand_path(value)?;
+            self.git(
+                &self.root,
+                &["config", "--local", "--add", key, &value],
+                None,
+            )?;
+        }
         if fixture.remote {
             let remote = self.remote.to_string_lossy().into_owned();
             self.git(
@@ -156,17 +166,22 @@ impl Scratch {
         for (relative, text) in &fixture.private {
             write(&self.private, relative, text)?;
         }
+        for (relative, text) in &fixture.outside {
+            write(&self.base, relative, text)?;
+        }
         for (name, seed) in &fixture.engines {
             self.seed_engine(name, &seed.version, seed.archives)?;
         }
         for commit in &fixture.commits {
-            for (relative, text) in &commit.files {
-                write(&self.root, relative, text)?;
-            }
-            for relative in &commit.remove {
-                let path = self.root.join(relative);
-                std::fs::remove_file(&path)
-                    .map_err(|error| format!("cannot remove {}: {error}", path.display()))?;
+            self.change(&commit.files, &commit.hex, &commit.remove)?;
+            self.git(&self.root, &["add", "-A"], None)?;
+            for (relative, object) in &commit.gitlinks {
+                let entry = format!("160000,{object},{relative}");
+                self.git(
+                    &self.root,
+                    &["update-index", "--add", "--cacheinfo", &entry],
+                    None,
+                )?;
             }
             self.commit(&commit.message)?;
             if commit.push {
@@ -177,12 +192,56 @@ impl Scratch {
                 )?;
             }
         }
+        let worktree = &fixture.worktree;
+        self.change(&worktree.files, &worktree.hex, &worktree.remove)?;
         Ok(())
     }
 
-    /// Commit the whole worktree with plumbing, which runs no hook at all.
+    /// Write text and hexadecimal files and remove others, below the repository.
+    fn change(
+        &self,
+        files: &BTreeMap<String, String>,
+        hex: &BTreeMap<String, String>,
+        remove: &[String],
+    ) -> Result<(), String> {
+        for (relative, text) in files {
+            write(&self.root, relative, text)?;
+        }
+        for (relative, digits) in hex {
+            let bytes =
+                decode_hex(digits).map_err(|problem| format!("hex file {relative}: {problem}"))?;
+            write(&self.root, relative, bytes)?;
+        }
+        for relative in remove {
+            let path = self.root.join(relative);
+            std::fs::remove_file(&path)
+                .map_err(|error| format!("cannot remove {}: {error}", path.display()))?;
+        }
+        Ok(())
+    }
+
+    /// Expand the path placeholders of a fixture value; any other is refused.
+    fn expand_path(&self, value: &str) -> Result<String, String> {
+        let paths: [(&str, &Path); 4] = [
+            ("scratch", &self.base),
+            ("root", &self.root),
+            ("private", &self.private),
+            ("home", &self.home),
+        ];
+        let mut resolve = |name: &str, argument: Option<&str>| match paths
+            .iter()
+            .find(|(known, _)| argument.is_none() && *known == name)
+        {
+            Some((_, path)) => Ok(Some(path.to_string_lossy().into_owned())),
+            None => Err(format!(
+                "unknown placeholder ${{{name}}} in a fixture value"
+            )),
+        };
+        matching::expand(value, &mut resolve)
+    }
+
+    /// Commit the staged index with plumbing, which runs no hook at all.
     fn commit(&self, message: &str) -> Result<(), String> {
-        self.git(&self.root, &["add", "-A"], None)?;
         let tree = self.git(&self.root, &["write-tree"], None)?;
         let parent = self
             .git(&self.root, &["rev-parse", "--verify", "-q", "HEAD"], None)
@@ -259,10 +318,44 @@ pub fn engine_source() -> Result<PathBuf, String> {
         .join(".cache/release-kit"))
 }
 
-fn write(base: &Path, relative: &str, text: &str) -> Result<(), String> {
+fn write(base: &Path, relative: &str, bytes: impl AsRef<[u8]>) -> Result<(), String> {
     let path = base.join(relative);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
-    std::fs::write(&path, text).map_err(|error| format!("cannot write {}: {error}", path.display()))
+    std::fs::write(&path, bytes)
+        .map_err(|error| format!("cannot write {}: {error}", path.display()))
+}
+
+/// Bytes from hexadecimal digits; whitespace between them is ignored.
+fn decode_hex(text: &str) -> Result<Vec<u8>, String> {
+    let digits: Vec<u8> = text
+        .bytes()
+        .filter(|byte| !byte.is_ascii_whitespace())
+        .collect();
+    if !digits.len().is_multiple_of(2) {
+        return Err("an odd number of hexadecimal digits".to_owned());
+    }
+    digits
+        .chunks(2)
+        .map(|pair| {
+            let pair = std::str::from_utf8(pair).map_err(|error| error.to_string())?;
+            u8::from_str_radix(pair, 16).map_err(|_| format!("{pair:?} is not hexadecimal"))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode_hex;
+
+    #[test]
+    fn hexadecimal_files_decode_and_refuse_malformed_digits() {
+        assert_eq!(
+            decode_hex("50 4b\n0304").unwrap(),
+            vec![0x50, 0x4b, 0x03, 0x04]
+        );
+        assert!(decode_hex("504").is_err());
+        assert!(decode_hex("zz").is_err());
+    }
 }
