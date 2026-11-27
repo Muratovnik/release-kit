@@ -57,9 +57,10 @@ pub struct Fixture {
     /// path: such as a sibling owner-policy directory `repository-private/...`.
     #[serde(default)]
     pub outside: BTreeMap<String, String>,
-    /// Files written below the repository's Git directory after the last commit and
-    /// before the worktree changes, as `relkit protect install` leaves its hooks there:
-    /// by Git-directory-relative path, such as `hooks/pre-push`.
+    /// Files written below the repository's Git directory after the commits, tags,
+    /// refs and staged changes and before the worktree changes, by path relative to it:
+    /// a hook as `relkit protect install` leaves it (`hooks/pre-push`), or `shallow` and
+    /// `info/grafts`.
     #[serde(default)]
     pub git_dir: BTreeMap<String, GitFile>,
     /// Annotated tags made after the commits.
@@ -71,11 +72,6 @@ pub struct Fixture {
     /// path placeholders are expanded in both when the ref is set.
     #[serde(default)]
     pub refs: Vec<(String, String)>,
-    /// Files written below the repository's Git directory after everything else, by
-    /// path relative to it: such as `shallow` or `info/grafts`. Revision and path
-    /// placeholders are expanded in the text.
-    #[serde(default)]
-    pub git_files: BTreeMap<String, String>,
     /// The URL `origin` is named by once the fixture is built, as a hosted remote is
     /// named: what the pushes left under `refs/remotes/origin/` stays, and nothing the
     /// command does can reach it. Needs `remote`.
@@ -85,8 +81,8 @@ pub struct Fixture {
 /// One file of [`Fixture::git_dir`]: exactly one of `text`, `guard` and `hex`.
 ///
 /// In `text` and `guard`, `${sha256:PATH}` is the SHA-256 digest of the repository file
-/// PATH as it is when the file is written, in lowercase hexadecimal, and the path
-/// placeholders are expanded.
+/// PATH as it is when the file is written, in lowercase hexadecimal, and the path and
+/// revision placeholders are expanded.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GitFile {

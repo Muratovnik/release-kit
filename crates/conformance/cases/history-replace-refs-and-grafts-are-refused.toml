@@ -23,8 +23,8 @@ message = "docs: add notes"
 [fixture.commits.files]
 "docs/notes.md" = "Notes.\n"
 
-[fixture.git_files]
-"info/grafts" = "${rev:HEAD}\n"
+[fixture.git_dir."info/grafts"]
+text = "${rev:HEAD}\n"
 
 [run]
 args = ["audit", "--history", "--no-download", "--json"]

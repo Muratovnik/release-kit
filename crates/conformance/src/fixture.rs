@@ -268,12 +268,6 @@ impl Scratch {
             )?;
         }
         self.change(&worktree.files, &worktree.hex, &worktree.remove)?;
-        if !fixture.git_files.is_empty() {
-            let git_directory = self.git(&self.root, &["rev-parse", "--absolute-git-dir"], None)?;
-            for (relative, text) in &fixture.git_files {
-                write(Path::new(&git_directory), relative, self.expand(text)?)?;
-            }
-        }
         if let Some(url) = &fixture.remote_url {
             if !fixture.remote {
                 return Err("remote_url names the URL of origin, which needs remote = true".into());

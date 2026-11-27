@@ -31,8 +31,8 @@ message = "feat: a topic"
 [fixture.commits.files]
 "topic.txt" = "clean\n"
 
-[fixture.git_files]
-"shallow" = "${rev:HEAD~1}\n"
+[fixture.git_dir."shallow"]
+text = "${rev:HEAD~1}\n"
 
 [run]
 args = ["audit", "--push", "--remote", "origin", "--no-download", "--json"]
