@@ -31,12 +31,15 @@
 //! (the release mirror serving the relkit under test; see [`mirror::Served`]), `${zero}`
 //! (the null object name), `${today}` (the date in UTC, `YYYY-MM-DD`), `${rev:SPEC}`
 //! and `${short:SPEC}` (a full and a 12-character object name in the repository),
-//! `${captured:NAME}` (a value an earlier step captured) and `${dead_pid}` (a process
-//! that has ended). Paths are expanded in the
-//! run section and written back as placeholders in the output; revisions are expanded
-//! on both sides. In the input, `${root_lower_drive}` and `${root_backslashes}` spell
-//! the root as a caller may on Windows (see [`fixture::root_spellings`]). Fixture values
-//! that say so expand both as the fixture is built. A fixture's Git directory files
+//! `${captured:NAME}` (a value an earlier step captured), `${dead_pid}` (a process that
+//! has ended), `${live_pid}` (the suite's own process, running while the command does)
+//! and `${hostname}` (this machine's name, as `hostname` prints it). Paths are expanded
+//! in the run section and written back as placeholders in the output; revisions are
+//! expanded on both sides. In the input, `${root_lower_drive}` and `${root_backslashes}`
+//! spell the root as a caller may on Windows (see [`fixture::root_spellings`]); in a
+//! fixture's Git directory files `${root_json}` spells it as it reads inside a JSON
+//! string. Fixture values that say so expand both as the fixture is built. A fixture's
+//! Git directory files
 //! (`fixture.git_dir`) and receipts also expand `${sha256:PATH}`, the digest of a
 //! repository file, which an installed guard pins; `guards/` holds the hooks they copy,
 //! as the Python reference writes them.
@@ -45,6 +48,8 @@
 //! (`fixture.without_python`) belong to the case: the mirror serves every step, and
 //! every step runs with that `PATH`, the stand-ins still first on it. What runs
 //! (`program`) and what it must leave (`index`, `staged`, `modes`) belong to each step.
+//! Besides relkit and `git`, a step may run the case's `gh` or `relkit-case-command`
+//! stand-in, as someone else changing GitHub or a file between two commands.
 //!
 //! What an implementation is known not to meet is listed in a ledger; see [`ledger`].
 
@@ -310,6 +315,8 @@ impl World<'_> {
                 ("zero", None) => Ok(Some("0".repeat(40))),
                 ("today", None) => Ok(Some(today())),
                 ("dead_pid", None) => scratch.dead_pid().map(|pid| Some(pid.to_string())),
+                ("live_pid", None) => Ok(Some(std::process::id().to_string())),
+                ("hostname", None) => fixture::hostname().map(Some),
                 ("captured", Some(key)) => {
                     captured.get(key).cloned().map(Some).ok_or_else(|| {
                         format!("${{captured:{key}}}: no earlier step captured {key}")
@@ -388,6 +395,14 @@ impl World<'_> {
                     .unwrap_or_default();
                 isolation::find("git", &path).ok_or("no git on the case's PATH")?
             }
+            Program::Gh => self
+                .installed
+                .bin
+                .join(format!("gh{}", std::env::consts::EXE_SUFFIX)),
+            Program::CaseCommand => self.installed.bin.join(format!(
+                "relkit-case-command{}",
+                std::env::consts::EXE_SUFFIX
+            )),
         };
         let journal = github::Paths::new(&scratch.base);
         let before = github::journal(&journal)?.len();

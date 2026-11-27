@@ -59,6 +59,15 @@ pub fn files(
                         Err(error) => differences.push(format!("{label}: not JSON: {error}")),
                     }
                 }
+                FileExpectation::Contains(file) => {
+                    let text = normaliser.text(&String::from_utf8_lossy(&bytes));
+                    for wanted in &file.contains {
+                        let wanted = matching::expand(wanted, revisions)?;
+                        if !text.contains(&wanted) {
+                            differences.push(format!("{label}: does not contain {wanted:?}"));
+                        }
+                    }
+                }
             }
         }
     }

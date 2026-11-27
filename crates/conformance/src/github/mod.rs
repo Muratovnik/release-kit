@@ -47,6 +47,10 @@ pub struct Fixture {
     /// Actions runs, each with its jobs and artifacts.
     #[serde(default)]
     pub runs: Vec<RunSeed>,
+    /// The releases list leaves drafts out, as GitHub's eventually consistent list did
+    /// right after a draft was created; a release read by its id is still found.
+    #[serde(default)]
+    pub list_omits_drafts: bool,
 }
 
 /// An Actions workflow, found by its file name.
@@ -226,6 +230,8 @@ pub struct State {
     pub gh_version: String,
     pub releases: Vec<Release>,
     pub faults: Vec<Fault>,
+    #[serde(default)]
+    pub list_omits_drafts: bool,
     /// The next release or asset identity.
     pub next_id: u64,
     #[serde(default)]
@@ -417,6 +423,7 @@ pub fn seed(
         gh_version: fixture.gh_version.clone(),
         releases,
         faults: fixture.faults.clone(),
+        list_omits_drafts: fixture.list_omits_drafts,
         next_id,
         workflows: fixture.workflows.clone(),
         runs,

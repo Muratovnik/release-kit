@@ -302,6 +302,9 @@ impl Scratch {
             if file.executable {
                 executable(&git_dir.join(relative))?;
             }
+            if let Some(seconds) = file.age_seconds {
+                age(&git_dir.join(relative), seconds)?;
+            }
         }
         let worktree = &fixture.worktree;
         for relative in &worktree.skip_worktree {
@@ -436,10 +439,13 @@ impl Scratch {
         self.expand_with_digests(&text).map(String::into_bytes)
     }
 
-    /// Expand a fixture value as [`Scratch::expand`] does, and `${sha256:PATH}`, the
-    /// digest of the repository file PATH as it is now, in lowercase hexadecimal.
+    /// Expand a fixture value as [`Scratch::expand`] does, `${sha256:PATH}`, the
+    /// digest of the repository file PATH as it is now, in lowercase hexadecimal, and
+    /// `${root_json}`, the root as it reads inside a JSON string.
     pub fn expand_with_digests(&self, text: &str) -> Result<String, String> {
         let mut resolve = |name: &str, argument: Option<&str>| match (name, argument) {
+            // Inside a JSON string a `\` of a Windows path is written twice.
+            ("root_json", None) => Ok(Some(self.root.to_string_lossy().replace('\\', "\\\\"))),
             ("sha256", Some(relative)) => {
                 let path = self.root.join(relative);
                 let bytes = std::fs::read(&path)
@@ -484,8 +490,8 @@ impl Scratch {
 
     /// Expand the path and revision placeholders of a fixture value (`${rev:SPEC}`,
     /// `${short:SPEC}`, `${zero}`), the spellings of the root ([`root_spellings`]) and
-    /// `${dead_pid}`; any other is refused. A revision names what the fixture has built
-    /// when the value is used.
+    /// `${dead_pid}`, `${live_pid}` and `${hostname}`; any other is refused. A revision
+    /// names what the fixture has built when the value is used.
     pub fn expand(&self, value: &str) -> Result<String, String> {
         let (lower_drive, backslashes) = root_spellings(&self.root);
         let paths: [(&str, &Path); 4] = [
@@ -499,6 +505,8 @@ impl Scratch {
             ("root_lower_drive", None) => Ok(Some(lower_drive.clone())),
             ("root_backslashes", None) => Ok(Some(backslashes.clone())),
             ("dead_pid", None) => self.dead_pid().map(|pid| Some(pid.to_string())),
+            ("live_pid", None) => Ok(Some(std::process::id().to_string())),
+            ("hostname", None) => hostname().map(Some),
             ("rev" | "short", Some(spec)) => {
                 let full = self.git(&self.root, &["rev-parse", "--verify", spec], None)?;
                 Ok(Some(if name == "short" {
@@ -597,6 +605,33 @@ pub fn root_spellings(root: &Path) -> (String, String) {
         lower[..1].make_ascii_lowercase();
     }
     (lower, native.replace('/', "\\"))
+}
+
+/// `${hostname}`: this machine's name as `hostname` prints it, which is the name a
+/// release lock records for its owner.
+pub fn hostname() -> Result<String, String> {
+    static NAME: std::sync::OnceLock<Result<String, String>> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| {
+        let output = std::process::Command::new("hostname")
+            .output()
+            .map_err(|error| format!("cannot run hostname: {error}"))?;
+        let name = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        if !output.status.success() || name.is_empty() {
+            return Err(format!("hostname gave no name ({})", output.status));
+        }
+        Ok(name)
+    })
+    .clone()
+}
+
+/// Date a file's modification `seconds` before now.
+fn age(path: &Path, seconds: u64) -> Result<(), String> {
+    let when = std::time::SystemTime::now() - std::time::Duration::from_secs(seconds);
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .and_then(|file| file.set_modified(when))
+        .map_err(|error| format!("cannot date {}: {error}", path.display()))
 }
 
 /// Where cases copy engine archives from: `RELKIT_CONFORMANCE_ENGINES`, else the cache

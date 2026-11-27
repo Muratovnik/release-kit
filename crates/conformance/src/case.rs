@@ -156,6 +156,9 @@ pub struct GitFile {
     /// Mode 0755 where files have a mode; Windows has no executable bit to set.
     #[serde(default)]
     pub executable: bool,
+    /// Date the file's modification this many seconds before it is written: for a file
+    /// that must be older than another, such as a release lock older than a receipt.
+    pub age_seconds: Option<u64>,
 }
 
 /// An annotated tag.
@@ -294,6 +297,13 @@ pub enum Program {
     Relkit,
     /// `git`, found on the case's `PATH`.
     Git,
+    /// The case's `gh` stand-in, as someone else changing GitHub between two commands,
+    /// such as renaming a draft the command made.
+    Gh,
+    /// The case's `relkit-case-command`, as someone else changing a file between two
+    /// commands, such as a prepared candidate.
+    #[serde(rename = "relkit-case-command")]
+    CaseCommand,
 }
 
 #[derive(Debug, Deserialize)]
@@ -350,12 +360,21 @@ pub struct Expect {
     pub remote: Option<ExpectRemote>,
 }
 
-/// One file of [`Expect::files`]: its exact text, or a JSON pattern.
+/// One file of [`Expect::files`]: its exact text, a JSON pattern, or text it contains.
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 pub enum FileExpectation {
     Text(String),
     Json(JsonFile),
+    Contains(ContainsFile),
+}
+
+/// `{ contains = ["TEXT", ...] }`: text each of which must occur in the file, normalised
+/// as the output is: for a log whose lines carry times.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContainsFile {
+    pub contains: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]

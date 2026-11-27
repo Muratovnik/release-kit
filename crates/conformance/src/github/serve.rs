@@ -5,7 +5,7 @@
 //! | `version` | `gh --version` |
 //! | `repository` | `gh api repos/R` |
 //! | `immutable-releases` | `gh api repos/R/immutable-releases` |
-//! | `releases` | `gh api repos/R/releases[?per_page=N] [--paginate [--slurp]]`, drafts included, newest first |
+//! | `releases` | `gh api repos/R/releases[?per_page=N] [--paginate [--slurp]]`, drafts included unless `list_omits_drafts`, newest first |
 //! | `release-by-tag` | `gh api repos/R/releases/tags/TAG`: a published release only |
 //! | `release` | `gh api repos/R/releases/ID` |
 //! | `assets` | `gh api repos/R/releases/ID/assets[?per_page=N] [--paginate [--slurp]]` |
@@ -766,9 +766,11 @@ fn apply(op: &Op, world: &mut World, changes: &mut Vec<String>) -> Result<Vec<u8
             "enforced_by_owner": false,
         }))),
         Op::Releases { slurp } => {
+            let omit_drafts = world.state.list_omits_drafts;
             let mut items: Vec<Value> = world
                 .visible()
                 .into_iter()
+                .filter(|&index| !(omit_drafts && world.state.releases[index].draft))
                 .map(|index| world.json(index))
                 .collect();
             items.reverse();
