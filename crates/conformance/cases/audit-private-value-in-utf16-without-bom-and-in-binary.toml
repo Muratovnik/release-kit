@@ -1,0 +1,50 @@
+description = """
+A private value is found where no byte order mark declares the encoding: in text the
+byte pattern shows to be UTF-16, and in the runs of printable ASCII inside a binary
+file, which is not read as prose."""
+
+[fixture.private]
+".publication-private-values" = "SECRET OWNER VALUE\n"
+
+[[fixture.commits]]
+message = "docs: add notes"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+[fixture.commits.hex]
+# "SECRET OWNER VALUE" in UTF-16LE, without a byte order mark.
+"notes.txt" = """
+53004500430052004500540020004f0057004e00450052002000560041004c0055004500
+"""
+# Bytes that are not UTF-8 around "id=SECRET OWNER VALUE;".
+"store.bin" = """
+00ff010269643d534543524554204f574e45522056414c55453b00fe02
+"""
+
+[run]
+args = ["audit", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {
+    "exposure": {
+      "new": [
+        {"path": "notes.txt", "kind": "private-value", "detail": ""},
+        {"path": "store.bin", "kind": "private-value", "detail": ""}
+      ]
+    }
+  }
+}
+"""

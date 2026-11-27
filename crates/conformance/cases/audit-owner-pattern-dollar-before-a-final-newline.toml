@@ -1,0 +1,54 @@
+description = """
+An owner pattern is searched in the whole text of a file, and `$` matches only at the end
+of that text: a pattern ending in `$` finds a value that ends the file, and neither one
+followed by the file's final newline nor one inside the text (the owner pattern syntax,
+DIFFERENCES.md d2)."""
+
+[fixture.private]
+".publication-owner.toml" = '''
+version = 1
+[[patterns]]
+name = "closing-record"
+kind = "personal-data"
+expression = 'rec_[0-9]{4}$'
+'''
+
+[[fixture.commits]]
+message = "docs: add notes"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+"ends-the-file.md" = "record rec_1234"
+"before-a-newline.md" = "record rec_1234\n"
+"inside-the-text.md" = "record rec_1234\nmore text\n"
+
+[run]
+args = ["audit", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {
+    "exposure": {
+      "new": [
+        {
+          "path": "ends-the-file.md",
+          "kind": "personal-data",
+          "detail": "matched a private owner rule"
+        }
+      ]
+    }
+  }
+}
+"""

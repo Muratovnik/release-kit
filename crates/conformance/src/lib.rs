@@ -192,6 +192,15 @@ pub fn run_case(path: &Path, relkit: &Path, tools: &Tools) -> Result<Verdict, St
             }
         }
     }
+    if let Some(wanted) = &case.expect.last_stdout_line {
+        let wanted = matching::expand(wanted, &mut revisions)?;
+        let last = stdout.lines().last().unwrap_or_default();
+        if !last.contains(&wanted) {
+            differences.push(format!(
+                "stdout: the last line {last:?} does not contain {wanted:?}"
+            ));
+        }
+    }
     if let Some(pattern) = &case.expect.json {
         let mut expected: Value = serde_json::from_str(pattern).map_err(|error| {
             format!("case {}: expect.json is not JSON: {error}", path.display())

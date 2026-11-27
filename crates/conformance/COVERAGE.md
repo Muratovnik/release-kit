@@ -30,7 +30,7 @@ also touches them.
 | `audit --json` envelope, exit/status pairing | port | every case with `expect.json`; `audit-usage-error-json` |
 | exit codes `0`, `1`, `2` | port | `audit-worktree-clean`, `audit-worktree-private-value`, `audit-configured-missing-policy-refuses` |
 | `relkit.toml` missing: exit 2, `configuration_error` | port | `audit-missing-repository-policy-refuses` |
-| summary line `relkit audit: <status> (exit N, X.Xs)` | port | `audit-summary-and-stage-lines-without-json`, `audit-findings-in-text-output` |
+| summary line `relkit audit: <status> (exit N, X.Xs)`, the last line of stdout after the engines' output | port | `audit-summary-and-stage-lines-without-json`, `audit-findings-in-text-output`, `audit-summary-is-the-last-line-after-the-engines-output` |
 | stage lines and the elapsed-time report; `data.timing` | port | `audit-summary-and-stage-lines-without-json`, `audit-timing-in-json`, `audit-engine-operational-exit-refuses` |
 | `--root` | port | `audit-root-flag-names-the-repository` |
 | `--owner` | port | `audit-owner-flag-requires-the-guard`, `audit-owner-flag-follows-the-sibling-policy`, `audit-owner-without-policy-refuses` |
@@ -84,16 +84,16 @@ case that exercises a real engine sets only the other engine's stand-in.
 
 | Surface | Status | Cases |
 | --- | --- | --- |
-| `.publication-private-values` | port | `audit-worktree-private-value`, `audit-private-values-are-case-insensitive-and-cover-paths`, `audit-wrapped-owner-value-is-still-private`, `audit-utf16-owner-value-is-scanned` |
+| `.publication-private-values` | port | `audit-worktree-private-value`, `audit-private-values-are-case-insensitive-and-cover-paths`, `audit-wrapped-owner-value-is-still-private`, `audit-utf16-owner-value-is-scanned`, `audit-private-value-in-utf16-without-bom-and-in-binary` |
 | `.publication-owner.toml` `owner_workflows` | port | `audit-owner-workflow-and-patterns`, `audit-owner-privacy-cannot-be-baseline-debt` |
-| `.publication-owner.toml` `[[patterns]]` (`personal-data`, `machine-observation`) | port | `audit-owner-workflow-and-patterns`, `audit-configured-owner-pattern-in-file-content` |
+| `.publication-owner.toml` `[[patterns]]` (`personal-data`, `machine-observation`), searched in a file's whole text | port | `audit-owner-workflow-and-patterns`, `audit-configured-owner-pattern-in-file-content`, `audit-owner-pattern-dollar-before-a-final-newline` |
 | invalid pattern refused | port | `audit-invalid-owner-pattern-is-refused` |
 | an owner policy file that is not UTF-8 refused | port | `audit-owner-private-values-not-utf8-refuses`, `audit-owner-semantic-policy-not-utf8-refuses` |
-| pattern syntax: look-around, backreferences and `(?a)` refused at load ([D2](DIFFERENCES.md#d2)) | port, simplified | `audit-owner-pattern-with-look-around-is-refused`, `audit-owner-pattern-with-ascii-flag-is-refused`; backreferences, atomic groups and conditionals by the Rust unit tests in `crates/relkit/src/owner/tests.rs` |
+| pattern syntax: look-around, backreferences and `(?a)` refused at load, `$` only at the end of the text ([D2](DIFFERENCES.md#d2)) | port, simplified | `audit-owner-pattern-with-look-around-is-refused`, `audit-owner-pattern-with-ascii-flag-is-refused`, `audit-owner-pattern-dollar-before-a-final-newline`; backreferences, atomic groups and conditionals by the Rust unit tests in `crates/relkit/src/owner/tests.rs` |
 | a provider also declared as an owner workflow is refused | port | `audit-provider-cannot-be-an-owner-workflow` |
 | empty or missing policy is no owner pass | port | `audit-owner-without-policy-refuses` |
 | `RELKIT_PRIVATE_ROOT` | port | `audit-worktree-private-value`, `audit-relative-environment-root-resolves-from-the-parent`, `audit-environment-override-precedes-the-local-setting` |
-| local `releasekit.privateRoot` | port | `audit-configured-owner-pattern-in-file-content`, `audit-configured-policy-applies-without-the-guard-requirement`, `audit-configured-missing-policy-refuses`, `audit-duplicate-local-setting-refuses` |
+| local `releasekit.privateRoot` | port | `audit-configured-owner-pattern-in-file-content`, `audit-configured-policy-applies-without-the-guard-requirement`, `audit-configured-policy-finds-a-private-value`, `audit-configured-missing-policy-refuses`, `audit-duplicate-local-setting-refuses` |
 | sibling `<checkout>-private` only with `--owner` | port | `audit-unconfigured-sibling-is-ignored`, `audit-owner-flag-follows-the-sibling-policy` |
 | owner-policy filenames private in any public tree | port | `audit-owner-policy-files-cannot-be-excluded-or-baselined` |
 | `install.conf.yaml` overlay manifest | withdrawn | — |

@@ -9,3 +9,4 @@
 "audit-withdrawn-policy-key-refuses" = "DIFFERENCES.md#d6"
 "audit-owner-pattern-with-look-around-is-refused" = "DIFFERENCES.md#d2"
 "audit-owner-pattern-with-ascii-flag-is-refused" = "DIFFERENCES.md#d2"
+"audit-owner-pattern-dollar-before-a-final-newline" = "DIFFERENCES.md#d2"

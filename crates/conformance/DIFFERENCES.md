@@ -31,7 +31,8 @@ conditionals are refused when the policy loads: the audit exits 2 and names the
 pattern, as it refuses an invalid expression today
 (`audit-invalid-owner-pattern-is-refused`). Python's `re` accepts them. Two
 consequences of the same syntax: the flag `(?a)` is not accepted, and `$` matches only
-at the end of the text, where in Python it also matches before a final newline.
+at the end of the text, where in Python it also matches before a final newline
+(`audit-owner-pattern-dollar-before-a-final-newline`).
 
 The same syntax and the same refusal apply to `[release] version_pattern` in
 `relkit.toml`. That expression runs in multi-line mode on text whose CRLF line endings

@@ -29,6 +29,10 @@
 "audit-worktree-reads-the-worktree-not-the-index" = "the worktree scan and its rules"
 "audit-relative-environment-root-resolves-from-the-parent" = "the worktree scan and its rules"
 "audit-environment-override-precedes-the-local-setting" = "the worktree scan and its rules"
+"audit-private-value-in-utf16-without-bom-and-in-binary" = "the worktree scan and its rules"
+"audit-summary-is-the-last-line-after-the-engines-output" = "the worktree scan and its rules"
+"audit-owner-pattern-dollar-before-a-final-newline" = "the worktree scan and its rules"
+"audit-configured-policy-finds-a-private-value" = "the worktree scan and its rules"
 
 # The baseline, exclusions and file content checks
 "audit-excluded-path-is-not-scanned" = "the baseline, exclusions and file content checks"

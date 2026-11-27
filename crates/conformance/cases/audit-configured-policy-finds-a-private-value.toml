@@ -1,0 +1,33 @@
+description = """
+An owner policy that the checkout's releasekit.privateRoot names is applied by a plain
+audit, not only announced: a private value in a tracked file fails it with exit 1, and
+the summary is still the last line of standard output."""
+
+[fixture]
+config = [["releasekit.privateRoot", "${private}"]]
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "built on Someservice\n"
+
+[run]
+args = ["audit"]
+
+[run.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+stderr = ["relkit audit: failed", "  README.md: private-value"]
+last_stdout_line = "relkit audit: fail (exit 1, "

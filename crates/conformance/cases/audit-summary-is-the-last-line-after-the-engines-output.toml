@@ -1,0 +1,32 @@
+description = """
+Without --json the engines write their own output to standard output, and the summary
+`relkit audit: <status> (exit N, X.Xs)` still comes last there: the Lychee stand-in's
+summary line appears, and the audit's own summary follows everything, a finding
+included."""
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+"config.toml" = '''
+command = "python C:\\Users\\someone\\adapter.py"
+'''
+
+[run]
+args = ["audit"]
+
+[run.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+stdout = ["stand-in lychee: 1 input(s), no broken link"]
+stderr = ["config.toml: home-directory"]
+last_stdout_line = "relkit audit: fail (exit 1, "
