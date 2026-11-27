@@ -1,0 +1,123 @@
+description = """
+release status reads a receipt the suite wrote in the reference's form: the plan's
+fingerprint over its canonical JSON (keys sorted, no spaces, every character beyond
+ASCII escaped, one beyond the Basic Multilingual Plane as a surrogate pair), checked
+against the committed configuration and changelog. A fingerprint computed any other
+way is refused, so a pass here shows the suite fingerprints a plan as the reference
+does."""
+
+[[fixture.commits]]
+message = "feat: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"VERSION" = "1.0.0\n"
+"relkit.toml" = """
+[changelog]
+profile = "strict"
+first_version = "1.0.0"
+
+[release]
+version_file = "VERSION"
+version_pattern = "^([0-9]+[.][0-9]+[.][0-9]+)$"
+assets = []
+checks = [["relkit-case-command", "expect-file", "VERSION"]]
+smoke = [["relkit-case-command", "expect-file", "VERSION"]]
+smoke_platforms = ["linux", "darwin", "win32"]
+"""
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.0.0] - 2026-11-27
+
+### Added
+
+- Caf\u00e9 support with \U0001F600, "quoted" text and docs/guide.md.
+"""
+
+[[fixture.tags]]
+name = "v1.0.0"
+message = "Release 1.0.0"
+
+[fixture.receipts."v1.0.0"]
+state = '''
+{
+  "schema": 1,
+  "publication": "published",
+  "verification": "passed",
+  "cleanup": "passed",
+  "ci_verdict": "not-required",
+  "export_started": true,
+  "pushed": true,
+  "tag_intent": true,
+  "tag_oid": "${rev:refs/tags/v1.0.0}",
+  "plan": {
+    "schema": 1,
+    "tool_version": "0.37.0",
+    "root": "${root}",
+    "repository_id": "directory:0000000000000000000000000000000000000000000000000000000000000000",
+    "settings": {
+      "version_file": "VERSION",
+      "version_pattern": "^([0-9]+[.][0-9]+[.][0-9]+)$",
+      "assets": [],
+      "checks": [["relkit-case-command", "expect-file", "VERSION"]],
+      "smoke": [["relkit-case-command", "expect-file", "VERSION"]],
+      "smoke_platforms": ["linux", "darwin", "win32"],
+      "repository": "",
+      "workflow": "",
+      "required_jobs": [],
+      "publisher": "directory",
+      "build": [],
+      "directory": ".cache/releases",
+      "remote": "origin",
+      "branch": "",
+      "changelog": "CHANGELOG.md",
+      "checksum_file": "",
+      "require_guard": false,
+      "owner_audit": false,
+      "require_provenance": false,
+      "timeout": 1800,
+      "command_timeout": 600,
+      "candidate_jobs": [],
+      "candidate_artifact": "release-candidate"
+    },
+    "sha": "${rev:HEAD}",
+    "version": "1.0.0",
+    "tag": "v1.0.0",
+    "previous": null,
+    "previous_source": "published-release",
+    "workflow_id": null,
+    "notes": "## [1.0.0] - 2026-11-27\n\n### Added\n\n- Caf\u00e9 support with \ud83d\ude00, \"quoted\" text and docs/guide.md.",
+    "assets": [],
+    "checksum_file": "",
+    "workflow_jobs": {"declared": {}, "unverified": [], "optional": []},
+    "host": "linux",
+    "pushes": [],
+    "source_config_sha256": "${sha256:relkit.toml}"
+  }
+}
+'''
+
+[run]
+args = ["release", "status", "v1.0.0", "--json"]
+
+[expect]
+exit = 0
+stdout = []
+json = """
+{
+  "data": {
+    "release": {
+      "observation": "local-receipt",
+      "receipt": "${root}/.git/relkit/releases/v1.0.0/state.json",
+      "tag": "v1.0.0",
+      "sha": "${rev:HEAD}",
+      "publication": "published",
+      "verification": "passed",
+      "acceptance": "accepted",
+      "plan": {
+        "notes": "## [1.0.0] - 2026-11-27\\n\\n### Added\\n\\n- Caf\\u00e9 support with \\ud83d\\ude00, \\"quoted\\" text and docs/guide.md."
+      }
+    }
+  }
+}
+"""

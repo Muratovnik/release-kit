@@ -365,3 +365,15 @@ worktree, and the annotated tag this checkout holds.
 | the `github` and `github-actions` publishers: releases listed by the hosting service, tags read from the remote | not black-box | needs the hosting service; `tests/test_release_versions.py` keeps it with a fake service |
 | a local publication receipt: one whose release disappeared refused, another destination's ignored | not black-box | a receipt carries a fingerprint of its plan that a fixture does not write; `tests/test_release_versions.py` keeps it |
 | `--prerelease` | withdrawn | — |
+
+## Release coordination (`release`)
+
+The cases reach GitHub, the SSH remote and the project's commands through the
+stand-ins every case has first on `PATH` (`gh`, `ssh`, `relkit-case-command`; see
+`src/stand_in.rs`), and seed receipts as the reference writes them. The other actions
+and publishers are later slices.
+
+| Behaviour | Status | Cases |
+| --- | --- | --- |
+| `release prepare`, `plan` and `run --publish --plan-hash` with `publisher = "github"`: the local candidate, the tag pushed over SSH, a draft, the upload, publication and its verification against the signed release statement, the receipt | port | `release-run-publishes-a-prepared-candidate-to-github` |
+| `release status` reads a receipt: its plan's fingerprint over the canonical JSON, checked against the committed configuration and changelog | port | `release-status-reads-a-receipt-the-suite-wrote` |

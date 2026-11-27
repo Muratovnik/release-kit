@@ -24,3 +24,7 @@
 "release-next-without-a-first-version-refuses" = "the release coordinator's next action (release next)"
 "release-next-without-a-release-table-refuses" = "the release coordinator's next action (release next)"
 "release-next-without-bump-refuses" = "the release coordinator's next action (release next)"
+
+# Release coordination
+"release-run-publishes-a-prepared-candidate-to-github" = "the release coordinator's prepare, plan and run actions with the github publisher (release prepare, plan, run --publish)"
+"release-status-reads-a-receipt-the-suite-wrote" = "the release coordinator's status action (release status)"
