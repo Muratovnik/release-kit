@@ -7,12 +7,14 @@
 //! Keys no adopter set are withdrawn. A withdrawn key is refused by name rather than
 //! ignored, so an adopter never trusts a setting that does nothing.
 
-use std::borrow::Cow;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
 use regex::{Regex, RegexBuilder};
 use toml::{Table, Value};
+
+use crate::text::paths::reserved_stem;
+use crate::text::pystr;
 
 mod release;
 
@@ -252,7 +254,7 @@ pub fn load(root: &Path) -> Result<Config> {
             )));
         }
     };
-    let text = decode_text(&bytes)
+    let text = read_utf8(&bytes)
         .map_err(|error| ConfigError::new(format!("{CONFIG_NAME} could not be read: {error}")))?;
     parse(root, &text)
 }
@@ -285,7 +287,7 @@ pub fn parse(root: &Path, text: &str) -> Result<Config> {
     let private_suffixes = strings(section, "private_suffixes")?;
     if private_suffixes.iter().any(|value| {
         value.is_empty()
-            || py_strip(value) != value
+            || pystr::strip(value) != value
             || !value.starts_with('.')
             || value.contains(['/', '\\'])
             || value.contains(['*', '?', '['])
@@ -418,7 +420,7 @@ fn portable_list(section: &Table, key: &str, allow_glob: bool) -> Result<Vec<Str
 /// ending in a space or dot, a Windows device name) and, unless `allow_glob`, a glob.
 fn portable_repository_path(value: &str, key: &str, allow_glob: bool) -> Result<String> {
     if value.is_empty()
-        || py_strip(value) != value
+        || pystr::strip(value) != value
         || value.contains('\\')
         || value
             .chars()
@@ -453,22 +455,6 @@ fn portable_repository_path(value: &str, key: &str, allow_glob: bool) -> Result<
         )));
     }
     Ok(parts.join("/"))
-}
-
-/// Whether one path segment names a Windows device, with or without a suffix.
-fn reserved_stem(part: &str) -> bool {
-    // Full case folding maps no other character onto these ASCII names, so ASCII
-    // lowercasing decides the same.
-    let stem = part
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    matches!(stem.as_str(), "aux" | "con" | "nul" | "prn")
-        || ["com", "lpt"].iter().any(|prefix| {
-            stem.strip_prefix(prefix)
-                .is_some_and(|digit| matches!(digit.as_bytes(), [b'1'..=b'9']))
-        })
 }
 
 /// The keys of the table at `path` in `text`, in the order the file writes them. The
@@ -555,7 +541,10 @@ fn providers(section: &Table, order: &[String]) -> Result<Vec<Provider>> {
         let Value::Table(value) = value else {
             return Err(invalid());
         };
-        if py_strip(name).is_empty() || py_strip(name) != name || name.contains(['\n', '\r']) {
+        if pystr::strip(name).is_empty()
+            || pystr::strip(name) != name
+            || name.contains(['\n', '\r'])
+        {
             return Err(invalid());
         }
         unknown_keys(
@@ -819,12 +808,9 @@ pub(crate) fn parse_toml(text: &str) -> std::result::Result<Table, String> {
     })
 }
 
-// The Python string semantics below are what loading needs; the shared text module
-// that ports them for the rules will replace these helpers.
-
 /// Decode UTF-8 as Python's `read_text(encoding="utf-8")` does: strictly, with
 /// universal newlines (CRLF and a lone CR read as LF).
-pub(crate) fn decode_text(bytes: &[u8]) -> std::result::Result<String, String> {
+pub(crate) fn read_utf8(bytes: &[u8]) -> std::result::Result<String, String> {
     let text = std::str::from_utf8(bytes)
         .map_err(|error| format!("the file is not valid UTF-8 (byte {})", error.valid_up_to()))?;
     Ok(if text.contains('\r') {
@@ -832,108 +818,6 @@ pub(crate) fn decode_text(bytes: &[u8]) -> std::result::Result<String, String> {
     } else {
         text.to_owned()
     })
-}
-
-/// Python's `str.isspace` for one character: Unicode White_Space and the separators
-/// U+001C to U+001F.
-pub(crate) fn py_isspace(character: char) -> bool {
-    character.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&character)
-}
-
-/// Python's `str.strip()`.
-pub(crate) fn py_strip(text: &str) -> &str {
-    text.trim_matches(py_isspace)
-}
-
-/// Python's `str.splitlines()`: lines without their ends, split at every line
-/// boundary Python knows.
-pub(crate) fn py_splitlines(text: &str) -> Vec<&str> {
-    let mut lines = Vec::new();
-    let mut rest = text;
-    while !rest.is_empty() {
-        let boundary = rest.char_indices().find(|(_, character)| {
-            matches!(
-                character,
-                '\n' | '\r'
-                    | '\u{b}'
-                    | '\u{c}'
-                    | '\u{1c}'
-                    | '\u{1d}'
-                    | '\u{1e}'
-                    | '\u{85}'
-                    | '\u{2028}'
-                    | '\u{2029}'
-            )
-        });
-        match boundary {
-            None => {
-                lines.push(rest);
-                break;
-            }
-            Some((index, character)) => {
-                lines.push(&rest[..index]);
-                let mut end = index + character.len_utf8();
-                if character == '\r' && rest[end..].starts_with('\n') {
-                    end += 1;
-                }
-                rest = &rest[end..];
-            }
-        }
-    }
-    lines
-}
-
-/// Python's `repr` of a string.
-fn py_repr(text: &str) -> String {
-    use icu_properties::props::GeneralCategory;
-    let categories = icu_properties::CodePointMapData::<GeneralCategory>::new();
-    let quote = if text.contains('\'') && !text.contains('"') {
-        '"'
-    } else {
-        '\''
-    };
-    let mut answer = String::with_capacity(text.len() + 2);
-    answer.push(quote);
-    for character in text.chars() {
-        match character {
-            '\\' => answer.push_str("\\\\"),
-            '\t' => answer.push_str("\\t"),
-            '\n' => answer.push_str("\\n"),
-            '\r' => answer.push_str("\\r"),
-            _ if character == quote => {
-                answer.push('\\');
-                answer.push(character);
-            }
-            ' ' => answer.push(' '),
-            _ => {
-                let printable = !matches!(
-                    categories.get(character),
-                    GeneralCategory::Control
-                        | GeneralCategory::Format
-                        | GeneralCategory::Surrogate
-                        | GeneralCategory::PrivateUse
-                        | GeneralCategory::Unassigned
-                        | GeneralCategory::LineSeparator
-                        | GeneralCategory::ParagraphSeparator
-                        | GeneralCategory::SpaceSeparator
-                );
-                let code = u32::from(character);
-                match (printable, code) {
-                    (true, _) => answer.push(character),
-                    (false, ..0x100) => answer.push_str(&format!("\\x{code:02x}")),
-                    (false, ..0x10000) => answer.push_str(&format!("\\u{code:04x}")),
-                    (false, _) => answer.push_str(&format!("\\U{code:08x}")),
-                }
-            }
-        }
-    }
-    answer.push(quote);
-    answer
-}
-
-/// Case folding as Python's `str.casefold`, for comparing names.
-pub(crate) fn casefold(text: &str) -> Cow<'_, str> {
-    icu_casemap::CaseMapper::new().fold_string(text)
 }
 
 #[cfg(test)]

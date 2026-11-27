@@ -5,9 +5,11 @@ use regex::Regex;
 use toml::Value;
 
 use super::{
-    ConfigError, Result, compile_expression, has_duplicates, portable_repository_path, py_repr,
-    py_strip, reserved_stem, string_list, unknown_keys, withdrawn_keys,
+    ConfigError, Result, compile_expression, has_duplicates, portable_repository_path, string_list,
+    unknown_keys, withdrawn_keys,
 };
+use crate::text::paths::reserved_stem;
+use crate::text::pystr;
 
 const RELEASE_KEYS: &[&str] = &[
     "version_file",
@@ -217,7 +219,7 @@ pub(super) fn release(raw: &Value) -> Result<Release> {
     }
     .filter(|jobs| {
         jobs.iter()
-            .all(|job| !py_strip(job).is_empty() && py_strip(job) == job)
+            .all(|job| !pystr::strip(job).is_empty() && pystr::strip(job) == job)
             && !has_duplicates(jobs.iter())
     })
     .ok_or_else(|| ConfigError::new("release.candidate_jobs must be a list of unique job names"))?;
@@ -240,7 +242,7 @@ pub(super) fn release(raw: &Value) -> Result<Release> {
                 (key == "assets" || !items.is_empty())
                     && items
                         .iter()
-                        .all(|item| !item.is_empty() && py_strip(item) == item)
+                        .all(|item| !item.is_empty() && pystr::strip(item) == item)
                     && !has_duplicates(items.iter())
             })
             .ok_or_else(|| {
@@ -363,7 +365,7 @@ fn release_path(value: &str) -> Result<()> {
     {
         return Err(ConfigError::new(format!(
             "release path must be portable and repository-relative: {}",
-            py_repr(value)
+            pystr::repr(value)
         )));
     }
     Ok(())
@@ -408,7 +410,7 @@ fn filename(value: &str) -> Result<()> {
     if !valid {
         return Err(ConfigError::new(format!(
             "invalid exact release asset filename: {}",
-            py_repr(value)
+            pystr::repr(value)
         )));
     }
     if reserved_stem(value) {

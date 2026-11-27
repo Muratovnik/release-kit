@@ -16,7 +16,7 @@ use super::paths::{
     reserved_stem, splitext, symlink_target_escapes, unsafe_archive_path,
 };
 use super::pystr::{
-    collapse_whitespace, lstrip, lstrip_chars, remove_whitespace, rstrip, rstrip_chars,
+    collapse_whitespace, lstrip, lstrip_chars, remove_whitespace, repr, rstrip, rstrip_chars,
     split_whitespace, splitlines, strip, strip_chars,
 };
 use super::unicode::{casefold, is_format, lower, nfkc, normalized};
@@ -477,4 +477,19 @@ fn decoded_text_is_pythons() {
         mismatches.compare(&payload, decode_text(&payload), text(&row[1]));
     }
     mismatches.assert_none("_decode_text", 340);
+}
+
+// ----------------------------------------------------------------------------- repr
+
+#[test]
+fn repr_is_pythons() {
+    // What Python's repr printed for each.
+    assert_eq!(repr("a b"), "'a b'");
+    assert_eq!(repr("it's"), "\"it's\"");
+    assert_eq!(repr("'\""), "'\\'\"'");
+    assert_eq!(
+        repr("a\u{a0}\u{200b}é\u{1f600}"),
+        "'a\\xa0\\u200bé\u{1f600}'"
+    );
+    assert_eq!(repr("\u{e000}\u{10ffff}"), "'\\ue000\\U0010ffff'");
 }

@@ -16,10 +16,9 @@ use std::time::{Duration, Instant};
 use regex::Regex;
 use toml::Value;
 
-use crate::config::{
-    self, CONFIG_NAME, Config, ConfigError, casefold, decode_text, parse_toml, py_splitlines,
-    py_strip,
-};
+use crate::config::{self, CONFIG_NAME, Config, ConfigError, parse_toml, read_utf8};
+use crate::text::pystr;
+use crate::text::unicode::casefold;
 
 /// The variable that names the private root for one process; it wins over the
 /// checkout's local setting. A relative value resolves from the checkout's parent.
@@ -156,9 +155,9 @@ impl OwnerPolicy {
                     self.values_path.display()
                 ))
             })?;
-            rules.private_values = py_splitlines(&text)
+            rules.private_values = pystr::splitlines(&text)
                 .into_iter()
-                .map(py_strip)
+                .map(pystr::strip)
                 .filter(|value| !value.is_empty() && !value.starts_with('#'))
                 .map(str::to_owned)
                 .collect();
@@ -187,7 +186,7 @@ impl OwnerPolicy {
 /// absent one.
 fn read_text(path: &Path) -> std::result::Result<String, String> {
     let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
-    decode_text(&bytes)
+    read_utf8(&bytes)
 }
 
 fn semantic(raw: &toml::Table, rules: &mut OwnerRules) -> Result<()> {
@@ -223,7 +222,7 @@ fn semantic(raw: &toml::Table, rules: &mut OwnerRules) -> Result<()> {
             .iter()
             .map(|item| {
                 item.as_str()
-                    .filter(|text| !py_strip(text).is_empty() && !text.contains(['\n', '\r']))
+                    .filter(|text| !pystr::strip(text).is_empty() && !text.contains(['\n', '\r']))
             })
             .collect(),
         Some(_) => None,
@@ -232,7 +231,7 @@ fn semantic(raw: &toml::Table, rules: &mut OwnerRules) -> Result<()> {
         OwnerPolicyError::new("owner_workflows must be a list of non-empty strings")
     })?;
     for workflow in workflows {
-        let workflow = py_strip(workflow);
+        let workflow = pystr::strip(workflow);
         if !rules.owner_workflows.iter().any(|seen| seen == workflow) {
             rules.owner_workflows.push(workflow.to_owned());
         }
@@ -262,10 +261,11 @@ fn pattern(item: &Value, seen: &[OwnerPattern]) -> Result<OwnerPattern> {
         ));
     };
     let text = |key: &str| fields.get(key).and_then(Value::as_str).unwrap_or_default();
-    if fields
-        .values()
-        .any(|value| value.as_str().is_none_or(|text| py_strip(text).is_empty()))
-    {
+    if fields.values().any(|value| {
+        value
+            .as_str()
+            .is_none_or(|text| pystr::strip(text).is_empty())
+    }) {
         return Err(OwnerPolicyError::new(
             "owner pattern fields must be non-empty strings",
         ));
@@ -343,7 +343,7 @@ fn environment_override(value: Option<OsString>) -> Option<PathBuf> {
     let value = value?;
     match value.to_str() {
         Some(text) => {
-            let text = py_strip(text);
+            let text = pystr::strip(text);
             (!text.is_empty()).then(|| PathBuf::from(text))
         }
         None => Some(PathBuf::from(value)),
@@ -471,7 +471,7 @@ fn configured_value(stdout: &str) -> Result<String> {
     let [value] = values[..] else {
         return Err(several_values());
     };
-    let value = py_strip(value);
+    let value = pystr::strip(value);
     if value.is_empty() {
         return Err(several_values());
     }

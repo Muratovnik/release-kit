@@ -127,3 +127,51 @@ fn replace_whitespace(text: &str, replacement: Option<char>) -> Cow<'_, str> {
     }
     Cow::Owned(result)
 }
+
+/// Python's `repr` of a string.
+pub fn repr(text: &str) -> String {
+    use icu_properties::props::GeneralCategory;
+    let categories = icu_properties::CodePointMapData::<GeneralCategory>::new();
+    let quote = if text.contains('\'') && !text.contains('"') {
+        '"'
+    } else {
+        '\''
+    };
+    let mut answer = String::with_capacity(text.len() + 2);
+    answer.push(quote);
+    for character in text.chars() {
+        match character {
+            '\\' => answer.push_str("\\\\"),
+            '\t' => answer.push_str("\\t"),
+            '\n' => answer.push_str("\\n"),
+            '\r' => answer.push_str("\\r"),
+            _ if character == quote => {
+                answer.push('\\');
+                answer.push(character);
+            }
+            ' ' => answer.push(' '),
+            _ => {
+                let printable = !matches!(
+                    categories.get(character),
+                    GeneralCategory::Control
+                        | GeneralCategory::Format
+                        | GeneralCategory::Surrogate
+                        | GeneralCategory::PrivateUse
+                        | GeneralCategory::Unassigned
+                        | GeneralCategory::LineSeparator
+                        | GeneralCategory::ParagraphSeparator
+                        | GeneralCategory::SpaceSeparator
+                );
+                let code = u32::from(character);
+                match (printable, code) {
+                    (true, _) => answer.push(character),
+                    (false, ..0x100) => answer.push_str(&format!("\\x{code:02x}")),
+                    (false, ..0x10000) => answer.push_str(&format!("\\u{code:04x}")),
+                    (false, _) => answer.push_str(&format!("\\U{code:08x}")),
+                }
+            }
+        }
+    }
+    answer.push(quote);
+    answer
+}

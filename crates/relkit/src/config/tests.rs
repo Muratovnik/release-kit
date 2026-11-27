@@ -784,24 +784,3 @@ fn a_toml_error_names_its_line_and_column_without_quoting_the_text() {
     assert!(error.contains("(at line 2, column "), "{error}");
     assert!(!error.contains("Someservice"), "{error}");
 }
-
-#[test]
-fn python_string_helpers_agree_with_python() {
-    assert_eq!(py_strip("\u{1c} a \u{3000}"), "a");
-    assert_eq!(py_strip("\u{200b}a"), "\u{200b}a");
-    assert_eq!(
-        py_splitlines("a\r\nb\rc\u{2028}d\u{85}e\u{b}f\n\ng\n"),
-        ["a", "b", "c", "d", "e", "f", "", "g"]
-    );
-    assert_eq!(py_splitlines(""), Vec::<&str>::new());
-    // What Python's repr printed for each.
-    assert_eq!(py_repr("a b"), "'a b'");
-    assert_eq!(py_repr("it's"), "\"it's\"");
-    assert_eq!(py_repr("'\""), "'\\'\"'");
-    assert_eq!(
-        py_repr("a\u{a0}\u{200b}é\u{1f600}"),
-        "'a\\xa0\\u200bé\u{1f600}'"
-    );
-    assert_eq!(py_repr("\u{e000}\u{10ffff}"), "'\\ue000\\U0010ffff'");
-    assert_eq!(casefold("Straße"), "strasse");
-}
