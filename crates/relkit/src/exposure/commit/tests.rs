@@ -77,7 +77,7 @@ fn added_lines_are_kept_by_hunk_and_by_file() {
         Binary files /dev/null and b/image.png differ\n";
     let hunks = parse_hunks(diff);
     assert_eq!(
-        hunks.get("notes.md").map(Vec::as_slice),
+        hunks.get(b"notes.md".as_slice()).map(Vec::as_slice),
         Some(
             &[
                 "first added\nsecond added".to_owned(),
@@ -86,9 +86,9 @@ fn added_lines_are_kept_by_hunk_and_by_file() {
         )
     );
     // A change that only removes lines has an entry, with nothing to judge.
-    assert_eq!(hunks.get("kept.md").map(Vec::len), Some(0));
+    assert_eq!(hunks.get(b"kept.md".as_slice()).map(Vec::len), Some(0));
     // A binary file has none, so its object is judged whole.
-    assert!(!hunks.contains_key("image.png"));
+    assert!(!hunks.contains_key(b"image.png".as_slice()));
     assert_eq!(hunks.len(), 2);
 }
 
@@ -108,7 +108,7 @@ fn the_deleted_side_of_a_type_change_adds_nothing() {
         +a file now\n";
     let hunks = parse_hunks(diff);
     assert_eq!(hunks.len(), 1);
-    assert_eq!(hunks["link"], ["a file now"]);
+    assert_eq!(hunks[b"link".as_slice()], ["a file now"]);
 }
 
 #[test]
@@ -119,7 +119,80 @@ fn a_quoted_name_is_matched_back_to_its_path() {
         @@ -0,0 +1 @@\n\
         +added\n";
     let hunks = parse_hunks(diff.as_bytes());
-    assert_eq!(hunks["dir with space/q \"x\".md"], ["added"]);
+    assert_eq!(hunks["dir with space/q \"x\".md".as_bytes()], ["added"]);
+}
+
+#[test]
+fn two_paths_of_one_replaced_name_keep_their_own_hunks() {
+    // `x\xff.txt` is text and `x\xfe.txt` binary; both read `x\u{FFFD}.txt` when each
+    // undecodable byte is replaced. Git quotes both names as octal escapes.
+    let diff = b"diff --git \"a/x\\377.txt\" \"b/x\\377.txt\"\n\
+        --- \"a/x\\377.txt\"\n\
+        +++ \"b/x\\377.txt\"\n\
+        @@ -0,0 +1 @@\n\
+        +text\n\
+        diff --git \"a/x\\376.txt\" \"b/x\\376.txt\"\n\
+        new file mode 100644\n\
+        Binary files /dev/null and \"b/x\\376.txt\" differ\n";
+    let hunks = parse_hunks(diff);
+    assert_eq!(hunks.len(), 1);
+    assert_eq!(hunks[b"x\xff.txt".as_slice()], ["text"]);
+    assert!(!hunks.contains_key(b"x\xfe.txt".as_slice()));
+}
+
+#[test]
+fn a_binary_change_beside_a_text_change_of_the_same_replaced_name_is_judged_whole() {
+    let (directory, cancel) = repository();
+    let root = directory.path();
+    // The text file adds a clean line; the binary one holds the value in UTF-16, which
+    // only the judgement of its whole object reads.
+    let utf16: Vec<u8> = "\u{FEFF}names Someservice\n"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let objects: Vec<String> = [b"a clean line\n".to_vec(), utf16]
+        .into_iter()
+        .map(|content| {
+            let output = git::run(
+                root,
+                &["hash-object", "-w", "--stdin"],
+                Some(content),
+                &cancel,
+            )
+            .expect("git hash-object");
+            String::from_utf8_lossy(&output.stdout).trim().to_owned()
+        })
+        .collect();
+    // The names go in as Git's own quoted octal escapes, so no file system has to hold
+    // a name that is not UTF-8.
+    let index = format!(
+        "100644 {} 0\t\"x\\377.txt\"\n100644 {} 0\t\"x\\376.txt\"\n",
+        objects[0], objects[1]
+    );
+    let output = git::run(
+        root,
+        &["update-index", "--index-info"],
+        Some(index.into_bytes()),
+        &cancel,
+    )
+    .expect("git update-index");
+    assert!(
+        output.success(),
+        "{}",
+        output.message("update-index failed")
+    );
+    let names = vec!["Someservice".to_owned()];
+    let checks = OwnerChecks {
+        names: &names,
+        owner_workflows: &[],
+        private_patterns: Vec::new(),
+    };
+
+    let verdict = judge(root, &checks, None, &cancel).expect("the verdict");
+
+    assert_eq!(verdict.changed_paths, 2);
+    let found: Vec<String> = verdict.findings.iter().map(ToString::to_string).collect();
+    assert_eq!(found, ["x\u{FFFD}.txt: private-value"]);
 }
 
 #[test]

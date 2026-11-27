@@ -67,7 +67,10 @@ static SCISSORS: LazyLock<Regex> = LazyLock::new(|| {
 /// One path the commit adds or changes, as `git diff --raw` lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
+    /// The path as findings name it, each byte that does not decode replaced.
     pub path: String,
+    /// The path's bytes, which tell apart two paths of the same replaced name.
+    pub bytes: Vec<u8>,
     /// The first letter of the status: `A`, `C`, `M`, `R` or `T`.
     pub status: u8,
     pub old_object: String,
@@ -235,7 +238,7 @@ pub fn judge(
         if change.new_mode == GITLINK || change.old_object == change.new_object {
             continue;
         }
-        match hunks.get(&change.path) {
+        match hunks.get(&change.bytes) {
             Some(texts) => {
                 for text in texts {
                     let findings = rules::text_findings(text, &checks.text(&change.path));
@@ -328,6 +331,7 @@ fn parse_raw(stdout: &[u8]) -> Result<Vec<Change>, Fault> {
         let path = fields.get(index - 1).ok_or_else(unexpected)?;
         changes.push(Change {
             path: String::from_utf8_lossy(path).into_owned(),
+            bytes: path.to_vec(),
             status,
             old_object: old_object.to_owned(),
             new_object: new_object.to_owned(),
@@ -341,7 +345,8 @@ fn parse_raw(stdout: &[u8]) -> Result<Vec<Change>, Fault> {
 ///
 /// Every file Git shows as text has an entry, an empty one when the change only removes
 /// lines. Files Git shows as binary have none; the caller judges their object whole.
-pub fn added_hunks(root: &Path, cancel: &Cancel) -> Result<HashMap<String, Vec<String>>, Fault> {
+/// Each entry is keyed by the path's bytes, as [`Change::bytes`] holds them.
+pub fn added_hunks(root: &Path, cancel: &Cancel) -> Result<HashMap<Vec<u8>, Vec<String>>, Fault> {
     let mut arguments = vec!["-c", "core.quotePath=false", "diff"];
     arguments.extend(DIFF_OPTIONS);
     arguments.extend([
@@ -359,13 +364,13 @@ pub fn added_hunks(root: &Path, cancel: &Cancel) -> Result<HashMap<String, Vec<S
     Ok(parse_hunks(&output.stdout))
 }
 
-fn parse_hunks(stdout: &[u8]) -> HashMap<String, Vec<String>> {
-    let mut hunks: HashMap<String, Vec<String>> = HashMap::new();
-    let mut target: Option<String> = None;
+fn parse_hunks(stdout: &[u8]) -> HashMap<Vec<u8>, Vec<String>> {
+    let mut hunks: HashMap<Vec<u8>, Vec<String>> = HashMap::new();
+    let mut target: Option<Vec<u8>> = None;
     let mut in_header = false;
     let mut current: Option<Vec<&[u8]>> = None;
-    let close = |hunks: &mut HashMap<String, Vec<String>>,
-                 target: &Option<String>,
+    let close = |hunks: &mut HashMap<Vec<u8>, Vec<String>>,
+                 target: &Option<Vec<u8>>,
                  current: &Option<Vec<&[u8]>>| {
         if let (Some(target), Some(lines)) = (target, current)
             && !lines.is_empty()
@@ -382,9 +387,7 @@ fn parse_hunks(stdout: &[u8]) -> HashMap<String, Vec<String>> {
             let name = unquote(trim_end(&line[4..], b'\t'));
             // A type change is shown as a deletion and a creation; the deletion's side
             // adds nothing.
-            target = name
-                .strip_prefix(b"b/")
-                .map(|name| String::from_utf8_lossy(name).into_owned());
+            target = name.strip_prefix(b"b/").map(<[u8]>::to_vec);
             if let Some(target) = &target {
                 hunks.entry(target.clone()).or_default();
             }
