@@ -1,0 +1,30 @@
+description = """
+RELKIT_GIT_CLIFF alone selects the operator's git-cliff, as RELKIT_BETTERLEAKS and
+RELKIT_LYCHEE select theirs: the engine's name with `_` for `-`, a name a POSIX shell
+and an ordinary PowerShell assignment can set. The draft comes from that executable, and
+nothing is provisioned. (Earlier releases read only RELKIT_GIT-CLIFF, which the other
+cases set beside it and which is still honoured.)"""
+
+[[fixture.commits]]
+message = "feat: initial API"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "strict"
+
+[changelog.generator]
+engine = "git-cliff"
+"""
+
+[run]
+args = ["notes", "1.2.3", "--draft"]
+
+[run.env]
+RELKIT_GIT_CLIFF = "${stand_in_git_cliff}"
+STAND_IN_GIT_CLIFF_VERSION = "2.14.1"
+STAND_IN_GIT_CLIFF_OUTPUT = "## [1.2.3]\n\nDrafted by the operator's git-cliff.\n"
+
+[expect]
+exit = 0
+stdout_exact = "## [1.2.3]\n\nDrafted by the operator's git-cliff.\n"
+files_absent = [".cache"]

@@ -341,13 +341,27 @@ def forget_resolved_engines() -> None:
     _RESOLVED.clear()
 
 
+def override(name: str) -> str:
+    """The operator's executable for an engine, or "" when none is named.
+
+    The variable is `RELKIT_` and the engine's name in capitals with `-` written as `_`
+    (`RELKIT_GIT_CLIFF`): a name with a hyphen cannot be set by a POSIX shell or by an
+    ordinary PowerShell assignment. The hyphenated name earlier releases read
+    (`RELKIT_GIT-CLIFF`) is still honoured when the new one is not set.
+    """
+    names = dict.fromkeys(
+        (f"RELKIT_{name.upper().replace('-', '_')}", f"RELKIT_{name.upper()}")
+    )
+    return next((value for variable in names if (value := os.environ.get(variable))), "")
+
+
 def resolve(name: str, *, root: Path, allow_download: bool = True) -> Path:
     """Return a verified executable, provisioning the pinned official release once."""
     key = (
         name,
         str(root),
         allow_download,
-        os.environ.get(f"RELKIT_{name.upper()}", ""),
+        override(name),
         os.environ.get("RELKIT_CACHE_DIR", ""),
     )
     if (cached := _RESOLVED.get(key)) is not None:
@@ -379,9 +393,8 @@ def prepare(names: Sequence[str], *, root: Path, allow_download: bool = True) ->
 def _resolve(name: str, *, root: Path, allow_download: bool = True) -> Path:
     root = storage.checked(root)
     tool = TOOLS[name]
-    override = os.environ.get(f"RELKIT_{name.upper()}")
-    if override:
-        executable = Path(override).expanduser().resolve()
+    if operator := override(name):
+        executable = Path(operator).expanduser().resolve()
         _verify(tool, executable)
         return executable
 

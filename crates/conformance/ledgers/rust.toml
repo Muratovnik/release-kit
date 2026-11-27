@@ -43,4 +43,4 @@
 "release-status-reads-a-receipt-of-unconfirmed-process-cleanup" = "the release coordinator's status action (release status)"
 
 # Release-note drafts
-# (cases of this surface follow)
+"notes-draft-reads-the-git-cliff-override-without-a-hyphen" = "the git-cliff engine named by RELKIT_GIT_CLIFF (notes --draft)"

@@ -82,8 +82,10 @@ Managed-cache use verifies the archive digest, compares the executable with it,
 then checks its version. Pre-0.4.1 caches need an online audit to retain archives.
 `RELKIT_CACHE_DIR` can select a verified shared cache; external writes also require
 that exact approved absolute path in `RELKIT_APPROVED_EXTERNAL_CACHE`.
-`RELKIT_BETTERLEAKS` / `RELKIT_LYCHEE` instead select operator-provisioned executables:
-only their version is checked, so their independent verification belongs to the operator.
+`RELKIT_BETTERLEAKS` / `RELKIT_LYCHEE` / `RELKIT_GIT_CLIFF` instead select
+operator-provisioned executables: only their version is checked, so their independent
+verification belongs to the operator. `RELKIT_GIT-CLIFF`, the name earlier releases read
+for git-cliff, still works when `RELKIT_GIT_CLIFF` is not set.
 
 `--no-download` refuses missing verified scanner archives. Release/update asset
 downloads are separate; the flag is not a general offline promise. See
