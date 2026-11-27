@@ -9,8 +9,12 @@
 //! protect install`, so the expected bytes are exactly the ones it writes now:
 //! [`hook_content`] and [`commit_hook_content`] are the one place they are made. Older
 //! templates are not recognised.
+//!
+//! A tree on the pin layout (`.github/relkit.pin`) is judged by the native guard,
+//! [`native`], instead.
 
 mod distribution;
+pub mod native;
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -74,6 +78,24 @@ pub fn check(root: &Path, config: Result<&Config, &str>, owner: bool, sandbox: b
     if !owner {
         return Checked::default();
     }
+    match native::applies(root) {
+        Ok(true) => {
+            let (failure, commit_warning) = native::check(root, config);
+            return Checked {
+                sandbox: false,
+                failure,
+                commit_warning,
+            };
+        }
+        Ok(false) => {}
+        Err(failure) => {
+            return Checked {
+                sandbox: false,
+                failure: Some(failure),
+                commit_warning: None,
+            };
+        }
+    }
     Checked {
         sandbox: false,
         failure: problem(root, config),
@@ -110,6 +132,11 @@ fn warn(report: &mut Report, code: &str, message: &str) {
 /// not load leaves an installed guard unverifiable, as the reference's `_guarded_digests`
 /// does.
 pub fn problem(root: &Path, config: Result<&Config, &str>) -> Option<String> {
+    match native::applies(root) {
+        Ok(true) => return native::problem(root, config),
+        Ok(false) => {}
+        Err(failure) => return Some(failure),
+    }
     let path = match hook_path(root, "pre-push") {
         Ok(path) => path,
         Err(error) => return Some(format!("owner pre-push guard cannot be verified: {error}")),
@@ -563,6 +590,12 @@ fn effective_hook_path(root: &Path, name: &str) -> Result<PathBuf, String> {
 
 /// The path one `git rev-parse` prints in `root`, or why there is none.
 fn git_path(root: &Path, arguments: &[&str], unavailable: &str) -> Result<PathBuf, String> {
+    let printed = git_output(root, arguments, unavailable)?;
+    Ok(PathBuf::from(pystr::strip(&printed)))
+}
+
+/// What one Git lookup in `root` prints, or why it printed nothing usable.
+fn git_output(root: &Path, arguments: &[&str], unavailable: &str) -> Result<String, String> {
     let output = git::run_bounded(
         git::command(root, arguments),
         None,
@@ -584,8 +617,7 @@ fn git_path(root: &Path, arguments: &[&str], unavailable: &str) -> Result<PathBu
     if !output.success() {
         return Err(output.message(unavailable));
     }
-    let printed = String::from_utf8_lossy(&output.stdout);
-    Ok(PathBuf::from(pystr::strip(&printed)))
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 /// Why a `core.hooksPath` hook does not hand over to the repository's own hook, or

@@ -1,0 +1,4 @@
+#!/bin/sh
+# managed by release-kit: owner commit guard v1
+# native guard 1: the reviewed relkit in relkit-guard/ judges this commit
+exec "${0%/*}/relkit-guard/relkit" audit --commit --owner --message "$1" >/dev/null
