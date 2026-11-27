@@ -1,0 +1,47 @@
+description = """
+UTF-8 build output with ANSI colour escapes and Cyrillic text has an even length and a
+byte lane that is mostly one value, the pattern of UTF-16 text without a byte order
+mark. Its UTF-8 text is still read beside the UTF-16 decodings, so a Cyrillic private
+value in it is found."""
+
+[fixture.private]
+".publication-private-values" = "Некийсервис Владелец\n"
+
+[[fixture.commits]]
+message = "docs: add build output"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+[fixture.commits.hex]
+# ESC "[32m", "владелец: Некийсервис Владелец" in UTF-8, ESC "[0m", "." and a newline.
+"build-output.txt" = """
+1b5b33326dd0b2d0bbd0b0d0b4d0b5d0bbd0b5d1863a20d09dd0b5d0bad0b8d0b9d181d0b5d180d0b2d0b8d1
+8120d092d0bbd0b0d0b4d0b5d0bbd0b5d1861b5b306d2e0a
+"""
+
+[run]
+args = ["audit", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {
+    "exposure": {
+      "new": [
+        {"path": "build-output.txt", "kind": "private-value", "detail": ""}
+      ]
+    }
+  }
+}
+"""

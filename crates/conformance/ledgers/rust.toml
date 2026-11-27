@@ -19,3 +19,8 @@
 
 # The commit audit
 "commit-changed-archive-is-judged-whole" = "archives and the hosted CI check: the members of an archive a commit adds"
+
+# Text that is not clean UTF-8, as the reference reads it now
+"audit-private-value-behind-a-byte-order-mark-that-does-not-decode" = "text that is not clean UTF-8"
+"audit-private-value-in-utf8-beside-control-characters-that-look-like-utf16" = "text that is not clean UTF-8"
+"audit-private-value-in-utf8-with-an-invalid-byte" = "text that is not clean UTF-8"

@@ -85,6 +85,7 @@ case that exercises a real engine sets only the other engine's stand-in.
 | Surface | Status | Cases |
 | --- | --- | --- |
 | `.publication-private-values` | port | `audit-worktree-private-value`, `audit-private-values-are-case-insensitive-and-cover-paths`, `audit-wrapped-owner-value-is-still-private`, `audit-utf16-owner-value-is-scanned`, `audit-private-value-in-utf16-without-bom-and-in-binary` |
+| a private value in text that is not clean UTF-8: behind a byte order mark that does not decode, in UTF-8 beside control characters that look like UTF-16, in UTF-8 with an invalid byte | port | `audit-private-value-behind-a-byte-order-mark-that-does-not-decode`, `audit-private-value-in-utf8-beside-control-characters-that-look-like-utf16`, `audit-private-value-in-utf8-with-an-invalid-byte`; the decodings themselves by the table `crates/relkit/tests/python/decode.json` |
 | `.publication-owner.toml` `owner_workflows` | port | `audit-owner-workflow-and-patterns`, `audit-owner-privacy-cannot-be-baseline-debt` |
 | `.publication-owner.toml` `[[patterns]]` (`personal-data`, `machine-observation`), searched in a file's whole text | port | `audit-owner-workflow-and-patterns`, `audit-configured-owner-pattern-in-file-content`, `audit-owner-pattern-dollar-before-a-final-newline` |
 | invalid pattern refused | port | `audit-invalid-owner-pattern-is-refused` |

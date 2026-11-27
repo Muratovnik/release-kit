@@ -1,0 +1,52 @@
+description = """
+A file whose byte order mark promises an encoding its bytes then fail is read as a file
+without one, not as empty: a private value after a UTF-8 mark followed by an invalid
+byte, and after a UTF-16 mark with an odd number of bytes, is found."""
+
+[fixture.private]
+".publication-private-values" = "SECRET OWNER VALUE\n"
+
+[[fixture.commits]]
+message = "docs: add notes"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+[fixture.commits.hex]
+# A UTF-8 byte order mark, "id=SECRET OWNER VALUE;", a newline, the byte 0xff and a
+# newline.
+"marked-utf8.txt" = """
+efbbbf69643d534543524554204f574e45522056414c55453b0aff0a
+"""
+# A UTF-16LE byte order mark followed by "SECRET OWNER VALUE" and a newline in ASCII:
+# 21 bytes, which no UTF-16 decoding accepts.
+"marked-utf16.txt" = """
+fffe534543524554204f574e45522056414c55450a
+"""
+
+[run]
+args = ["audit", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {
+    "exposure": {
+      "new": [
+        {"path": "marked-utf16.txt", "kind": "private-value", "detail": ""},
+        {"path": "marked-utf8.txt", "kind": "private-value", "detail": ""}
+      ]
+    }
+  }
+}
+"""

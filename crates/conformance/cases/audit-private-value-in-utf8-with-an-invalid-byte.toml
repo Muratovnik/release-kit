@@ -1,0 +1,46 @@
+description = """
+One invalid byte in otherwise UTF-8 text does not reduce what is read to its runs of
+printable ASCII: the text is also read with the invalid byte replaced, so a Cyrillic
+private value in it is found."""
+
+[fixture.private]
+".publication-private-values" = "Некийсервис Владелец\n"
+
+[[fixture.commits]]
+message = "docs: add notes"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+[fixture.commits.hex]
+# "Заметка: Некийсервис Владелец." and a newline in UTF-8, the byte 0xff and a newline.
+"notes.txt" = """
+d097d0b0d0bcd0b5d182d0bad0b03a20d09dd0b5d0bad0b8d0b9d181d0b5d180d0b2d0b8d18120d092d0bb
+d0b0d0b4d0b5d0bbd0b5d1862e0aff0a
+"""
+
+[run]
+args = ["audit", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {
+    "exposure": {
+      "new": [
+        {"path": "notes.txt", "kind": "private-value", "detail": ""}
+      ]
+    }
+  }
+}
+"""

@@ -92,6 +92,11 @@ UNINSPECTED_ARCHIVE_SIGNATURES = (
 ASCII_TEXT_RUN = re.compile(rb"[\t\n\r\x20-\x7e]{4,}")
 # Every C0 control except tab, line feed and carriage return.
 SUSPICIOUS_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+REPLACEMENT_CHARACTER = chr(0xFFFD)
+# Text with at most one invalid UTF-8 sequence per this many bytes is also read with
+# each sequence replaced. Binary in real repositories (archives, fonts, icons, zip
+# applications) measures one invalid sequence per 1.3 to 4 bytes.
+NEARLY_UTF8_BYTES_PER_INVALID = 16
 MAX_ARCHIVE_ENTRIES = 10_000
 MAX_ARCHIVE_ENTRY_SIZE = 16 * 1024 * 1024
 MAX_ARCHIVE_TOTAL_SIZE = 256 * 1024 * 1024
@@ -132,51 +137,64 @@ UNSUPPRESSIBLE_KINDS = OWNER_PRIVACY_KINDS | {
 
 
 def _decode_text(payload: bytes) -> str:
-    """Decode portable text encodings without treating arbitrary binary as prose."""
-    encodings: tuple[str, ...]
+    """Decode portable text encodings without treating arbitrary binary as prose.
+
+    A byte order mark whose encoding then fails to decode is read as if it were absent:
+    an input that cannot be read as declared is never read as empty.
+    """
+    encoding: str | None = None
     if payload.startswith(b"\xef\xbb\xbf"):
-        encodings = ("utf-8-sig",)
+        encoding = "utf-8-sig"
     elif payload.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
-        encodings = ("utf-32",)
+        encoding = "utf-32"
     elif payload.startswith((b"\xff\xfe", b"\xfe\xff")):
-        encodings = ("utf-16",)
-    else:
+        encoding = "utf-16"
+    if encoding is not None:
         try:
-            utf8 = payload.decode("utf-8")
+            return payload.decode(encoding)
         except UnicodeDecodeError:
-            utf8 = ""
-        suspicious_controls = SUSPICIOUS_CONTROL.search(utf8) is not None
-        if utf8 and not suspicious_controls:
-            return utf8
-        ascii_text = "\n".join(
-            match.group().decode("ascii") for match in ASCII_TEXT_RUN.finditer(payload)
-        )
-        if len(payload) < 4 or len(payload) % 2:
-            return utf8 or ascii_text
-        lanes = (payload[0::2], payload[1::2])
-        repetitive_lane = any(
-            Counter(lane).most_common(1)[0][1] / len(lane) >= 0.30 for lane in lanes if lane
-        )
-        if not repetitive_lane:
-            return utf8 or ascii_text
-        candidates: list[str] = []
-        candidate_encodings = ["utf-16-le", "utf-16-be"]
-        if len(payload) % 4 == 0:
-            candidate_encodings = ["utf-32-le", "utf-32-be", *candidate_encodings]
-        for encoding in candidate_encodings:
-            try:
-                candidate = payload.decode(encoding)
-            except UnicodeDecodeError:
-                continue
-            if candidate:
-                candidates.append(candidate)
-        if ascii_text:
-            candidates.append(ascii_text)
-        return "\n".join(candidates) or utf8
+            pass
     try:
-        return payload.decode(encodings[0])
+        utf8 = payload.decode("utf-8")
     except UnicodeDecodeError:
-        return ""
+        # Binary is read as its runs of printable ASCII; text with a few invalid bytes
+        # is also read with them replaced, so its non-ASCII words are not lost.
+        texts = [_nearly_utf8(payload), _ascii_runs(payload)]
+    else:
+        if not SUSPICIOUS_CONTROL.search(utf8):
+            return utf8
+        texts = [utf8]
+    if len(payload) < 4 or len(payload) % 2:
+        return "\n".join(text for text in texts if text)
+    lanes = (payload[0::2], payload[1::2])
+    repetitive_lane = any(
+        Counter(lane).most_common(1)[0][1] / len(lane) >= 0.30 for lane in lanes if lane
+    )
+    if not repetitive_lane:
+        return "\n".join(text for text in texts if text)
+    candidate_encodings = ["utf-16-le", "utf-16-be"]
+    if len(payload) % 4 == 0:
+        candidate_encodings = ["utf-32-le", "utf-32-be", *candidate_encodings]
+    candidates: list[str] = []
+    for candidate_encoding in candidate_encodings:
+        try:
+            candidates.append(payload.decode(candidate_encoding))
+        except UnicodeDecodeError:
+            continue
+    return "\n".join(text for text in [*candidates, *texts] if text)
+
+
+def _ascii_runs(payload: bytes) -> str:
+    return "\n".join(match.group().decode("ascii") for match in ASCII_TEXT_RUN.finditer(payload))
+
+
+def _nearly_utf8(payload: bytes) -> str:
+    """The UTF-8 text with each invalid sequence replaced, or empty for binary."""
+    text = payload.decode("utf-8", errors="replace")
+    # Each maximal invalid sequence becomes one U+FFFD; a valid U+FFFD is its own bytes.
+    invalid = text.count(REPLACEMENT_CHARACTER) - payload.count(REPLACEMENT_CHARACTER.encode())
+    allowed = max(len(payload), NEARLY_UTF8_BYTES_PER_INVALID) // NEARLY_UTF8_BYTES_PER_INVALID
+    return text if invalid <= allowed else ""
 
 
 def _batch_objects(
