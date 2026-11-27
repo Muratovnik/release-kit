@@ -1,7 +1,8 @@
-"""Generate the tables the Rust relkit's text functions and builtin rules are held to.
+"""Generate the tables the Rust relkit's text functions, rules and readers are held to.
 
 The Rust implementation reproduces the Python string, path, glob and regular expression
-semantics that reach a finding. Every expected value is computed here by the Python
+semantics that reach a finding, and how the reference reads a workflow's jobs and a ZIP
+archive's members. Every expected value is computed here by the Python
 reference under the interpreter it is held to, never written by hand, so the tables can
 be regenerated and a disagreement is visible:
 
@@ -29,8 +30,11 @@ import json
 import posixpath
 import random
 import re
+import struct
 import sys
 import unicodedata
+import zipfile
+import zlib
 from collections.abc import Iterable, Sequence
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
@@ -39,7 +43,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from releasekit import paths
-from releasekit.exposure import audit, rules
+from releasekit.exposure import audit, hosted_ci, rules
 
 PYTHON = (3, 15, 2)
 UNICODE = "17.0.0"
@@ -1052,6 +1056,457 @@ def rules_table() -> dict[str, object]:
     }
 
 
+# --------------------------------------------------------------------------- hosted CI
+
+GUARD = "github.event.repository && !github.event.repository.private"
+WORKFLOW_PATHS = (
+    ".github/workflows/ci.yml",
+    ".github/workflows/ci.YAML",
+    ".github/workflows/ci.yml.txt",
+)
+WORKFLOW_PATHS += (".github/workflows/a/ci.yml", ".github/ci.yml", "x/.github/workflows/ci.yml")
+WORKFLOW_PATHS += (
+    ".github%S%workflows%S%%S%ci.yml",
+    ".%S%.github/workflows/ci.yaml",
+    ".github/workflows/.yml",
+)
+WORKFLOW_PATHS += (".GitHub/workflows/ci.yml", ".github/workflows/ci.Yml", ".github/workflows/")
+CONDITIONS = (
+    "",
+    GUARD,
+    f"${{{{ {GUARD} }}}}",
+    f"  ${{{{{GUARD}}}}}  ",
+    "!github.event.repository.private",
+)
+CONDITIONS += (f"{GUARD} || always()", f"({GUARD}) || always()", f"({GUARD} || always())")
+CONDITIONS += (
+    f"always() && ({GUARD})",
+    f"(({GUARD}))",
+    f"{GUARD} && '||'",
+    f"{GUARD} && '&&' || x",
+)
+CONDITIONS += ("GitHub.Event.Repository && ! github.event.repository.PRIVATE", f"${{{{ {GUARD} }}")
+CONDITIONS += ("(github.event.repository) && (!github.event.repository.private) && (a || b)",)
+CONDITIONS += (
+    "(github.event.repository && x) || y",
+    f"{GUARD})(",
+    "${{}}",
+    "${{ }}",
+    f"{GUARD} &&",
+)
+CONDITIONS += ("github.event.repository\u3000&&\x1c!github.event.repository.private",)
+CONDITION_PIECES = ("github.event.repository", "!github.event.repository.private", " && ", "&&")
+CONDITION_PIECES += (" || ", "(", ")", "'", "${{", "}}", " ", "\t", "\u3000", "always()", "GitHub")
+WORKFLOWS = (
+    "",
+    "on: push\n",
+    "jobs:\n",
+    "jobs: {}\n",
+    "jobs:\n  check:\n    runs-on: x\n",
+    f"jobs:\n  check:\n    if: {GUARD}\n",
+    f"jobs:\n  check:\n    if: ${{{{ {GUARD} }}}} # guarded\n    runs-on: x\n",
+    f"\ufeff\ufeffjobs:\r\n  check:\r\n    if: {GUARD}\r\n",
+    "jobs:\n  check:\n    if: |\n      github.event.repository &&\n      !github.event.repository.private\n",
+    f"jobs:\n  check:\n    if: >-\n      {GUARD}\n    runs-on: x\n",
+    f"jobs:\n  check:\n    if: {GUARD[:24]}\n      {GUARD[24:]}\n",
+    f"jobs:\n  check:\n    if: '{GUARD}'\n",
+    f"jobs:\n  check:\n    'if': \"{GUARD}\"\n",
+    f"jobs:\n  check:\n    if: '{GUARD} && ''x'''\n",
+    f"jobs:\n  base: &base\n    if: {GUARD}\n  check:\n    <<: *base\n",
+    f"jobs:\n  check:\n    <<: *base\n    if: {GUARD}\n",
+    "jobs:\n  check: {runs-on: x}\n",
+    "jobs:\n  check:\n",
+    "jobs:\n  check:\n  # only a comment\n  other:\n    runs-on: x\n",
+    "jobs:\n  - check\n",
+    "jobs:\n    check:\n      runs-on: x\n  other:\n    runs-on: x\n",
+    f"jobs:\n  check:\n    steps:\n      - if: {GUARD}\n    runs-on: x\n",
+    f"jobs:\n  check:\n    if: {GUARD}\n    if: always()\n",
+    f"jobs:\n\tcheck:\n    if: {GUARD}\n",
+    f"jobs: # all of them\n  check:\n    if: {GUARD}\n",
+    f"jobs:\n  \"quoted job\":\n    if: {GUARD}\n  'single job':\n    runs-on: x\n",
+    f"jobs:\n  check :\n    if : {GUARD}\n",
+    f"jobs:\n  check:\n    if:{GUARD}\n",
+    "jobs:\n  a:b:\n    runs-on: x\n  #c:\n  d#e:\n    runs-on: x\n",
+    f"jobs:\n  ::\n    if: {GUARD}\n",
+    f"name: x\njobs:\n  check:\n    if: {GUARD}\nenv:\n  A: b\n",
+    "  jobs:\n  check:\n    runs-on: x\n",
+    f"jobs:\n  check:\n    if: {GUARD}\u2028  other:\n    runs-on: x\n",
+    f'jobs:\n  check:\n    if: "{GUARD} # not a comment"\n',
+    f"jobs:\n  check:\n    if: {GUARD} #comment\n",
+    f"jobs:\n  check:\n    if: {GUARD}#no-space\n",
+    f"jobs:\n  check:\n    if: '{GUARD}' # c\n    runs-on: x\n",
+    f"jobs:\n  check:\n    if:\n      {GUARD}\n",
+    f"jobs:\n  check:\n    if: |+2\n      {GUARD}\n",
+    f"jobs:\n  check:\n    if: |22\n      {GUARD}\n",
+    f"jobs:\n  check: &anchor\n    if: {GUARD}\n  other: &a b\n    runs-on: x\n",
+    "jobs:\n  check:\n    if: ${{ always() }}\n",
+)
+WORKFLOW_LINES = ("jobs:", "  check:", "  other:", f"    if: {GUARD}", "    if: always()")
+WORKFLOW_LINES += ("    runs-on: x", "    <<: *base", "    if: |", f"      {GUARD}", "# c", "")
+WORKFLOW_LINES += ("\t", "jobs: {}", "  build: &a", "  'q':", ' "jobs":', "  - x", "    if: >")
+WORKFLOW_LINES += ("      github.event.repository &&", "      !github.event.repository.private")
+
+
+def hosted_ci_table() -> dict[str, object]:
+    rng = random.Random(20261127)
+    conditions = list(CONDITIONS) + fuzz(rng, CONDITION_PIECES, 300, 7)
+    workflows = list(WORKFLOWS)
+    for _ in range(300):
+        lines = [rng.choice(WORKFLOW_LINES) for _ in range(rng.randint(0, 9))]
+        workflows.append(rng.choice(("\n", "\r\n")).join(lines))
+    return {
+        "is_workflow": [
+            [hexed(spell(path)), hosted_ci.is_workflow(spell(path))] for path in WORKFLOW_PATHS
+        ],
+        "is_guarded": [[hexed(item), hosted_ci.is_guarded(item)] for item in conditions],
+        "unguarded_jobs": [
+            [hexed(item), [hexed(problem) for problem in hosted_ci.unguarded_jobs(item)]]
+            for item in workflows
+        ],
+    }
+
+
+# --------------------------------------------------------------------------- archives
+
+ARCHIVE_OPTIONS = (
+    {},
+    {"names": ["Someservice"]},
+    {
+        "names": ["Someservice"],
+        "owner_workflows": ["Otherflow"],
+        "private_paths": ["secret"],
+        "private_files": ["keys/id.txt"],
+        "private_suffixes": [".key"],
+        "allowed_users": ["someone"],
+        "forbid_ai_attribution": True,
+        "forbid_internal_planning": True,
+        "forbid_machine_observations": True,
+        "private_patterns": [["ticket", "personal-data", "TICKET-[0-9]+"]],
+        "providers": [["Vendorly", ["docs/*"]]],
+    },
+)
+LINK_MODE = 0o120777 << 16
+FILE_MODE = 0o100644 << 16
+MIB = 1024 * 1024
+
+
+def compressed(method: int, data: bytes) -> bytes:
+    if method == zipfile.ZIP_STORED:
+        return data
+    if method == zipfile.ZIP_DEFLATED:
+        compressor = zlib.compressobj(9, zlib.DEFLATED, -15)
+        return compressor.compress(data) + compressor.flush()
+    compressor = zipfile._get_compressor(method)  # the bzip2, LZMA and zstd framing zipfile writes
+    return compressor.compress(data) + compressor.flush()
+
+
+def entry(name: str, data: bytes = b"", **fields: object) -> dict[str, object]:
+    """One member: its name and content, spelled with tokens, and any field the archive
+    should misstate."""
+    name = spell(name)
+    data = spell(data.decode("latin-1")).encode("latin-1")
+    method = fields.get("method", zipfile.ZIP_DEFLATED)
+    flags = fields.get("flags", 0)
+    raw = fields.get("raw_name", name.encode("utf-8" if flags & 0x800 else "cp437"))
+    body = fields["body"] if "body" in fields else compressed(method, data)
+    return {
+        "raw": raw,
+        "local_raw": fields.get("local_raw", raw),
+        "flags": flags,
+        "local_flags": fields.get("local_flags", flags),
+        "method": method,
+        "body": body,
+        "crc": fields.get("crc", zlib.crc32(data)),
+        "compress_size": fields.get("compress_size", len(body)),
+        "file_size": fields.get("file_size", len(data)),
+        "version": fields.get("version", 20),
+        "external": fields.get("external", FILE_MODE),
+        "extra": fields.get("extra", b""),
+        "offset": fields.get("offset"),
+        "local": fields.get("local", True),
+        "zip64": fields.get("zip64", False),
+    }
+
+
+def build(
+    members: Sequence[dict[str, object]],
+    *,
+    prefix: bytes = b"",
+    comment: bytes = b"",
+    zip64: bool = False,
+    absolute: bool = False,
+) -> bytes:
+    """A ZIP archive written field by field, so a fixture can misstate any one of them."""
+    out = bytearray(prefix)
+    base = 0 if absolute else len(prefix)
+    offsets = []
+    for member in members:
+        offsets.append(len(out) - base)
+        if not member["local"]:
+            continue
+        out += struct.pack(
+            "<4s2B4HL2L2H",
+            b"PK\x03\x04",
+            20,
+            0,
+            member["local_flags"],
+            member["method"],
+            0,
+            0x21,
+            member["crc"],
+            len(member["body"]),
+            member["file_size"],
+            len(member["local_raw"]),
+            0,
+        )
+        out += member["local_raw"] + member["body"]
+    start = len(out) - base
+    directory = bytearray()
+    for member, offset in zip(members, offsets, strict=True):
+        offset = offset if member["offset"] is None else member["offset"]
+        sizes = (member["compress_size"], member["file_size"], offset)
+        extra = member["extra"]
+        if member["zip64"]:
+            extra = struct.pack("<HHQQQ", 1, 24, sizes[1], sizes[0], sizes[2]) + extra
+            sizes = (0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF)
+        directory += struct.pack(
+            "<4s4B4HL2L5H2L",
+            b"PK\x01\x02",
+            20,
+            3,
+            member["version"],
+            0,
+            member["flags"],
+            member["method"],
+            0,
+            0x21,
+            member["crc"],
+            sizes[0],
+            sizes[1],
+            len(member["raw"]),
+            len(extra),
+            0,
+            0,
+            0,
+            member["external"],
+            sizes[2],
+        )
+        directory += member["raw"] + extra
+    out += directory
+    count = len(members)
+    if zip64:
+        record = len(out) - base
+        out += struct.pack(
+            "<4sQ2H2L4Q", b"PK\x06\x06", 44, 45, 45, 0, 0, count, count, len(directory), start
+        )
+        out += struct.pack("<4sLQL", b"PK\x06\x07", 0, record, 1)
+        out += struct.pack(
+            "<4s4H2LH", b"PK\x05\x06", 0, 0, 0xFFFF, 0xFFFF, 0xFFFFFFFF, 0xFFFFFFFF, len(comment)
+        )
+    else:
+        out += struct.pack(
+            "<4s4H2LH", b"PK\x05\x06", 0, 0, count, count, len(directory), start, len(comment)
+        )
+    return bytes(out + comment)
+
+
+def unicode_path(name: str, raw: bytes) -> bytes:
+    data = struct.pack("<BL", 1, zlib.crc32(raw)) + name.encode("utf-8")
+    return struct.pack("<HH", 0x7075, len(data)) + data
+
+
+def nested(levels: int, inner: bytes) -> bytes:
+    for level in range(levels):
+        inner = build([entry(f"level{level}.zip", inner)])
+    return inner
+
+
+def archive_fixtures() -> list[tuple[str, bytes, int]]:
+    secret = b"uses Someservice here\n"
+    flipped = bytearray(build([entry("a.txt", secret * 4)]))
+    for index in range(35, 41):
+        flipped[index] ^= 0xFF
+    lzma_body = compressed(zipfile.ZIP_LZMA, secret)
+    zstd_body = compressed(zipfile.ZIP_ZSTANDARD, secret)
+    deep = build([entry("deep.txt", secret)])
+    return [
+        ("artifact.zip", build([entry("a.txt", secret)]), 1),
+        ("artifact.zip", build([entry("a.txt", secret, method=zipfile.ZIP_STORED)]), 1),
+        ("artifact.zip", build([entry("a.txt", secret, method=zipfile.ZIP_BZIP2)]), 1),
+        ("artifact.zip", build([entry("a.txt", secret, method=zipfile.ZIP_LZMA)]), 1),
+        ("artifact.zip", build([entry("a.txt", secret, method=zipfile.ZIP_ZSTANDARD)]), 1),
+        ("artifact.zip", build([entry("a.txt", secret)]), 0),
+        ("artifact.zip", build([entry("Someservice/notes.txt", b"clean\n")]), 1),
+        ("artifact.zip", build([entry("Someservice/", b"", method=zipfile.ZIP_STORED)]), 1),
+        ("artifact.zip", build([entry("dir/", b"", external=0o40755 << 16)]), 2),
+        ("bundle.jar", build([entry("..%S%outside.txt", b"clean\n")]), 0),
+        ("bundle.jar", build([entry("%S%etc%S%clean.txt", b"clean\n")]), 0),
+        ("bundle.jar", build([entry("C:%S%clean.txt", b"clean\n")]), 0),
+        ("bundle.jar", build([entry("a%S%..%S%..%S%up.txt", b"clean\n")]), 0),
+        ("bundle.jar", build([entry("a%S%..%S%inside.txt", b"clean\n")]), 0),
+        ("links.zip", build([entry("pkg/link", b"..%S%..%S%up", external=LINK_MODE)]), 0),
+        ("links.zip", build([entry("pkg/link", b"..%S%sibling", external=LINK_MODE)]), 0),
+        ("links.zip", build([entry("pkg/link", b"", external=LINK_MODE)]), 0),
+        ("links.zip", build([entry("pkg/link", b"%S%etc", external=LINK_MODE)]), 0),
+        ("links.zip", build([entry("pkg/link", b"..%S%..%S%up", external=FILE_MODE)]), 0),
+        ("report.bin", build([entry("word/document.xml", secret)]), 1),
+        ("report.bin", b"not an archive at all", 1),
+        ("report.zip", b"not an archive at all", 1),
+        ("report.ZIP", b"", 1),
+        ("report.whl", b"PK\x05\x06" + b"\x00" * 18, 1),
+        ("nested.zip", nested(1, deep), 1),
+        ("nested.zip", nested(3, deep), 1),
+        ("nested.zip", nested(4, deep), 1),
+        ("nested.zip", build([entry("inner.bin", deep)]), 1),
+        ("nested.zip", build([entry("inner.zip", b"not an archive")]), 1),
+        ("prefixed.exe", build([entry("a.txt", secret)], prefix=b"MZ" + b"\x00" * 60), 1),
+        ("prefixed.exe", build([entry("a.txt", secret)], prefix=b"MZ" * 9, absolute=True), 1),
+        ("commented.zip", build([entry("a.txt", secret)], comment=b"a trailing comment"), 1),
+        ("commented.zip", build([entry("a.txt", secret)], comment=b"PK\x05\x06"), 1),
+        ("large.zip", build([entry("a.txt", secret, zip64=True)], zip64=True), 1),
+        ("large.zip", build([entry("big.bin", b"", file_size=16 * MIB + 1, local=False)]), 1),
+        ("large.zip", build([entry("ok.bin", b"\x00" * (16 * MIB))]), 1),
+        (
+            "large.zip",
+            build([entry(f"m{i}.bin", b"", file_size=16 * MIB, local=False) for i in range(17)]),
+            1,
+        ),
+        (
+            "shared.zip",
+            build(
+                [
+                    entry("big.zip", build([entry("d/", b"", file_size=250 * MIB, local=False)])),
+                    entry("small.zip", build([entry("a.txt", secret, file_size=7 * MIB)])),
+                ]
+            ),
+            1,
+        ),
+        ("bad.zip", build([entry("a.txt", secret, flags=1)]), 1),
+        ("bad.zip", build([entry("a.txt", secret, crc=1)]), 1),
+        ("bad.zip", build([entry("a.txt", secret, method=9, body=b"\x00" * 8)]), 1),
+        ("bad.zip", build([entry("a.txt", secret, local_raw=b"b.txt")]), 1),
+        ("bad.zip", build([entry("a.txt", secret, version=64)]), 1),
+        ("bad.zip", build([entry("a.txt", secret, flags=0x20)]), 1),
+        ("bad.zip", build([entry("a.txt", secret, offset=5000)]), 1),
+        ("bad.zip", build([entry("a.txt", secret), entry("b.txt", secret, flags=1)]), 1),
+        ("bad.zip", build([entry("a.txt", secret, extra=b"\x01\x00\x08\x00\x01")]), 1),
+        ("bad.zip", build([entry("a.txt", secret)])[:-30], 1),
+        ("names.zip", build([entry("caf\u00e9 Someservice.txt", b"clean\n")]), 1),
+        ("names.zip", build([entry("caf\u00e9.txt", b"clean\n", flags=0x800)]), 1),
+        ("names.zip", build([entry("x", b"clean\n", raw_name=b"Someservice\x00.txt")]), 1),
+        (
+            "names.zip",
+            build(
+                [
+                    entry(
+                        "plain.txt",
+                        b"clean\n",
+                        extra=unicode_path("Someservice.txt", b"plain.txt"),
+                    )
+                ]
+            ),
+            1,
+        ),
+        ("names.zip", build([entry("same.txt", secret), entry("same.txt", b"clean\n")]), 1),
+        (
+            "names.zip",
+            build([entry("x", b"x", raw_name=bytes(range(128, 256)) + b"Someservice")]),
+            1,
+        ),
+        (
+            "overlap.zip",
+            build([entry("a.txt", secret), entry("a.txt", secret, local=False, offset=0)]),
+            1,
+        ),
+        (
+            "overlap.zip",
+            build([entry("a.txt", secret), entry("b.txt", secret, local=False, offset=10)]),
+            1,
+        ),
+        ("owner.zip", build([entry("conf/.publication-owner.toml", b"clean\n")]), 0),
+        ("owner.zip", build([entry("secret/notes.txt", b"clean\n")]), 2),
+        ("owner.zip", build([entry("keys/id.txt", b"clean\n"), entry("a.key", b"x")]), 2),
+        ("owner.zip", build([entry("flow.txt", b"run Otherflow now\n")]), 2),
+        ("owner.zip", build([entry("t.txt", b"see TICKET-12\n")]), 2),
+        ("owner.zip", build([entry("t.txt", b"C:%B%Users%B%alice%B%x\n")]), 2),
+        ("owner.zip", build([entry("t.txt", b"C:%B%Users%B%someone%B%x\n")]), 2),
+        ("docs/guide.zip", build([entry("Vendorly.txt", b"Vendorly\n")]), 2),
+        ("src/guide.zip", build([entry("Vendorly.txt", b"Vendorly\n")]), 2),
+        ("src/guide.zip", build([entry("a.txt", b"Vendorly\n")]), 2),
+        ("corrupt.zip", bytes(flipped), 1),
+        (
+            "corrupt.zip",
+            build(
+                [entry("a.txt", secret, method=zipfile.ZIP_LZMA, body=lzma_body[:4] + b"\xff" * 20)]
+            ),
+            1,
+        ),
+        (
+            "corrupt.zip",
+            build([entry("a.txt", secret, method=zipfile.ZIP_ZSTANDARD, body=b"\xff" * 20)]),
+            1,
+        ),
+        ("corrupt.zip", build([entry("a.txt", secret, body=compressed(8, secret)[:-4])]), 1),
+        ("corrupt.zip", build([entry("a.txt", secret, raw_name=b"a\xff.txt", flags=0x800)]), 1),
+        (
+            "corrupt.zip",
+            build([entry("a.txt", secret, local_raw=b"a\xff.txt", local_flags=0x800)]),
+            1,
+        ),
+        (
+            "corrupt.zip",
+            build([entry("a.txt", secret, method=zipfile.ZIP_ZSTANDARD, body=zstd_body[:-3])]),
+            1,
+        ),
+    ]
+
+
+def archive_arguments(options: dict[str, object]) -> dict[str, object]:
+    arguments: dict[str, object] = {
+        "names": (),
+        "owner_workflows": (),
+        "private_patterns": (),
+        "forbidden_suffixes": (),
+        "private_paths": (),
+        "private_files": (),
+        "private_suffixes": (),
+        "allowed_users": (),
+        "forbid_ai_attribution": False,
+        "forbid_internal_planning": False,
+        "forbid_machine_observations": False,
+        "providers": {},
+    }
+    arguments.update(options_arguments(options))
+    return arguments
+
+
+def archive_table() -> dict[str, object]:
+    rows = []
+    for relative, payload, options_index in archive_fixtures():
+        owner_policy: set[str] = set()
+        try:
+            found = audit._archive_details(
+                spell(relative),
+                payload,
+                **archive_arguments(ARCHIVE_OPTIONS[options_index]),
+                _unsuppressible=owner_policy,
+            )
+        except Exception as error:  # noqa: BLE001 -- the table records what the reference raises
+            result: object = type(error).__name__
+        else:
+            result = sorted([hexed(kind), hexed(detail)] for kind, detail in found.items())
+        rows.append(
+            [
+                hexed(spell(relative)),
+                payload.hex(),
+                options_index,
+                result,
+                bool(owner_policy),
+            ]
+        )
+    return {"options": [hexed_options(options) for options in ARCHIVE_OPTIONS], "inspect": rows}
+
+
 # --------------------------------------------------------------------------- output
 
 
@@ -1071,6 +1526,8 @@ def outputs() -> dict[Path, str]:
         TABLES / "decode.json": table(decode_table()),
         TABLES / "patterns.json": table(patterns_table(candidates)),
         TABLES / "rules.json": table(rules_table()),
+        TABLES / "hosted_ci.json": table(hosted_ci_table()),
+        TABLES / "archives.json": table(archive_table()),
     }
 
 
