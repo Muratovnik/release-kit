@@ -385,7 +385,7 @@ pub struct Findings(Vec<(String, String)>);
 
 impl Findings {
     /// Records a kind, replacing the detail of one already found but keeping its place.
-    fn set(&mut self, kind: &str, detail: &str) {
+    pub fn set(&mut self, kind: &str, detail: &str) {
         match self.0.iter_mut().find(|(known, _)| known == kind) {
             Some(entry) => entry.1 = detail.to_owned(),
             None => self.0.push((kind.to_owned(), detail.to_owned())),
@@ -393,7 +393,7 @@ impl Findings {
     }
 
     /// Records a kind not found yet.
-    fn set_default(&mut self, kind: &str, detail: &str) {
+    pub fn set_default(&mut self, kind: &str, detail: &str) {
         if !self.contains(kind) {
             self.0.push((kind.to_owned(), detail.to_owned()));
         }

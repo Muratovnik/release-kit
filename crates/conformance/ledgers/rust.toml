@@ -7,16 +7,7 @@
 [pending]
 
 # Archives and the hosted CI check
-"audit-archive-entries-cannot-escape-the-artifact" = "archives and the hosted CI check"
-"audit-archive-symlinks" = "archives and the hosted CI check"
-"audit-private-values-inside-archives" = "archives and the hosted CI check"
-"audit-unreadable-archive-is-archive-limit" = "archives and the hosted CI check"
 "audit-hosted-ci-public-only" = "archives and the hosted CI check"
-"audit-archive-nested-deeper-than-the-limit" = "archives and the hosted CI check"
-"audit-archive-with-a-corrupt-member-is-archive-limit" = "archives and the hosted CI check"
-
-# Archives under an excluded path
-"audit-excluded-archive-is-judged-by-the-owners-rules" = "archives under an excluded path"
 
 # The push audit
 "push-stdin-judges-only-the-pushed-range" = "the push audit (--push)"
@@ -50,9 +41,6 @@
 "push-to-a-url-subtracts-nothing" = "the push audit (--push)"
 "push-tree-object-is-read" = "the push audit (--push)"
 "push-unfetched-remote-tip-falls-back-to-the-tracking-refs" = "the push audit (--push)"
-
-# The commit audit
-"commit-changed-archive-is-judged-whole" = "archives and the hosted CI check: the members of an archive a commit adds"
 
 # The history audit
 "history-blob-content-checks" = "the history audit (--history)"

@@ -262,8 +262,10 @@ pub fn judge(
         .zip(git::batch_objects(root, &objects, "blob", cancel)?)
     {
         for change in held {
-            let findings = payload::owner_details(&payload, checks.text(&change.path));
-            for (kind, detail) in findings.iter() {
+            // A commit's findings have no baseline, so an owner-policy member changes
+            // nothing here.
+            let content = payload::owner_details(&payload, checks.text(&change.path));
+            for (kind, detail) in &content.details {
                 record(&change.path, kind, detail);
             }
         }

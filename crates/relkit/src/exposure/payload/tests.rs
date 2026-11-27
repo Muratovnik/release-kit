@@ -18,9 +18,10 @@ fn found(relative: &str, payload: &[u8], forbid_png_metadata: bool) -> Vec<(Stri
             relative_path: relative,
             ..TextOptions::default()
         },
+        path: PathOptions::default(),
         forbid_png_metadata,
     };
-    details(payload, &checks).into_iter().collect()
+    details(payload, &checks).details.into_iter().collect()
 }
 
 fn kinds(relative: &str, payload: &[u8]) -> Vec<String> {
@@ -168,15 +169,144 @@ fn the_owner_checks_keep_only_what_no_exclusion_suppresses() {
     );
     let all = Checks {
         text,
+        path: PathOptions::default(),
         forbid_png_metadata: false,
     };
     assert_eq!(
-        details(content.as_bytes(), &all).keys().collect::<Vec<_>>(),
+        details(content.as_bytes(), &all)
+            .details
+            .keys()
+            .collect::<Vec<_>>(),
         ["escapes-repository", "home-directory", "private-value"]
     );
-    let found = owner_details(content.as_bytes(), text);
+    let found = owner_details(content.as_bytes(), text).details;
     assert_eq!(found.keys().collect::<Vec<_>>(), ["private-value"]);
     let gzip = b"\x1f\x8b\x08\x00";
-    let found = owner_details(gzip, text);
+    let found = owner_details(gzip, text).details;
     assert_eq!(found.keys().collect::<Vec<_>>(), ["external-content"]);
+}
+
+/// A ZIP of `members`, each a name and its content, as the `zip` crate writes it.
+fn zip(members: &[(&str, &[u8])]) -> Vec<u8> {
+    use std::io::Write as _;
+    let mut writer = ::zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, content) in members {
+        let options = ::zip::write::SimpleFileOptions::default();
+        writer.start_file(*name, options).expect("a member");
+        writer.write_all(content).expect("content");
+    }
+    writer.finish().expect("an archive").into_inner()
+}
+
+#[test]
+fn an_archive_member_is_judged_by_the_checks_of_its_bytes() {
+    let metadata = png(&[(b"IHDR", &[0; 13]), (b"tEXt", b"a\0b"), (b"IEND", b"")]);
+    let payload = zip(&[
+        ("clean.txt", b"clean\n"),
+        ("data.gz", b"\x1f\x8b\x08\x00"),
+        ("other.tgz", b"\x1f\x8b\x08\x00"),
+        ("history.bundle", b"clean\n"),
+        ("shot.png", &metadata),
+    ]);
+    // The first member to carry a kind names it.
+    assert_eq!(
+        found("release.zip", &payload, true),
+        [
+            (
+                EXTERNAL_CONTENT.to_owned(),
+                "archive entry data.gz; compressed archive format is not safely inspected"
+                    .to_owned()
+            ),
+            (
+                EXTERNAL_REPOSITORY.to_owned(),
+                "archive entry history.bundle; embedded Git bundle history is not audited"
+                    .to_owned()
+            ),
+            // The name of a bundle is a forbidden kind of file too.
+            (
+                crate::rules::FORBIDDEN_KIND.to_owned(),
+                "archive entry history.bundle".to_owned()
+            ),
+            (
+                PNG_METADATA.to_owned(),
+                "archive entry shot.png; PNG tEXt chunk".to_owned()
+            ),
+        ]
+    );
+    // A member's PNG metadata is judged only where the policy forbids it.
+    assert_eq!(
+        kinds("release.zip", &payload),
+        [
+            EXTERNAL_CONTENT,
+            EXTERNAL_REPOSITORY,
+            crate::rules::FORBIDDEN_KIND
+        ]
+    );
+}
+
+#[test]
+fn an_excluded_archive_is_judged_by_the_owners_rules_alone() {
+    let names = vec!["Someservice".to_owned()];
+    let private_paths = vec!["secret".to_owned()];
+    let payload = zip(&[
+        ("notes.txt", b"uses Someservice\n"),
+        ("secret/plan.txt", b"clean\n"),
+        ("Someservice/a.txt", b"clean\n"),
+        ("data.gz", b"\x1f\x8b\x08\x00"),
+        ("src/run.sh", b"cat ../../../outside\n"),
+    ]);
+    let text = TextOptions {
+        relative_path: "fixtures/a.zip",
+        names: &names,
+        ..TextOptions::default()
+    };
+    let owner = owner_details(&payload, text);
+    assert_eq!(
+        owner.details.into_iter().collect::<Vec<_>>(),
+        [
+            (
+                EXTERNAL_CONTENT.to_owned(),
+                "archive entry data.gz; compressed archive format is not safely inspected"
+                    .to_owned()
+            ),
+            (
+                crate::rules::DECLARED_NAME.to_owned(),
+                "archive entry notes.txt".to_owned()
+            ),
+        ]
+    );
+    assert!(!owner.owner_policy_member);
+    // The repository's own rules find more in the same archive when it is not excluded.
+    let checks = Checks {
+        text,
+        path: PathOptions {
+            names: &names,
+            private_paths: &private_paths,
+            ..PathOptions::default()
+        },
+        forbid_png_metadata: false,
+    };
+    let all = details(&payload, &checks).details;
+    assert_eq!(
+        all.get(PRIVATE_PATH).map(String::as_str),
+        Some("archive entry secret/plan.txt")
+    );
+    assert!(all.contains_key(crate::rules::ESCAPES_REPOSITORY));
+}
+
+#[test]
+fn an_owner_policy_file_inside_an_archive_is_reported() {
+    let payload = zip(&[("conf/.publication-owner.toml", b"clean\n")]);
+    let text = TextOptions {
+        relative_path: "fixtures/a.zip",
+        ..TextOptions::default()
+    };
+    let owner = owner_details(&payload, text);
+    assert!(owner.owner_policy_member);
+    assert_eq!(
+        owner.details.get(PRIVATE_PATH).map(String::as_str),
+        Some("archive entry conf/.publication-owner.toml")
+    );
+    let plain = owner_details(&zip(&[("conf/owner.toml", b"clean\n")]), text);
+    assert!(!plain.owner_policy_member);
 }

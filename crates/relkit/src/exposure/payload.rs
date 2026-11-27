@@ -1,16 +1,17 @@
 //! One file's payload and what its content carries (`audit._payload` and
 //! `audit._payload_details`): the bytes the scan judges, decoded once and read by the
 //! text rules, beside the checks of the bytes themselves: content kept outside the
-//! tree or in a form the audit cannot read, and PNG metadata.
+//! tree or in a form the audit cannot read, PNG metadata, and the members of an
+//! archive, each judged by the same checks.
 
 use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 
-use super::archive::is_zipfile;
+use super::archive::{self, is_zipfile};
 use super::{EXTERNAL_CONTENT, EXTERNAL_REPOSITORY, PNG_METADATA, UNSUPPRESSIBLE_KINDS};
 use crate::inventory::GitPath;
-use crate::rules::{PRIVATE_PATH, PreparedText, TextOptions};
+use crate::rules::{PRIVATE_PATH, PathOptions, PreparedText, TextOptions};
 use crate::storage::{self, Entry};
 use crate::text::decode::decode_text;
 use crate::text::paths::PurePosixPath;
@@ -60,27 +61,52 @@ fn link_target(path: &Path) -> io::Result<Vec<u8>> {
     }
 }
 
-/// What the content checks of one payload apply besides the text rules' own options.
+/// The checks of one payload, which an archive's members meet too.
+#[derive(Clone, Copy)]
 pub struct Checks<'a> {
     /// The text rules, and the path they and every other check judge.
     pub text: TextOptions<'a>,
+    /// The path rules an archive's members meet; the file's own path is judged by the
+    /// scan.
+    pub path: PathOptions<'a>,
     pub forbid_png_metadata: bool,
 }
 
-/// What a payload's content carries (`audit._payload_details`), each kind with its
-/// detail: what it holds outside the tree or unreadably, a PNG's metadata, and what the
-/// text rules find in it. Content that decodes to no text carries nothing the text
-/// rules can see.
-pub fn details(payload: &[u8], checks: &Checks<'_>) -> Details {
-    let relative = checks.text.relative_path;
-    let mut found = external_details(relative, payload);
-    if checks.forbid_png_metadata
-        && PurePosixPath::new(relative)
-            .suffix()
-            .eq_ignore_ascii_case(".png")
-    {
-        found.extend(png_metadata(payload));
+impl<'a> Checks<'a> {
+    /// The owner's checks alone, which an excluded path and a commit's whole objects
+    /// meet: the owner's values, workflows and patterns in the text, the owner's values
+    /// and workflows in a member's name.
+    pub fn owner(text: TextOptions<'a>) -> Checks<'a> {
+        Checks {
+            path: PathOptions {
+                names: text.names,
+                owner_workflows: text.owner_workflows,
+                ..PathOptions::default()
+            },
+            text,
+            forbid_png_metadata: false,
+        }
     }
+}
+
+/// What one payload's content carries.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Content {
+    /// Each kind found with its detail.
+    pub details: Details,
+    /// Whether an archive member is one of the owner's private policy files, whose
+    /// `private-path` finding no baseline accepts.
+    pub owner_policy_member: bool,
+}
+
+/// What a payload's content carries (`audit._payload_details`), each kind with its
+/// detail: what it holds outside the tree or unreadably, a PNG's metadata, what the
+/// text rules find in it, and what an archive's members carry, which replaces the
+/// detail of a kind found before. Content that decodes to no text carries nothing the
+/// text rules can see.
+pub fn details(payload: &[u8], checks: &Checks<'_>) -> Content {
+    let relative = checks.text.relative_path;
+    let mut found = byte_details(relative, payload, checks.forbid_png_metadata);
     let text = decode_text(payload);
     if !text.is_empty() {
         let content = PreparedText::new(&text).findings(&checks.text);
@@ -88,23 +114,38 @@ pub fn details(payload: &[u8], checks: &Checks<'_>) -> Details {
             found.insert(kind.to_owned(), detail.to_owned());
         }
     }
-    // The members of an archive join here, judged by the same checks
-    // (`audit._archive_details`).
-    found
+    let archived = archive::inspect(payload, checks);
+    for (kind, detail) in archived.findings.iter() {
+        found.insert(kind.to_owned(), detail.to_owned());
+    }
+    Content {
+        details: found,
+        owner_policy_member: archived.owner_policy_member,
+    }
 }
 
-/// What the owner's checks find in an excluded path's payload
-/// (`audit._owner_payload_details`): the kinds no exclusion suppresses, found with the
-/// owner's rules alone.
-pub fn owner_details(payload: &[u8], text: TextOptions<'_>) -> Details {
-    let mut found = details(
-        payload,
-        &Checks {
-            text,
-            forbid_png_metadata: false,
-        },
-    );
-    found.retain(|kind, _| UNSUPPRESSIBLE_KINDS.contains(&kind.as_str()) || kind == PRIVATE_PATH);
+/// What the owner's checks find in a payload (`audit._owner_payload_details` with
+/// archives inspected): the kinds no exclusion suppresses, found with the owner's rules
+/// alone, in the payload and in its archive's members.
+pub fn owner_details(payload: &[u8], text: TextOptions<'_>) -> Content {
+    let mut content = details(payload, &Checks::owner(text));
+    content
+        .details
+        .retain(|kind, _| UNSUPPRESSIBLE_KINDS.contains(&kind.as_str()) || kind == PRIVATE_PATH);
+    content
+}
+
+/// The checks of the bytes themselves: content kept outside the tree or in a form the
+/// audit cannot read, and a PNG's metadata when the policy forbids it.
+pub(super) fn byte_details(relative: &str, payload: &[u8], forbid_png_metadata: bool) -> Details {
+    let mut found = external_details(relative, payload);
+    if forbid_png_metadata
+        && PurePosixPath::new(relative)
+            .suffix()
+            .eq_ignore_ascii_case(".png")
+    {
+        found.extend(png_metadata(payload));
+    }
     found
 }
 

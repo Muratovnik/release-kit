@@ -146,7 +146,7 @@ struct Judged {
     unreadable: bool,
     excluded: bool,
     /// Whether its private-path finding is one no baseline accepts: the path has the
-    /// name of an owner-policy file.
+    /// name of an owner-policy file, or it is an archive with a member of that name.
     owner_policy_file: bool,
 }
 
@@ -272,6 +272,7 @@ impl<'p> ExposureScan<'p> {
         let gitlink = plan.source == Source::Gitlink;
         let mut found = Details::new();
         let mut unreadable = false;
+        let mut owner_policy_member = false;
         if plan.excluded {
             for kind in rules::kinds_in_path(path, &self.owner_path_options()) {
                 if OWNER_PRIVACY_KINDS.contains(&kind) {
@@ -286,7 +287,9 @@ impl<'p> ExposureScan<'p> {
             } else {
                 match read {
                     Ok((bytes, _)) => {
-                        found.extend(payload::owner_details(bytes, self.owner_text_options(path)));
+                        let content = payload::owner_details(bytes, self.owner_text_options(path));
+                        owner_policy_member = content.owner_policy_member;
+                        found.extend(content.details);
                     }
                     Err(()) => unreadable = true,
                 }
@@ -308,9 +311,12 @@ impl<'p> ExposureScan<'p> {
                         }
                         let checks = Checks {
                             text: self.text_options(path),
+                            path: self.path_options(),
                             forbid_png_metadata: self.exposure.forbid_png_metadata,
                         };
-                        found.extend(payload::details(bytes, &checks));
+                        let content = payload::details(bytes, &checks);
+                        owner_policy_member = content.owner_policy_member;
+                        found.extend(content.details);
                         // The hosted CI check of a workflow joins here.
                     }
                     Err(()) => unreadable = true,
@@ -323,8 +329,10 @@ impl<'p> ExposureScan<'p> {
             unreadable,
             excluded: plan.excluded,
             // As the reference records it, a submodule's own entry has no owner-policy
-            // exception unless it is excluded.
-            owner_policy_file: (plan.excluded || !gitlink) && rules::is_owner_policy_path(path),
+            // exception unless it is excluded; an archive holding an owner-policy file
+            // has one.
+            owner_policy_file: ((plan.excluded || !gitlink) && rules::is_owner_policy_path(path))
+                || owner_policy_member,
         }
     }
 

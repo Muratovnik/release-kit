@@ -48,7 +48,7 @@ later slices; their rows appear only where a case of these scopes also touches t
 | Key | Status | Cases |
 | --- | --- | --- |
 | a key `[exposure]` does not know is refused by name | port | `audit-unknown-exposure-key-refuses` |
-| `exclude` | port | `audit-excluded-path-is-not-scanned`, `audit-exclude-glob-is-case-sensitive`, `audit-configured-owner-pattern-in-file-content`, `audit-exclusions-never-suppress-external-lfs-content`, `audit-owner-policy-files-cannot-be-excluded-or-baselined` |
+| `exclude` | port | `audit-excluded-path-is-not-scanned`, `audit-exclude-glob-is-case-sensitive`, `audit-configured-owner-pattern-in-file-content`, `audit-exclusions-never-suppress-external-lfs-content`, `audit-owner-policy-files-cannot-be-excluded-or-baselined`, `audit-excluded-archive-is-judged-by-the-owners-rules` |
 | `baseline` | port, simplified | `audit-recorded-finding-passes-and-is-reported`, `audit-second-kind-in-a-recorded-file-still-fails`, `audit-record-that-no-longer-matches-fails`, `audit-strict-fails-on-a-remaining-baseline`, `audit-owner-privacy-cannot-be-baseline-debt`; a recorded `private-value` is stale only while private values are declared: `audit-recorded-private-value-with-owner-values-goes-stale`, `audit-recorded-private-value-without-owner-values-is-not-stale` |
 | `private_paths` | port | `audit-private-path-surfaces`, `audit-declared-private-paths-keep-structural-exceptions` |
 | `private_files` | port | `audit-private-path-surfaces` |
@@ -125,8 +125,8 @@ case that exercises a real engine sets only the other engine's stand-in.
 | `external-content` | port | `audit-exclusions-never-suppress-external-lfs-content`, `audit-unsupported-compressed-file-is-external-content` |
 | `external-repository` | port | `audit-gitlink-is-an-unaudited-external-repository` |
 | `archive-path` | port | `audit-archive-entries-cannot-escape-the-artifact`, `audit-archive-symlinks` |
-| `archive-limit` | port | `audit-unreadable-archive-is-archive-limit` |
-| archive contents (`private-value` in an entry, nested, by content) | port | `audit-private-values-inside-archives` |
+| `archive-limit` | port | `audit-unreadable-archive-is-archive-limit`, `audit-archive-nested-deeper-than-the-limit`; a member that cannot be read: `audit-archive-with-a-corrupt-member-is-archive-limit` ([D9](DIFFERENCES.md#d9)); the member and size budgets: Rust unit tests held to the reference's table (`crates/relkit/tests/python/archives.json`) |
+| archive contents (`private-value` in an entry, nested, by content) | port | `audit-private-values-inside-archives`, `audit-archive-nested-deeper-than-the-limit`; under an excluded path, by the owner's rules: `audit-excluded-archive-is-judged-by-the-owners-rules` |
 | `hosted-ci` | port | `audit-hosted-ci-public-only` |
 | overlay kinds | withdrawn | — |
 | Betterleaks findings (engine exit `10`) | port | `engine-stand-in-finding`, `audit-project-secret-policy-is-used`, `engine-default-rules-find-a-credential` |
