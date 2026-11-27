@@ -421,6 +421,27 @@ class OwnerPolicyTests(unittest.TestCase):
             with self.assertRaisesRegex(owner.OwnerPolicyError, "broken"):
                 owner.discover(public).load()
 
+    def test_a_policy_file_that_is_not_utf8_is_refused_naming_the_file(self) -> None:
+        cases = (
+            (owner.PRIVATE_VALUES_FILE, "owner private-value policy is unavailable"),
+            (owner.SEMANTIC_POLICY_FILE, "owner semantic policy could not be read"),
+        )
+        for name, message in cases:
+            with self.subTest(name), tempfile.TemporaryDirectory() as temporary:
+                parent = Path(temporary)
+                public = parent / "example"
+                private = parent / "example-private"
+                public.mkdir()
+                private.mkdir()
+                (private / name).write_bytes(b"Someservice\n\xff\n")
+
+                with self.assertRaises(owner.OwnerPolicyError) as raised:
+                    owner.discover(public).load()
+
+                self.assertIn(message, str(raised.exception))
+                self.assertIn(name, str(raised.exception))
+                self.assertNotIn("Someservice", str(raised.exception))
+
 
 class ProtectionTests(unittest.TestCase):
     @staticmethod

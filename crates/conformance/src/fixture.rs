@@ -166,6 +166,11 @@ impl Scratch {
         for (relative, text) in &fixture.private {
             write(&self.private, relative, text)?;
         }
+        for (relative, digits) in &fixture.private_hex {
+            let bytes = decode_hex(digits)
+                .map_err(|problem| format!("private hex file {relative}: {problem}"))?;
+            write(&self.private, relative, bytes)?;
+        }
         for (relative, text) in &fixture.outside {
             write(&self.base, relative, text)?;
         }

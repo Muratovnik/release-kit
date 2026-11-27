@@ -1,0 +1,33 @@
+description = """
+An owner semantic policy file that is not UTF-8 refuses the audit with exit 2 and a
+configuration error naming the file."""
+
+# "version = 1" followed by a newline, the byte 0xff and a newline.
+[fixture.private_hex]
+".publication-owner.toml" = "76 65 72 73 69 6f 6e 20 3d 20 31 0a ff 0a"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[run]
+args = ["audit", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 2
+stderr = ["owner semantic policy could not be read", ".publication-owner.toml"]
+json = """
+{"command": ["audit"], "errors": [{"code": "configuration_error"}]}
+"""

@@ -31,6 +31,10 @@ pub struct Fixture {
     /// Files of an owner-policy directory, written below `${private}`.
     #[serde(default)]
     pub private: BTreeMap<String, String>,
+    /// Files of the owner-policy directory given as hexadecimal bytes, for content that
+    /// is not text, such as a file that is not UTF-8.
+    #[serde(default)]
+    pub private_hex: BTreeMap<String, String>,
     /// Engine archives copied into `${engine_cache}` before the run, by engine name.
     #[serde(default)]
     pub engines: BTreeMap<String, EngineSeed>,

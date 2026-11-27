@@ -44,7 +44,7 @@ class OwnerPolicy:
     def _values(self, *, require_nonempty: bool) -> tuple[str, ...]:
         try:
             lines = self.values_path.read_text(encoding="utf-8").splitlines()
-        except OSError as error:
+        except (OSError, UnicodeError) as error:
             raise OwnerPolicyError(
                 f"owner private-value policy is unavailable: {self.values_path} ({error})"
             ) from error
@@ -70,7 +70,7 @@ class OwnerPolicy:
         if self.semantic_path.is_file():
             try:
                 raw = tomllib.loads(self.semantic_path.read_text(encoding="utf-8"))
-            except (OSError, tomllib.TOMLDecodeError) as error:
+            except (OSError, UnicodeError, tomllib.TOMLDecodeError) as error:
                 raise OwnerPolicyError(
                     f"owner semantic policy could not be read: {self.semantic_path} ({error})"
                 ) from error

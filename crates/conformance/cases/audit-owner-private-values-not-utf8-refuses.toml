@@ -1,0 +1,33 @@
+description = """
+An owner private-value file that is not UTF-8 refuses the audit with exit 2 and a
+configuration error naming the file."""
+
+# "Someservice\n" followed by the byte 0xff and a newline.
+[fixture.private_hex]
+".publication-private-values" = "53 6f 6d 65 73 65 72 76 69 63 65 0a ff 0a"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[run]
+args = ["audit", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 2
+stderr = ["owner private-value policy is unavailable", ".publication-private-values"]
+json = """
+{"command": ["audit"], "errors": [{"code": "configuration_error"}]}
+"""

@@ -88,6 +88,7 @@ case that exercises a real engine sets only the other engine's stand-in.
 | `.publication-owner.toml` `owner_workflows` | port | `audit-owner-workflow-and-patterns`, `audit-owner-privacy-cannot-be-baseline-debt` |
 | `.publication-owner.toml` `[[patterns]]` (`personal-data`, `machine-observation`) | port | `audit-owner-workflow-and-patterns`, `audit-configured-owner-pattern-in-file-content` |
 | invalid pattern refused | port | `audit-invalid-owner-pattern-is-refused` |
+| an owner policy file that is not UTF-8 refused | port | `audit-owner-private-values-not-utf8-refuses`, `audit-owner-semantic-policy-not-utf8-refuses` |
 | pattern syntax: look-around, backreferences and `(?a)` refused at load ([D2](DIFFERENCES.md#d2)) | port, simplified | `audit-owner-pattern-with-look-around-is-refused`, `audit-owner-pattern-with-ascii-flag-is-refused`; backreferences, atomic groups and conditionals by the Rust unit tests in `crates/relkit/src/owner/tests.rs` |
 | a provider also declared as an owner workflow is refused | port | `audit-provider-cannot-be-an-owner-workflow` |
 | empty or missing policy is no owner pass | port | `audit-owner-without-policy-refuses` |
