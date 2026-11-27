@@ -277,7 +277,10 @@ class DefaultTemplateTests(TemporaryRepository):
                 root = repository(
                     self.fresh(), {name: "# the project's own template\n"}, origin=ORIGIN
                 )
-                self.assertNotIn("--config", self.drafted(root)["command"])
+                command = self.drafted(root)["command"]
+                # Named where git-cliff itself would find it, and still drafted offline.
+                self.assertEqual(str(root / name), command[command.index("--config") + 1])
+                self.assertIn("--offline", command)
 
     def test_the_environment_choice_of_the_operator_is_respected(self) -> None:
         root = repository(self.directory, {"app.py": "x = 1\n"}, origin=ORIGIN)

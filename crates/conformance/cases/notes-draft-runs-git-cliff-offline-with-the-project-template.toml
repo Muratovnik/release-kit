@@ -1,0 +1,49 @@
+description = """
+A draft runs git-cliff offline with the project's own template too, not only with the
+built-in one: git-cliff gets --offline, so a template with a [remote.github] section does
+not make the draft query GitHub, and the draft is built from the local history. This
+stand-in fails a call without --offline."""
+
+[[fixture.commits]]
+message = "feat: initial API"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[changelog.generator]
+engine = "git-cliff"
+"""
+"cliff.toml" = """
+# The project's template; this case's git-cliff is a stand-in that reads none.
+[remote.github]
+owner = "example-owner"
+repo = "example-project"
+"""
+
+[run]
+args = ["notes", "1.0.0", "--draft"]
+
+[run.env]
+RELKIT_GIT_CLIFF = "${stand_in_git_cliff}"
+"RELKIT_GIT-CLIFF" = "${stand_in_git_cliff}"
+STAND_IN_GIT_CLIFF_VERSION = "2.14.1"
+STAND_IN_GIT_CLIFF_REQUIRE = '[["--offline"]]'
+STAND_IN_GIT_CLIFF_OUTPUT = """
+## [1.0.0](https://github.com/example-owner/example-project/releases/tag/v1.0.0) (2026-01-01)
+
+### Features
+
+- initial API ([abc1234](https://github.com/example-owner/example-project/commit/abc1234567))
+"""
+
+[expect]
+exit = 0
+stdout_exact = """
+## [1.0.0](https://github.com/example-owner/example-project/releases/tag/v1.0.0) (2026-01-01)
+
+### Features
+
+- initial API ([abc1234](https://github.com/example-owner/example-project/commit/abc1234567))
+"""

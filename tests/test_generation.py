@@ -135,6 +135,7 @@ class DraftTests(unittest.TestCase):
                 "--output",
                 "-",
                 "--no-exec",
+                "--offline",
                 "--unreleased",
             ],
             command,

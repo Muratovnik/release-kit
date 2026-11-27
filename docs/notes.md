@@ -86,14 +86,12 @@ With the `conventional-changelog` profile, `cliff.toml` is optional. Without a
 `GIT_CLIFF_CONFIG` set, release-kit passes git-cliff a built-in template that produces
 this profile's layout. Entries link to the GitHub repository named by `[release]
 repository` when it is set, otherwise by the `origin` remote; if neither names a GitHub
-repository the draft stops and asks for one of them or for your own template. The
-built-in run is offline: it reads no hosting metadata, so a private or unpublished
-repository drafts as well as a public one.
+repository the draft stops and asks for one of them or for your own template.
 
 To change the template, copy the starter in
 [examples/changelog](../examples/changelog/cliff.toml) to the project root. From then on
-`git-cliff` reads that file and the template is yours; the built-in one is not merged
-with it. Other profiles never use the built-in template. Whatever the generator emits,
+release-kit passes that file to `git-cliff` and the template is yours; the built-in one
+is not merged with it. Other profiles never use the built-in template. Whatever the generator emits,
 `--draft` refuses it unless it satisfies the configured profile.
 
 By default, git-cliff drafts the changes after the latest local tag. To select the
@@ -192,19 +190,16 @@ this does not hide release-kit's own name when release-kit is the product.
 
 ### Drafting without remote metadata
 
-git-cliff can fetch remote metadata when a remote is configured. To generate from
-local Git commits, enable its [offline mode](https://git-cliff.org/docs/configuration/remote/#offline)
-for that invocation. In a POSIX shell:
-
-```bash
-GIT_CLIFF_OFFLINE=true relkit notes 1.2.0 --draft --from-tag v1.1.0 \
-  --output notes-1.2.0.md
-```
+git-cliff can fetch remote metadata when a template configures a remote. A draft never
+does: release-kit runs git-cliff in its
+[offline mode](https://git-cliff.org/docs/configuration/remote/#offline) with the
+built-in template and with your own, so a draft is built from the local Git history and
+a private or unpublished repository drafts as well as a public one.
 
 The starter still renders compare and commit URLs from its configured owner and
 repository and the local history. Pull-request titles, labels and other remote
-metadata are unavailable; templates depending on that enrichment may need online
-generation. See git-cliff's [offline limitations](https://git-cliff.org/docs/tips-and-tricks/#handling-remote-git-service-api-rate-limits).
+metadata are unavailable to a template, and a template that depends on that enrichment
+renders without it. See git-cliff's [offline limitations](https://git-cliff.org/docs/tips-and-tricks/#handling-remote-git-service-api-rate-limits).
 
 Release-kit may still provision the pinned git-cliff executable if it is missing.
 For a fully offline run, the verified executable must already be in release-kit's

@@ -123,7 +123,25 @@ def uses_default_template(policy: ChangelogConfig, root: Path) -> bool:
         return False
     if any(os.environ.get(name) for name in CLIFF_CONFIG_ENVIRONMENT):
         return False
-    return not any(os.path.lexists(root / name) for name in CLIFF_CONFIG_NAMES)
+    return _project_template(root) is None
+
+
+def _project_template(root: Path) -> Path | None:
+    """The project's own git-cliff configuration, the first where git-cliff looks."""
+    return next(
+        (root / name for name in CLIFF_CONFIG_NAMES if os.path.lexists(root / name)), None
+    )
+
+
+def project_config(root: Path) -> Path | None:
+    """The configuration a draft names to git-cliff when it is not the built-in one.
+
+    None when the environment names the configuration, which git-cliff reads itself, or
+    when the project has none.
+    """
+    if any(os.environ.get(name) for name in CLIFF_CONFIG_ENVIRONMENT):
+        return None
+    return _project_template(root)
 
 
 def github_repository(root: Path, declared: str = "") -> str:
@@ -183,10 +201,11 @@ def command_for(
     # project's to own. Without one it emits its default layout, which the profile then
     # refuses — a clearer failure than silently accepting a shape nobody chose. The
     # `conventional-changelog` profile is the exception: it names the layout, so the
-    # built-in template for it is passed explicitly and nothing else is discovered. That
-    # template reads no hosting metadata, so the engine is kept off the network: with a
+    # built-in template for it is passed explicitly and nothing else is discovered. A
+    # project's template is named explicitly too, by the path found where git-cliff
+    # itself looks. Either way the engine is kept off the network: with a
     # `[remote.github]` section it would otherwise query the API and fail on a private
-    # or not yet published repository.
+    # or not yet published repository, and a draft is built from local history.
     command = [str(executable), "--tag", f"v{normalize(version)}", "--output", "-", "--no-exec"]
     command.extend(_config_arguments(config))
     if context:
@@ -213,7 +232,7 @@ def command_for(
 
 
 def _config_arguments(config: Path | None) -> list[str]:
-    return [] if config is None else ["--config", str(config), "--offline"]
+    return ([] if config is None else ["--config", str(config)]) + ["--offline"]
 
 
 def _check_from_tag(root: Path, tag: str) -> None:
@@ -328,10 +347,10 @@ def draft_entry(
         )
     default = uses_default_template(policy, root)
     if not default and not first_parent:
-        return Draft(_draft(policy, version, root, allow_download, from_tag, None))
+        return Draft(_draft(policy, version, root, allow_download, from_tag, project_config(root)))
     configuration = default_cliff_config(github_repository(root, repository)) if default else None
     with storage.temporary(root, "cliff-") as workspace:
-        path = None
+        path = project_config(root)
         if configuration is not None:
             path = workspace.path / "cliff.toml"
             path.write_text(configuration, encoding="utf-8", newline="\n")

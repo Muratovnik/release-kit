@@ -43,4 +43,6 @@
 "release-status-reads-a-receipt-of-unconfirmed-process-cleanup" = "the release coordinator's status action (release status)"
 
 # Release-note drafts
+"notes-draft-builds-offline-from-a-copy-of-release-kit-s-template" = "release-note drafts with git-cliff, always offline (notes --draft)"
 "notes-draft-reads-the-git-cliff-override-without-a-hyphen" = "the git-cliff engine named by RELKIT_GIT_CLIFF (notes --draft)"
+"notes-draft-runs-git-cliff-offline-with-the-project-template" = "release-note drafts with git-cliff, always offline (notes --draft)"
