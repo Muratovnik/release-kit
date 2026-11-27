@@ -1,0 +1,68 @@
+description = """
+A guarded input that changes after the guard was installed fails --owner as a drifted
+guard. The message names each changed input with its pinned and current digest, an
+optional input that appeared as pinned absent, and leaves out the input that did not
+change. The commit guard is intact, so there is no warning."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[fixture.commits.hex]
+# An empty ZIP archive stands in for the projection.
+".github/relkit.pyz" = "504b0506000000000000000000000000000000000000"
+
+[fixture.git_dir."hooks/pre-push"]
+guard = "pre-push"
+executable = true
+
+[fixture.git_dir."hooks/commit-msg"]
+guard = "commit-msg"
+executable = true
+
+[fixture.git_dir."hooks/relkit-commit-guard.pyz"]
+text = "a projection stand-in\n"
+
+[fixture.worktree.files]
+"relkit.toml" = """
+# reviewed
+[exposure]
+"""
+".betterleaks.toml" = """
+[extend]
+useDefault = true
+"""
+
+[run]
+args = ["audit", "--owner", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+stderr = ["owner pre-push guard has drifted: ${root}/.git/hooks/pre-push"]
+json = """
+{
+  "data": {"exposure": {"new": []}},
+  "errors": [
+    {
+      "code": "check_failed",
+      "message": "owner pre-push guard has drifted: ${root}/.git/hooks/pre-push\\n  .betterleaks.toml: pinned <absent> -> current 27630a96d6c55755cc37620f3933d5cab94b1eb78a726a32e11212972525d76e\\n  relkit.toml: pinned bf1d96434a0ac1a39f6d0a7b3c4d9ac52438c833788fc66d65a0d84728d8a321 -> current 0554dcfd8487e7ccdf0a87cba8d7448b6f5ea2a132c1d1d9c2d9fc26dcceac6f\\nReview these exact inputs and obtain any project-required hook permission; then run `relkit update --refresh-guard` (or `relkit protect install`)."
+    }
+  ],
+  "warnings": []
+}
+"""

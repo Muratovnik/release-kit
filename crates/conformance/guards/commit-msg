@@ -1,0 +1,21 @@
+#!/bin/sh
+# managed by release-kit: owner commit guard v1
+root=$(git rev-parse --show-toplevel) || exit 2
+common=$(git rev-parse --path-format=absolute --git-common-dir) || exit 2
+copy="$common/hooks/relkit-commit-guard.pyz"
+if [ ! -f "$copy" ]; then
+  echo "release-kit commit guard: $copy is missing; run relkit protect install" >&2
+  exit 2
+fi
+relkit_python=
+for relkit_candidate in python python3 py; do
+  if command -v "$relkit_candidate" >/dev/null 2>&1 && "$relkit_candidate" -c "" >/dev/null 2>&1; then
+    relkit_python=$relkit_candidate
+    break
+  fi
+done
+if [ -z "$relkit_python" ]; then
+  echo "release-kit guard needs a working python, python3 or py on PATH" >&2
+  exit 2
+fi
+exec "$relkit_python" "$copy" audit --commit --owner --root "$root" --message "$1" >/dev/null

@@ -1,0 +1,54 @@
+description = """
+--owner passes on a clean worktree whose owner guards are installed as `relkit protect
+install` writes them: the pre-push guard pins the current digest of every guarded input
+and is executable, the commit guard is intact beside its projection copy, and Git reaches
+both through the repository's own hooks directory. No error and no warning."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[fixture.commits.hex]
+# An empty ZIP archive stands in for the projection.
+".github/relkit.pyz" = "504b0506000000000000000000000000000000000000"
+
+[fixture.git_dir."hooks/pre-push"]
+guard = "pre-push"
+executable = true
+
+[fixture.git_dir."hooks/commit-msg"]
+guard = "commit-msg"
+executable = true
+
+[fixture.git_dir."hooks/relkit-commit-guard.pyz"]
+text = "a projection stand-in\n"
+
+[run]
+args = ["audit", "--owner", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 0
+stderr = ["relkit audit: passed (owner policy enforced)"]
+json = """
+{
+  "command": ["audit"],
+  "data": {"scope": "worktree", "exposure": {"new": []}},
+  "errors": [],
+  "warnings": []
+}
+"""

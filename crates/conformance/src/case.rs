@@ -57,6 +57,30 @@ pub struct Fixture {
     /// path: such as a sibling owner-policy directory `repository-private/...`.
     #[serde(default)]
     pub outside: BTreeMap<String, String>,
+    /// Files written below the repository's Git directory after the last commit and
+    /// before the worktree changes, as `relkit protect install` leaves its hooks there:
+    /// by Git-directory-relative path, such as `hooks/pre-push`.
+    #[serde(default)]
+    pub git_dir: BTreeMap<String, GitFile>,
+}
+
+/// One file of [`Fixture::git_dir`]: exactly one of `text`, `guard` and `hex`.
+///
+/// In `text` and `guard`, `${sha256:PATH}` is the SHA-256 digest of the repository file
+/// PATH as it is when the file is written, in lowercase hexadecimal, and the path
+/// placeholders are expanded.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GitFile {
+    pub text: Option<String>,
+    /// A file of `guards/` by name: a hook as the Python reference writes it, generated
+    /// by `guards/regenerate.py`.
+    pub guard: Option<String>,
+    /// Hexadecimal bytes, written as they are.
+    pub hex: Option<String>,
+    /// Mode 0755 where files have a mode; Windows has no executable bit to set.
+    #[serde(default)]
+    pub executable: bool,
 }
 
 /// Uncommitted changes to the worktree: written, written as bytes, or removed.

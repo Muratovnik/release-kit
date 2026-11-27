@@ -1,0 +1,52 @@
+description = """
+An intact commit guard whose projection copy is missing from the hooks directory cannot
+run, which is a commit_guard warning that names the copy; --owner still passes on the
+intact pre-push guard."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[fixture.commits.hex]
+# An empty ZIP archive stands in for the projection.
+".github/relkit.pyz" = "504b0506000000000000000000000000000000000000"
+
+[fixture.git_dir."hooks/pre-push"]
+guard = "pre-push"
+executable = true
+
+[fixture.git_dir."hooks/commit-msg"]
+guard = "commit-msg"
+executable = true
+
+[run]
+args = ["audit", "--owner", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 0
+json = """
+{
+  "errors": [],
+  "warnings": [
+    {
+      "code": "commit_guard",
+      "message": "owner commit guard runs ${root}/.git/hooks/relkit-commit-guard.pyz, which is missing; run `relkit protect install`"
+    }
+  ]
+}
+"""

@@ -1,0 +1,36 @@
+#!/bin/sh
+# managed by release-kit: owner publication guard v1
+root=$(git rev-parse --show-toplevel) || exit 2
+relkit_python=
+for relkit_candidate in python python3 py; do
+  if command -v "$relkit_candidate" >/dev/null 2>&1 && "$relkit_candidate" -c "" >/dev/null 2>&1; then
+    relkit_python=$relkit_candidate
+    break
+  fi
+done
+if [ -z "$relkit_python" ]; then
+  echo "release-kit guard needs a working python, python3 or py on PATH" >&2
+  exit 2
+fi
+"$relkit_python" - "$root" <<'PY' || exit 2
+import hashlib
+import pathlib
+import sys
+
+root = pathlib.Path(sys.argv[1])
+expected = {'relkit.toml': '${sha256:relkit.toml}', '.github/relkit.pyz': '${sha256:.github/relkit.pyz}', '.betterleaks.toml': ''}
+for relative, digest in expected.items():
+    path = root / relative
+    try:
+        observed = hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        observed = ""
+    if observed != digest:
+        print(
+            f"release-kit guarded input changed: {relative}; "
+            "review it and run `relkit protect install`",
+            file=sys.stderr,
+        )
+        raise SystemExit(2)
+PY
+exec "$relkit_python" "$root/.github/relkit.pyz" audit --history --owner

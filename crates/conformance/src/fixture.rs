@@ -5,9 +5,10 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use crate::case::{ArchiveSeed, Fixture};
+use crate::case::{ArchiveSeed, Fixture, GitFile};
 use crate::matching;
 use crate::process;
+use crate::sha256;
 
 /// Variables passed through from the runner's environment, because a process cannot
 /// start or find its tools without them. Everything else is dropped, so nothing the
@@ -206,6 +207,16 @@ impl Scratch {
             self.git(&self.root, &arguments, None)?;
         }
         self.index_entries(&staged.index, &staged.gitlinks)?;
+        let git_dir = self.root.join(".git");
+        for (relative, file) in &fixture.git_dir {
+            let bytes = self
+                .git_file(file)
+                .map_err(|problem| format!("Git directory file {relative}: {problem}"))?;
+            write(&git_dir, relative, bytes)?;
+            if file.executable {
+                executable(&git_dir.join(relative))?;
+            }
+        }
         let worktree = &fixture.worktree;
         for relative in &worktree.skip_worktree {
             self.git(
@@ -242,6 +253,35 @@ impl Scratch {
             )?;
         }
         Ok(())
+    }
+
+    /// The bytes of one Git directory file, its placeholders expanded.
+    fn git_file(&self, file: &GitFile) -> Result<Vec<u8>, String> {
+        let text = match (&file.text, &file.guard, &file.hex) {
+            (Some(text), None, None) => text.clone(),
+            (None, Some(name), None) => {
+                let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("guards")
+                    .join(name);
+                std::fs::read_to_string(&path)
+                    .map_err(|error| format!("cannot read {}: {error}", path.display()))?
+            }
+            (None, None, Some(digits)) => return decode_hex(digits),
+            _ => return Err("name exactly one of text, guard and hex".to_owned()),
+        };
+        let mut resolve = |name: &str, argument: Option<&str>| match (name, argument) {
+            ("sha256", Some(relative)) => {
+                let path = self.root.join(relative);
+                let bytes = std::fs::read(&path)
+                    .map_err(|error| format!("cannot hash {}: {error}", path.display()))?;
+                Ok(Some(sha256::hex_digest(&bytes)))
+            }
+            _ => self
+                .expand_path(&format!("${{{name}}}"))
+                .map(Some)
+                .map_err(|_| format!("unknown placeholder ${{{name}}} in a Git directory file")),
+        };
+        matching::expand(&text, &mut resolve).map(String::into_bytes)
     }
 
     /// Write text and hexadecimal files and remove others, below the repository.
@@ -372,6 +412,19 @@ fn write(base: &Path, relative: &str, bytes: impl AsRef<[u8]>) -> Result<(), Str
     }
     std::fs::write(&path, bytes)
         .map_err(|error| format!("cannot write {}: {error}", path.display()))
+}
+
+/// Give `path` mode 0755, as an installed hook has; Windows has no such bit.
+fn executable(path: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+            .map_err(|error| format!("cannot make {} executable: {error}", path.display()))?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
 }
 
 /// Bytes from hexadecimal digits; whitespace between them is ignored.

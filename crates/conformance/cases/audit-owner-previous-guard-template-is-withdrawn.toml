@@ -1,0 +1,56 @@
+description = """
+Only the guard template `relkit protect install` writes now is an intact guard. A guard
+of the previous template, with the current pins, fails --owner as a drifted guard that is
+not an intact supported template, and names the fix. The reference still accepts it
+(DIFFERENCES.md, d7)."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[fixture.commits.hex]
+# An empty ZIP archive stands in for the projection.
+".github/relkit.pyz" = "504b0506000000000000000000000000000000000000"
+
+[fixture.git_dir."hooks/pre-push"]
+guard = "pre-push-v2"
+executable = true
+
+[fixture.git_dir."hooks/commit-msg"]
+guard = "commit-msg"
+executable = true
+
+[fixture.git_dir."hooks/relkit-commit-guard.pyz"]
+text = "a projection stand-in\n"
+
+[run]
+args = ["audit", "--owner", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "errors": [
+    {
+      "code": "check_failed",
+      "message": "owner pre-push guard has drifted: ${root}/.git/hooks/pre-push; pre-push hook ${root}/.git/hooks/pre-push is not an intact supported release-kit guard template; review it, then run `relkit protect install`; manual owner review is required"
+    }
+  ],
+  "warnings": []
+}
+"""

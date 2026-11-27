@@ -1,0 +1,72 @@
+description = """
+With core.hooksPath set, Git runs the hooks of that directory, not the guards in the
+repository's own hooks directory. A pre-push hook there without the compatible
+dispatcher marker would never run the intact guard: --owner fails and names the hook and
+the marker it lacks. No commit-msg dispatcher there is a commit_guard warning."""
+
+[fixture]
+config = [["core.hooksPath", "${root}/.git/dispatch"]]
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[fixture.commits.hex]
+# An empty ZIP archive stands in for the projection.
+".github/relkit.pyz" = "504b0506000000000000000000000000000000000000"
+
+[fixture.git_dir."hooks/pre-push"]
+guard = "pre-push"
+executable = true
+
+[fixture.git_dir."hooks/commit-msg"]
+guard = "commit-msg"
+executable = true
+
+[fixture.git_dir."hooks/relkit-commit-guard.pyz"]
+text = "a projection stand-in\n"
+
+[fixture.git_dir."dispatch/pre-push"]
+text = """
+#!/bin/sh
+exec lint-the-push "$@"
+"""
+executable = true
+
+[run]
+args = ["audit", "--owner", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+stderr = ["effective pre-push hook is not a compatible repository dispatcher"]
+json = """
+{
+  "errors": [
+    {
+      "code": "check_failed",
+      "message": "effective pre-push hook is not a compatible repository dispatcher: ${root}/.git/dispatch/pre-push; expected `# git-common-dir-hook-dispatcher: pre-push v1`"
+    }
+  ],
+  "warnings": [
+    {
+      "code": "commit_guard",
+      "message": "compatible commit-msg dispatcher is not installed at ${root}/.git/dispatch/commit-msg; install an executable dispatcher containing `# git-common-dir-hook-dispatcher: commit-msg v1`; Git may never run the commit guard at ${root}/.git/hooks/commit-msg"
+    }
+  ]
+}
+"""

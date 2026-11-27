@@ -1,0 +1,59 @@
+description = """
+A pre-push guard whose bytes are not UTF-8 is not an intact guard template: --owner
+fails with the drifted-guard message and exit 1, as for any other changed guard. The
+reference ends with an internal error instead (DIFFERENCES.md, d8)."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[fixture.commits.hex]
+# An empty ZIP archive stands in for the projection.
+".github/relkit.pyz" = "504b0506000000000000000000000000000000000000"
+
+# "#!/bin/sh", the guard's marker line, then the byte 0xff, which is not UTF-8.
+[fixture.git_dir."hooks/pre-push"]
+hex = """
+23212f62696e2f73680a23206d616e616765642062792072656c656173652d6b69743a206f776e657220
+7075626c69636174696f6e2067756172642076310aff0a
+"""
+executable = true
+
+[fixture.git_dir."hooks/commit-msg"]
+guard = "commit-msg"
+executable = true
+
+[fixture.git_dir."hooks/relkit-commit-guard.pyz"]
+text = "a projection stand-in\n"
+
+[run]
+args = ["audit", "--owner", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "errors": [
+    {
+      "code": "check_failed",
+      "message": "owner pre-push guard has drifted: ${root}/.git/hooks/pre-push; pre-push hook ${root}/.git/hooks/pre-push is not an intact supported release-kit guard template; review it, then run `relkit protect install`; manual owner review is required"
+    }
+  ],
+  "warnings": []
+}
+"""

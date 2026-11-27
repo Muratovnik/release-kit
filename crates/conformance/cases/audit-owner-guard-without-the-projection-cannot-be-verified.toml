@@ -1,0 +1,58 @@
+description = """
+The pre-push guard pins the projection .github/relkit.pyz, which is not optional. With
+the projection gone the installed guard cannot be verified: --owner fails and names the
+missing input and the setting to change."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[fixture.commits.hex]
+# An empty ZIP archive stands in for the projection.
+".github/relkit.pyz" = "504b0506000000000000000000000000000000000000"
+
+[fixture.git_dir."hooks/pre-push"]
+guard = "pre-push"
+executable = true
+
+[fixture.git_dir."hooks/commit-msg"]
+guard = "commit-msg"
+executable = true
+
+[fixture.git_dir."hooks/relkit-commit-guard.pyz"]
+text = "a projection stand-in\n"
+
+[fixture.worktree]
+remove = [".github/relkit.pyz"]
+
+[run]
+args = ["audit", "--owner", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "errors": [
+    {
+      "code": "check_failed",
+      "message": "owner pre-push guard cannot be verified: guarded publication input is unavailable: ${root}/.github/relkit.pyz; create it or change the relkit.toml setting that names .github/relkit.pyz"
+    }
+  ],
+  "warnings": []
+}
+"""

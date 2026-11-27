@@ -16,6 +16,16 @@
 # The owner's guard checks
 "audit-owner-flag-requires-the-guard" = "the owner's guard checks (--owner, --sandbox)"
 "audit-owner-flag-follows-the-sibling-policy" = "the owner's guard checks (--owner, --sandbox)"
+"audit-owner-commit-guard-copy-too-old-is-a-warning" = "the owner's guard checks (--owner, --sandbox)"
+"audit-owner-commit-guard-without-its-copy-is-a-warning" = "the owner's guard checks (--owner, --sandbox)"
+"audit-owner-compatible-dispatcher-reaches-the-guard" = "the owner's guard checks (--owner, --sandbox)"
+"audit-owner-dispatcher-that-does-not-reach-the-guard-fails" = "the owner's guard checks (--owner, --sandbox)"
+"audit-owner-drifted-commit-guard-is-a-warning" = "the owner's guard checks (--owner, --sandbox)"
+"audit-owner-guard-names-each-changed-input" = "the owner's guard checks (--owner, --sandbox)"
+"audit-owner-guard-not-utf8-is-drifted" = "the owner's guard checks (--owner, --sandbox)"
+"audit-owner-guard-without-the-projection-cannot-be-verified" = "the owner's guard checks (--owner, --sandbox)"
+"audit-owner-intact-guard-passes" = "the owner's guard checks (--owner, --sandbox)"
+"audit-owner-previous-guard-template-is-withdrawn" = "the owner's guard checks (--owner, --sandbox)"
 
 # The push audit
 "push-stdin-judges-only-the-pushed-range" = "the push audit (--push)"

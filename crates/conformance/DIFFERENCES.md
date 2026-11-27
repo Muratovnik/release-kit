@@ -116,3 +116,37 @@ is code to carry and test for no one; a key that is silently ignored would let a
 adopter trust a setting that does nothing, so it is refused by name instead.
 
 Approved by the maintainer on 2026-11-26.
+
+## <a id="d7"></a>D7. Older pre-push guard templates
+
+**What differs.** `relkit audit --owner` recognises only the pre-push guard template
+the reference's `relkit protect install` writes now, which runs `audit --push`. The
+reference also accepts an intact guard of either older template, which ran
+`audit --history --owner`, with or without probing for an interpreter. For such a guard
+the Rust audit fails with exit 1 and the `check_failed` error `owner pre-push guard has
+drifted: <hook>; pre-push hook <hook> is not an intact supported release-kit guard
+template; review it, then run `relkit protect install`; manual owner review is
+required`, as for any guard it does not recognise
+(`audit-owner-previous-guard-template-is-withdrawn`). Running `relkit protect install`
+writes the current template.
+
+**Why.** Every installed guard uses the current template, and the port plan the
+maintainer adopted on 2026-11-26 withdraws the older ones: recognising them would be
+code to carry and test for no installed guard.
+
+Approved by the maintainer on 2026-11-26.
+
+## <a id="d8"></a>D8. A hook that is not UTF-8
+
+**What differs.** A pre-push guard whose bytes are not UTF-8 is a guard that has
+drifted: `relkit audit --owner` fails with exit 1 and the same `check_failed` error as
+for a guard it does not recognise (`audit-owner-guard-not-utf8-is-drifted`). A
+`core.hooksPath` dispatcher that is not UTF-8 is read with each invalid byte replaced, as
+the reference already reads a commit-msg hook, and is judged by its marker line. The
+reference stops on either with an `internal_error` and exit 2, naming the codec.
+
+**Why.** A hook that is not text is a changed hook, and the owner needs the guard
+message that says how to review and reinstall it, not a decoding error that names
+neither the hook nor the fix.
+
+Made under the maintainer's direction of 2026-11-26 to improve the tool for its purpose.

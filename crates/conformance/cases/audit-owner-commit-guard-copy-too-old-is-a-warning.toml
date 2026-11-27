@@ -1,0 +1,71 @@
+description = """
+The commit guard runs its projection copy. A copy that is a release-kit zipapp older than
+0.34.0, which added `audit --commit`, would refuse every commit with a usage error: a
+commit_guard warning names its version. The copy below is a minimal release-kit 0.33.0
+zipapp written by Python's zipfile; a copy that is not a release-kit zipapp is not judged
+(audit-owner-intact-guard-passes)."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[fixture.commits.hex]
+# An empty ZIP archive stands in for the projection.
+".github/relkit.pyz" = "504b0506000000000000000000000000000000000000"
+
+[fixture.git_dir."hooks/pre-push"]
+guard = "pre-push"
+executable = true
+
+[fixture.git_dir."hooks/commit-msg"]
+guard = "commit-msg"
+executable = true
+
+# __main__.py (the release-kit entry point), releasekit/__init__.py declaring
+# __version__ = "0.33.0" and an empty releasekit/cli.py, stored.
+[fixture.git_dir."hooks/relkit-commit-guard.pyz"]
+hex = """
+504b03041400000000000000215cd6b8a4af39000000390000000b0000005f5f6d61696e5f5f2e7079
+66726f6d2072656c656173656b69742e636c6920696d706f7274206d61696e0a72616973652053797374
+656d45786974286d61696e2829290a504b03041400000000000000215c1119555a170000001700000016
+00000072656c656173656b69742f5f5f696e69745f5f2e70795f5f76657273696f6e5f5f203d2022302e
+33332e30220a504b03041400000000000000215c0000000000000000000000001100000072656c656173
+656b69742f636c692e7079504b010214001400000000000000215cd6b8a4af39000000390000000b0000
+0000000000000000008001000000005f5f6d61696e5f5f2e7079504b010214001400000000000000215c
+1119555a170000001700000016000000000000000000000080016200000072656c656173656b69742f5f
+5f696e69745f5f2e7079504b010214001400000000000000215c00000000000000000000000011000000
+00000000000000008001ad00000072656c656173656b69742f636c692e7079504b0506000000000300030
+0bc000000dc0000000000
+"""
+
+[run]
+args = ["audit", "--owner", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 0
+json = """
+{
+  "errors": [],
+  "warnings": [
+    {
+      "code": "commit_guard",
+      "message": "owner commit guard runs release-kit 0.33.0, which has no `audit --commit`; run `relkit protect install`"
+    }
+  ]
+}
+"""
