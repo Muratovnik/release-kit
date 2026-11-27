@@ -1,7 +1,9 @@
-//! One inventory of the worktree, taken once per run: what Git lists, what its index
-//! holds and which of it the next `git add -A` would publish.
+//! One inventory of what an audit publishes, taken once per run: what Git lists, what
+//! its index holds and which of it the next `git add -A` would publish, or, in the
+//! index scope, what the index alone holds.
 //!
-//! The three listings run at the same time. Paths stay the bytes Git printed, and are
+//! The three listings of the worktree run at the same time; the index takes one. Paths
+//! stay the bytes Git printed, and are
 //! ordered as the reference orders them: by code point, with each byte that is not
 //! UTF-8 counted as the lone surrogate Python's `surrogateescape` decodes it to.
 
@@ -120,9 +122,31 @@ impl IndexEntry {
     }
 }
 
-/// What a worktree audit reads from Git about the worktree.
+/// What an audit publishes: the next `git add -A` of the worktree, or the next commit,
+/// which is what the index holds.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    #[default]
+    Worktree,
+    Index,
+}
+
+impl Scope {
+    /// `data.scope`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Scope::Worktree => "worktree",
+            Scope::Index => "staged",
+        }
+    }
+}
+
+/// What an audit reads from Git about what it publishes.
 #[derive(Debug, Default)]
 pub struct Inventory {
+    /// Whether the paths are published from the worktree or from the index. In the
+    /// index scope every path is read from the index, and the worktree is not looked at.
+    pub scope: Scope,
     /// Tracked paths and untracked ones Git does not ignore, in the reference's order;
     /// a path the index holds at several stages is listed once per stage.
     pub listed: Vec<GitPath>,
@@ -130,8 +154,9 @@ pub struct Inventory {
     pub index: Vec<IndexEntry>,
     /// Paths marked skip-worktree: absent from the worktree by design.
     pub skipped: HashSet<GitPath>,
-    /// The listed paths present after the next `git add -A`: files, symlinks,
-    /// skip-worktree paths and gitlink directories, never a path below a symlink.
+    /// The listed paths the audit publishes. In the worktree scope, those present after
+    /// the next `git add -A`: files, symlinks, skip-worktree paths and gitlink
+    /// directories, never a path below a symlink; in the index scope, every listed path.
     pub worktree: Vec<GitPath>,
 }
 
@@ -173,6 +198,7 @@ impl Inventory {
             )
         });
         let mut inventory = Inventory {
+            scope: Scope::Worktree,
             listed: records(&listed?).map(GitPath::new).collect(),
             index: records(&staged?).filter_map(index_entry).collect(),
             skipped: records(&tagged?)
@@ -184,6 +210,28 @@ impl Inventory {
         inventory.listed.sort();
         inventory.worktree = inventory.present(root)?;
         Ok(inventory)
+    }
+
+    /// Take the inventory of the index at `root`, which the next commit publishes: every
+    /// indexed path, once per stage, from one listing. Untracked files are not in it,
+    /// and what the worktree holds at a path does not matter.
+    pub fn take_index(root: &Path, cancel: &Cancel) -> Result<Inventory, Fault> {
+        let output = git::run(root, &["ls-files", "-s", "-z"], None, cancel)?;
+        if !output.success() {
+            return Err(Fault::Failed(
+                output.message("git ls-files mode inventory failed"),
+            ));
+        }
+        let index: Vec<IndexEntry> = records(&output.stdout).filter_map(index_entry).collect();
+        let mut listed: Vec<GitPath> = index.iter().map(|entry| entry.path.clone()).collect();
+        listed.sort();
+        Ok(Inventory {
+            scope: Scope::Index,
+            worktree: listed.clone(),
+            listed,
+            index,
+            skipped: HashSet::new(),
+        })
     }
 
     /// Each indexed path's mode; for a path at several stages, the last one listed.
@@ -444,6 +492,55 @@ mod tests {
             inventory.modes().get(&path(b"tracked.txt")),
             Some(&"100644")
         );
+    }
+
+    #[test]
+    fn the_index_scope_is_what_the_index_holds_each_stage_once() {
+        let directory = tempfile::tempdir().expect("directory");
+        let root = directory.path();
+        git(root, &["init", "-q"]);
+        write(root, "tracked.txt", "a\n");
+        write(root, "deleted.txt", "b\n");
+        write(root, "conflict.txt", "c\n");
+        git(root, &["add", "-A"]);
+        std::fs::remove_file(root.join("deleted.txt")).expect("delete");
+        write(root, "untracked.txt", "d\n");
+        let output = git::run(
+            root,
+            &["hash-object", "-w", "conflict.txt"],
+            None,
+            &Cancel::new(),
+        )
+        .expect("hash");
+        let blob = String::from_utf8(output.stdout).expect("object");
+        let blob = blob.trim();
+        let stages: String = (1..=3)
+            .map(|stage| format!("100644 {blob} {stage}\tconflict.txt\n"))
+            .collect();
+        let entries = format!("0 {}\tconflict.txt\n{stages}", "0".repeat(40));
+        let output = git::run(
+            root,
+            &["update-index", "--index-info"],
+            Some(entries.into_bytes()),
+            &Cancel::new(),
+        )
+        .expect("git");
+        assert!(output.success(), "{}", output.message("unmerge failed"));
+
+        let inventory = Inventory::take_index(root, &Cancel::new()).expect("inventory");
+        assert_eq!(inventory.scope, Scope::Index);
+        // The deleted file is still published; the untracked one is not.
+        let expected = [
+            "conflict.txt",
+            "conflict.txt",
+            "conflict.txt",
+            "deleted.txt",
+            "tracked.txt",
+        ];
+        assert_eq!(names(&inventory.listed), expected);
+        assert_eq!(names(&inventory.worktree), expected);
+        assert_eq!(inventory.index.len(), 5);
+        assert!(inventory.skipped.is_empty());
     }
 
     #[cfg(unix)]

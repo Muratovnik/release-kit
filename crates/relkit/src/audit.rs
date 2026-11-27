@@ -1,6 +1,6 @@
-//! The publication audit of the worktree: one inventory, the policy scan on its own
-//! thread beside the engines, every stage timed, and the verdict as the reference
-//! reports it.
+//! The publication audit of the worktree or the index: one inventory, the policy scan
+//! on its own thread beside the engines, every stage timed, and the verdict as the
+//! reference reports it.
 //!
 //! The engines run on the calling thread, one after the other, over one snapshot, which
 //! is removed as soon as they are done. The policy scan is a seam: [`PolicyScan`] is
@@ -17,7 +17,7 @@ use crate::engines::provision::{self, Provisioning};
 use crate::engines::run::{self, BETTERLEAKS_FINDINGS_EXIT, Context, LYCHEE_FINDINGS_EXIT};
 use crate::engines::snapshot;
 use crate::fault::Fault;
-use crate::inventory::Inventory;
+use crate::inventory::{Inventory, Scope};
 use crate::output::{Report, StageLog, timing_data, timing_line};
 use crate::process::{Cancel, Sink};
 use crate::storage::Workspace;
@@ -98,10 +98,12 @@ impl Console {
     }
 }
 
-/// A worktree audit to run.
+/// A worktree or index audit to run.
 pub struct Worktree<'a> {
     /// The repository, resolved.
     pub root: &'a Path,
+    /// What is audited: the worktree, or the index the next commit publishes.
+    pub scope: Scope,
     /// The project's Betterleaks policy, relative to the root.
     pub betterleaks_config: &'a str,
     /// Whether an owner policy applies, which the passing line names.
@@ -124,10 +126,10 @@ pub enum Verdict {
     Interrupted,
 }
 
-/// What the worktree audit reports before its policy loads (`publication._run`): its
-/// scope, and engines that have not run, which a refusal of the policy carries too.
-pub fn begin(report: &mut Report) {
-    report.data.insert("scope".into(), "worktree".into());
+/// What the audit reports before its policy loads (`publication._run`): its scope, and
+/// engines that have not run, which a refusal of the policy carries too.
+pub fn begin(report: &mut Report, scope: Scope) {
+    report.data.insert("scope".into(), scope.name().into());
     report.data.insert(
         "engines".into(),
         Value::Object(Map::from_iter([
@@ -185,13 +187,17 @@ fn run_logged(
     report: &mut Report,
     log: &StageLog,
 ) -> Verdict {
-    begin(report);
+    begin(report, audit.scope);
     let refuse = |report: &mut Report, code: &str, fault: &Fault| {
         report.error(code, fault.to_string());
         eprintln!("relkit audit: {fault}");
         Verdict::Exit(2)
     };
-    let inventory = match Inventory::take(audit.root, audit.cancel) {
+    let taken = match audit.scope {
+        Scope::Worktree => Inventory::take(audit.root, audit.cancel),
+        Scope::Index => Inventory::take_index(audit.root, audit.cancel),
+    };
+    let inventory = match taken {
         Ok(inventory) => inventory,
         Err(Fault::Interrupted) => return Verdict::Interrupted,
         Err(fault) => return refuse(report, "check_error", &fault),
@@ -302,11 +308,15 @@ fn run_engines(
         provision::prepare(root, audit.engines, cancel)
     })?;
     let snapshot = log.stage("snapshot", |_| {
-        let workspace = workspace.insert(Workspace::create(root, "worktree-", cancel)?);
+        let prefix = match inventory.scope {
+            Scope::Worktree => "worktree-",
+            Scope::Index => "index-",
+        };
+        let workspace = workspace.insert(Workspace::create(root, prefix, cancel)?);
         let snapshot = workspace.child("source")?;
         std::fs::create_dir(&snapshot)
             .map_err(|error| Fault::Failed(format!("{}: {error}", snapshot.display())))?;
-        snapshot::materialize_worktree(root, &snapshot, inventory, cancel)?;
+        snapshot::materialize(root, &snapshot, inventory, cancel)?;
         workspace.remember_written(&snapshot)?;
         Ok::<_, Fault>(snapshot)
     })?;
@@ -321,6 +331,7 @@ fn run_engines(
         let code = run::betterleaks(
             &executables.betterleaks,
             audit.betterleaks_config,
+            inventory.scope,
             &mut context,
         )?;
         if code != 0 && code != BETTERLEAKS_FINDINGS_EXIT {
@@ -431,6 +442,7 @@ mod tests {
         let cancel = Cancel::new();
         let worktree = Worktree {
             root: &fixture.root,
+            scope: Scope::Worktree,
             betterleaks_config: ".betterleaks.toml",
             owner_policy: false,
             strict,

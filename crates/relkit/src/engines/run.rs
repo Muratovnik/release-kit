@@ -3,12 +3,12 @@
 //! directory of its own inside the run's workspace and one stable command.
 
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
 use crate::fault::Fault;
-use crate::inventory::GitPath;
+use crate::inventory::{GitPath, Scope};
 use crate::process::{self, Cancel, Options, RunError, Sink};
 use crate::storage::{self, Workspace};
 
@@ -36,13 +36,30 @@ pub struct Context<'a> {
     pub cancel: &'a Cancel,
 }
 
-/// Scan the snapshot with Betterleaks under the project's policy `config`, or the
-/// engine's default rules when the project has none. Returns the engine's exit code.
-pub fn betterleaks(executable: &Path, config: &str, context: &mut Context) -> Result<i64, Fault> {
+/// Scan with Betterleaks under the project's policy `config`, or the engine's default
+/// rules when the project has none. Returns the engine's exit code.
+///
+/// The worktree scope scans the snapshot as a directory, under the worktree's policy.
+/// The index scope scans what the next commit adds, in the engine's pre-commit mode
+/// over the staged change, under the policy the index holds: the engine runs in the
+/// index's snapshot, so the files that policy names relatively are the index's too.
+pub fn betterleaks(
+    executable: &Path,
+    config: &str,
+    scope: Scope,
+    context: &mut Context,
+) -> Result<i64, Fault> {
     let environment = git_environment(context.root)?;
-    let project_policy = config
+    let policy_root = match scope {
+        Scope::Worktree => context.root,
+        Scope::Index => context.snapshot,
+    };
+    let mut project_policy = config
         .split('/')
-        .fold(context.root.to_path_buf(), |path, part| path.join(part));
+        .fold(policy_root.to_path_buf(), |path, part| path.join(part));
+    if scope == Scope::Index {
+        project_policy = storage::inside(context.snapshot, &project_policy)?;
+    }
     let policy = if std::fs::symlink_metadata(&project_policy).is_ok() {
         project_policy
     } else {
@@ -63,11 +80,23 @@ pub fn betterleaks(executable: &Path, config: &str, context: &mut Context) -> Re
         ])
         .arg(BETTERLEAKS_FINDINGS_EXIT.to_string())
         .arg("--config")
-        .arg(&policy)
-        .arg("dir")
-        .arg(context.snapshot)
-        .current_dir(context.root)
-        .envs(environment);
+        .arg(&policy);
+    match scope {
+        Scope::Worktree => {
+            command
+                .arg("dir")
+                .arg(context.snapshot)
+                .current_dir(context.root);
+        }
+        Scope::Index => {
+            command
+                .arg("git")
+                .arg(canonical(context.root))
+                .args(["--pre-commit", "--staged"])
+                .current_dir(context.snapshot);
+        }
+    }
+    command.envs(environment);
     let deadline = Instant::now() + TIMEOUT;
     run_owned(
         context,
@@ -90,7 +119,7 @@ fn git_environment(root: &Path) -> Result<Vec<(String, OsString)>, Fault> {
     if count < 0 {
         return Err(Fault::failed("GIT_CONFIG_COUNT must not be negative"));
     }
-    let safe = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let safe = canonical(root);
     Ok(vec![
         ("GIT_NO_REPLACE_OBJECTS".to_owned(), OsString::from("1")),
         (
@@ -100,6 +129,12 @@ fn git_environment(root: &Path) -> Result<Vec<(String, OsString)>, Fault> {
         (format!("GIT_CONFIG_KEY_{count}"), "safe.directory".into()),
         (format!("GIT_CONFIG_VALUE_{count}"), safe.into_os_string()),
     ])
+}
+
+/// The audited root resolved, as the Git the engine runs names it; as given when it
+/// cannot be resolved.
+fn canonical(root: &Path) -> PathBuf {
+    dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf())
 }
 
 /// Check the Markdown files of the snapshot for broken local links with Lychee,

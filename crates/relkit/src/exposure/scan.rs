@@ -1,9 +1,11 @@
-//! The policy scan of the worktree (`audit.scan`): every inventoried file judged by the
-//! path and content rules, the files in parallel and the report in inventory order.
+//! The policy scan of the worktree or the index (`audit.scan`): every inventoried file
+//! judged by the path and content rules, the files in parallel and the report in
+//! inventory order. Only where the bytes come from differs between the two scopes.
 //!
-//! A path `exclude` names meets only the owner's checks. A skip-worktree path is judged
-//! by its indexed bytes, read before the worktree's files with one Git process per
-//! bounded piece; a submodule is reported without being read.
+//! A path `exclude` names meets only the owner's checks. A path of the index scope, and
+//! a skip-worktree path, is judged by its indexed bytes, read before the worktree's
+//! files with one Git process per bounded piece; a submodule is reported without being
+//! read.
 //!
 //! The worktree's files are judged on the rayon pool, the largest first, so the longest
 //! one does not start last. Each file is read and decoded once, and a budget of bytes
@@ -29,7 +31,7 @@ use super::{EXTERNAL_REPOSITORY, OWNER_PRIVACY_KINDS, hosted_ci};
 use crate::audit::{PolicyOutcome, PolicyScan};
 use crate::config::Exposure;
 use crate::fault::Fault;
-use crate::inventory::{GitPath, Inventory};
+use crate::inventory::{GitPath, Inventory, Scope};
 use crate::owner::{OwnerRules, Policy};
 use crate::process::Cancel;
 use crate::rules::{self, PathOptions, PrivatePattern, TextOptions};
@@ -119,8 +121,9 @@ impl Report {
 enum Source {
     /// The worktree: a file's content, or the target a symbolic link records.
     Worktree,
-    /// The index: a skip-worktree path, published from the index whatever the worktree
-    /// holds. `symlink` is whether the index records a symbolic link.
+    /// The index: every path of the index scope, and a skip-worktree path, published
+    /// from the index whatever the worktree holds. `symlink` is whether the index
+    /// records a symbolic link.
     Index { symlink: bool },
     /// A submodule: another repository's commit, which this audit does not read.
     Gitlink,
@@ -227,8 +230,7 @@ impl<'p> ExposureScan<'p> {
         }
     }
 
-    /// Where each path present in the worktree is read from, and whether it is
-    /// excluded.
+    /// Where each path the audit publishes is read from, and whether it is excluded.
     fn plans<'i>(&self, root: &Path, inventory: &'i Inventory) -> Vec<Plan<'i>> {
         let modes = inventory.modes();
         let tracked: HashSet<&GitPath> = inventory.index.iter().map(|entry| &entry.path).collect();
@@ -240,7 +242,8 @@ impl<'p> ExposureScan<'p> {
                 // byte replaced.
                 let path = relative.lossy().into_owned();
                 let mode = modes.get(relative).copied();
-                let from_index = inventory.skipped.contains(relative);
+                let from_index =
+                    inventory.scope == Scope::Index || inventory.skipped.contains(relative);
                 let gitlink = mode == Some("160000")
                     && (from_index
                         || std::fs::metadata(relative.under(root))

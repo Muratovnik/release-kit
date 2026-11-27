@@ -259,6 +259,28 @@ pub fn load(root: &Path) -> Result<Config> {
     parse(root, &text)
 }
 
+/// Read and validate `root`'s relkit.toml from the Git index, as the next commit
+/// publishes it: its blob's bytes, decoded as UTF-8 and nothing else. An index that
+/// holds no merged relkit.toml, or a root Git cannot read, has none to publish.
+pub fn load_index(root: &Path) -> Result<Config> {
+    let path = format!(":{CONFIG_NAME}");
+    let output = crate::git::run(
+        root,
+        &["cat-file", "blob", &path],
+        None,
+        &crate::process::Cancel::new(),
+    )
+    .map_err(|fault| ConfigError::new(format!("{CONFIG_NAME} could not be read: {fault}")))?;
+    if !output.success() {
+        return Err(ConfigError::new(format!(
+            "{CONFIG_NAME} could not be read from the Git index"
+        )));
+    }
+    let text = decode_utf8(&output.stdout)
+        .map_err(|error| ConfigError::new(format!("{CONFIG_NAME} could not be read: {error}")))?;
+    parse(root, text)
+}
+
 /// Validate the text of a relkit.toml read from `root`, from the worktree or the index.
 pub fn parse(root: &Path, text: &str) -> Result<Config> {
     let raw = parse_toml(text)
@@ -811,13 +833,18 @@ pub(crate) fn parse_toml(text: &str) -> std::result::Result<Table, String> {
 /// Decode UTF-8 as Python's `read_text(encoding="utf-8")` does: strictly, with
 /// universal newlines (CRLF and a lone CR read as LF).
 pub(crate) fn read_utf8(bytes: &[u8]) -> std::result::Result<String, String> {
-    let text = std::str::from_utf8(bytes)
-        .map_err(|error| format!("the file is not valid UTF-8 (byte {})", error.valid_up_to()))?;
+    let text = decode_utf8(bytes)?;
     Ok(if text.contains('\r') {
         text.replace("\r\n", "\n").replace('\r', "\n")
     } else {
         text.to_owned()
     })
+}
+
+/// Decode UTF-8 strictly, as Python's `bytes.decode("utf-8")` does, newlines as they are.
+fn decode_utf8(bytes: &[u8]) -> std::result::Result<&str, String> {
+    std::str::from_utf8(bytes)
+        .map_err(|error| format!("the file is not valid UTF-8 (byte {})", error.valid_up_to()))
 }
 
 #[cfg(test)]

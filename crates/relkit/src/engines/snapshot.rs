@@ -1,13 +1,13 @@
-//! The snapshot the engines scan: the tree the next `git add -A` would publish, copied
-//! into the run's workspace, so an engine never reads `.git`, caches, dependencies or
-//! ignored private mounts.
+//! The snapshot the engines scan: the tree the next `git add -A` would publish, or the
+//! index the next commit would, copied into the run's workspace, so an engine never
+//! reads `.git`, caches, dependencies or ignored private mounts.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::fault::Fault;
 use crate::git;
-use crate::inventory::{GitPath, Inventory, below_symlink};
+use crate::inventory::{GitPath, Inventory, Scope, below_symlink};
 use crate::process::Cancel;
 use crate::storage::{self, Entry};
 
@@ -24,6 +24,20 @@ pub fn markdown_paths(inventory: &Inventory) -> Vec<&GitPath> {
             MARKDOWN_SUFFIXES.contains(&suffix.as_str())
         })
         .collect()
+}
+
+/// Build in `destination` what the inventory's scope publishes: the next-add boundary
+/// of the worktree, or an export of the index.
+pub fn materialize(
+    root: &Path,
+    destination: &Path,
+    inventory: &Inventory,
+    cancel: &Cancel,
+) -> Result<(), Fault> {
+    match inventory.scope {
+        Scope::Worktree => materialize_worktree(root, destination, inventory, cancel),
+        Scope::Index => checkout_index(root, destination, inventory, None, cancel),
+    }
 }
 
 /// Build the next-add boundary in `destination`: each worktree path as the worktree has
@@ -50,7 +64,7 @@ pub fn materialize_worktree(
         .filter(|path| inventory.skipped.contains(*path))
         .collect();
     if !from_index.is_empty() {
-        checkout_index(root, destination, inventory, &from_index, cancel)?;
+        checkout_index(root, destination, inventory, Some(&from_index), cancel)?;
     }
     let modes = inventory.modes();
     let mut parents: HashSet<PathBuf> = HashSet::from([destination.to_path_buf()]);
@@ -134,14 +148,16 @@ fn clear_snapshot_path(snapshot: &Path, destination: &Path) -> Result<(), Fault>
     Ok(())
 }
 
-/// Write the indexed bytes of the paths in `only` into `destination`, read as Git's
-/// blobs: no smudge filter or line-ending conversion runs, and no external content is
-/// fetched.
+/// Write the indexed bytes of the paths in `only`, or of every indexed path, into
+/// `destination`, read as Git's blobs: no smudge filter or line-ending conversion runs,
+/// and no external content, such as a Git LFS object, is fetched. A symlink is written
+/// as the target it records and a gitlink as an empty directory. An unmerged index is
+/// refused: it holds no one version to publish.
 fn checkout_index(
     root: &Path,
     destination: &Path,
     inventory: &Inventory,
-    only: &HashSet<&GitPath>,
+    only: Option<&HashSet<&GitPath>>,
     cancel: &Cancel,
 ) -> Result<(), Fault> {
     let mut order: Vec<String> = Vec::new();
@@ -156,7 +172,7 @@ fn checkout_index(
         if stage != "0" {
             return Err(Fault::failed("cannot scan an unmerged index"));
         }
-        if !only.contains(&entry.path) {
+        if only.is_some_and(|only| !only.contains(&entry.path)) {
             continue;
         }
         match mode.as_str() {

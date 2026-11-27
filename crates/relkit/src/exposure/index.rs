@@ -1,6 +1,7 @@
-//! The indexed bytes of the paths the worktree audit reads from the index
-//! (`audit._IndexPayloads`): skip-worktree paths, absent from the worktree by design and
-//! published from the index.
+//! The indexed bytes of the paths an audit reads from the index
+//! (`audit._IndexPayloads`): every path of the index audit, and the skip-worktree paths
+//! of the worktree audit, absent from the worktree by design and published from the
+//! index.
 //!
 //! The objects come from `git cat-file --batch` in pieces bounded by bytes, so memory
 //! stays bounded however much the index holds; a scan with few such paths reads them all

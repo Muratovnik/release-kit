@@ -14,12 +14,14 @@ use clap::{ArgGroup, Args, CommandFactory, Parser, Subcommand};
 use serde_json::{Map, Value};
 
 use crate::audit::{Console, Verdict};
+use crate::config::{self, Config};
 use crate::engines;
 use crate::engines::provision::Provisioning;
 use crate::exposure::commit::{self, CommitAudit};
 use crate::exposure::scan::ExposureScan;
 use crate::fault::Fault;
 use crate::guard;
+use crate::inventory::Scope;
 use crate::output::{Report, VERSION, dumps};
 use crate::owner;
 use crate::process;
@@ -275,9 +277,19 @@ fn judge(audit: &Audit, json: bool, report: &mut Report) -> Result<u8, (&'static
     if !worktree_scope(audit) {
         return Err(refusal(audit).expect("a scope other than the worktree is not carried yet"));
     }
-    crate::audit::begin(report);
+    let scope = if audit.staged {
+        Scope::Index
+    } else {
+        Scope::Worktree
+    };
+    crate::audit::begin(report, scope);
     // Both policies load before anything is judged: an invalid one refuses the audit.
-    let policy = owner::load_policy(&audit.root, audit.owner)
+    // The index audit reads relkit.toml from the index.
+    let load = match scope {
+        Scope::Worktree => owner::load_policy,
+        Scope::Index => owner::load_index_policy,
+    };
+    let policy = load(&audit.root, audit.owner)
         .map_err(|error| ("configuration_error", error.to_string()))?;
     if let Some(refused) = refusal(audit) {
         return Err(refused);
@@ -285,11 +297,12 @@ fn judge(audit: &Audit, json: bool, report: &mut Report) -> Result<u8, (&'static
     let root = &policy.config.root;
     let worktree = crate::audit::Worktree {
         root,
+        scope,
         betterleaks_config: &policy.config.exposure.betterleaks_config,
         owner_policy: policy.owner.is_some(),
         strict: audit.strict,
         // The owner's guards are this workstation's set-up, which only --owner asks about.
-        guards: guard::check(root, &policy.config, audit.owner, audit.sandbox),
+        guards: guards(root, scope, &policy.config, audit),
         engines: &Provisioning::from_env(!audit.no_download),
         console: Console { json },
         cancel: process::interrupts(),
@@ -300,6 +313,25 @@ fn judge(audit: &Audit, json: bool, report: &mut Report) -> Result<u8, (&'static
         json,
         report,
     ))
+}
+
+/// The owner's guard checks these arguments ask for. The guards protect what is
+/// published from the worktree, so the index audit checks them, as the reference
+/// does, against the worktree's relkit.toml; the index's stands in when the worktree's
+/// does not load.
+fn guards(root: &Path, scope: Scope, config: &Config, audit: &Audit) -> guard::Checked {
+    let worktree;
+    let config = match scope {
+        Scope::Index if audit.owner && !audit.sandbox => match config::load(root) {
+            Ok(loaded) => {
+                worktree = loaded;
+                &worktree
+            }
+            Err(_) => config,
+        },
+        _ => config,
+    };
+    guard::check(root, config, audit.owner, audit.sandbox)
 }
 
 /// The exit code of an audit that ran; an interrupted one is reported here.
@@ -354,10 +386,11 @@ fn commit_scope(
     Some(Ok(exit_code(commit::run(&run, report), json, report)))
 }
 
-/// Whether these arguments ask for the audit of the worktree, which reads relkit.toml
-/// from the worktree; the other scopes read their policy their own way.
+/// Whether these arguments ask for the audit of the worktree or of the index, which
+/// read relkit.toml from what they audit; the other scopes read their policy their own
+/// way.
 fn worktree_scope(audit: &Audit) -> bool {
-    !(audit.require_overlay || audit.staged || audit.commit || audit.push || audit.history)
+    !(audit.require_overlay || audit.commit || audit.push || audit.history)
         && audit.message.is_empty()
         && audit.remote.is_empty()
 }
@@ -374,7 +407,6 @@ fn refusal(audit: &Audit) -> Option<(&'static str, String)> {
         ));
     }
     let modes = [
-        (audit.staged, "--staged", "the index audit"),
         (audit.push, "--push", "the push audit"),
         (!audit.remote.is_empty(), "--remote", "the push audit"),
         (audit.history, "--history", "the history audit"),
@@ -506,7 +538,6 @@ mod tests {
     #[test]
     fn a_mode_not_carried_yet_is_refused_and_never_runs_another_mode() {
         for (flag, value, mode) in [
-            ("--staged", None, "the index audit"),
             ("--push", None, "the push audit"),
             ("--remote", Some("origin"), "the push audit"),
             ("--history", None, "the history audit"),
@@ -523,12 +554,14 @@ mod tests {
         assert_eq!(code, "invalid_arguments");
         assert!(message.contains("withdrawn"), "{message}");
         // The worktree audit runs, --no-download only governs provisioning, and the
-        // baseline check, the owner audit and its sandbox run in the worktree.
+        // baseline check, the owner audit and its sandbox run in the worktree; the index
+        // audit runs, with them too.
         for arguments in [
             &[][..],
             &["--no-download"],
             &["--strict"],
             &["--owner", "--sandbox"],
+            &["--staged", "--owner", "--strict"],
         ] {
             assert_eq!(refusal(&audit(arguments)), None, "{arguments:?}");
         }

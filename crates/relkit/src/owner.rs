@@ -582,8 +582,24 @@ impl std::error::Error for PolicyError {}
 /// applies to it, required when `owner_required`. A product provider that is also an
 /// owner workflow is a contradiction and refused.
 pub fn load_policy(root: &Path, owner_required: bool) -> std::result::Result<Policy, PolicyError> {
+    policy_with(root, owner_required, config::load)
+}
+
+/// [`load_policy`] with relkit.toml read from the Git index, as the index audit reads it.
+pub fn load_index_policy(
+    root: &Path,
+    owner_required: bool,
+) -> std::result::Result<Policy, PolicyError> {
+    policy_with(root, owner_required, config::load_index)
+}
+
+fn policy_with(
+    root: &Path,
+    owner_required: bool,
+    load: fn(&Path) -> std::result::Result<Config, ConfigError>,
+) -> std::result::Result<Policy, PolicyError> {
     let root = resolve(root);
-    let config = config::load(&root).map_err(PolicyError::Config)?;
+    let config = load(&root).map_err(PolicyError::Config)?;
     let owner = select(&root, owner_required).map_err(PolicyError::Owner)?;
     let rules = match &owner {
         Some(policy) => policy.load().map_err(PolicyError::Owner)?,
