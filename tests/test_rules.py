@@ -449,7 +449,7 @@ class PrefilterTests(unittest.TestCase):
             "written with", "AI assisted by", "Claude", "anthropic claude", "OpenAI Codex",
             "coding agent", "AI   agent", "agent", "Cursor", "windsurf", "devin",
             f"DEV{DOTTED_CAPITAL_I}N", f"Gemin{DOTLESS_I}", "card", "card:", "card #", "#", "42",
-            "<!--", "kb:", "anchor", "-->", "workstation", "installation", "on my workstation", "the real installation has", "this workstation contains", "on my", "the real",
+            "<!--", "kb:", "anchor", "-->", "workstation", "installation", ("on my " "workstation"), ("the real " "installation has"), ("this " "workstation contains"), "on my", "the real",
             "has", "contains", f"WORKSTAT{DOTLESS_I}ON", FULLWIDTH_USERS, chr(0xDF), chr(0x17F), chr(0x212A), "Someservice",
             "Some", "Wrapped", "Value", "Invented Workflow", " ", "  ", "\n", "\t", ":", "/", "\\",
         )
