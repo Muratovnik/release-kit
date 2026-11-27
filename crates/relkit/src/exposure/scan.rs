@@ -25,7 +25,7 @@ use super::baseline::Ledger;
 use super::declarations::{self, Declarations};
 use super::index::{self, IndexPayloads};
 use super::payload::{self, Checks, Details};
-use super::{EXTERNAL_REPOSITORY, OWNER_PRIVACY_KINDS};
+use super::{EXTERNAL_REPOSITORY, OWNER_PRIVACY_KINDS, hosted_ci};
 use crate::audit::{PolicyOutcome, PolicyScan};
 use crate::config::Exposure;
 use crate::fault::Fault;
@@ -317,7 +317,13 @@ impl<'p> ExposureScan<'p> {
                         let content = payload::details(bytes, &checks);
                         owner_policy_member = content.owner_policy_member;
                         found.extend(content.details);
-                        // The hosted CI check of a workflow joins here.
+                        // Only the current tree: a workflow since guarded or removed
+                        // starts no job.
+                        if let Some(detail) =
+                            hosted_ci::finding(path, bytes, self.exposure.hosted_ci)
+                        {
+                            found.insert(hosted_ci::HOSTED_CI.to_owned(), detail);
+                        }
                     }
                     Err(()) => unreadable = true,
                 }

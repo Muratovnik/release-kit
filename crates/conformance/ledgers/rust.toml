@@ -6,9 +6,6 @@
 
 [pending]
 
-# Archives and the hosted CI check
-"audit-hosted-ci-public-only" = "archives and the hosted CI check"
-
 # The push audit
 "push-stdin-judges-only-the-pushed-range" = "the push audit (--push)"
 "push-stdin-private-value" = "the push audit (--push)"
