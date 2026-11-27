@@ -413,8 +413,28 @@ these cases replace are in [PYTHON-TESTS.md](PYTHON-TESTS.md).
 
 ## One invocation, stage lines and failures (`release run --prepare`)
 
-Rows follow with the cases of this surface; the Python tests it replaces are in
+The Actions cases serve the tagless candidate run, its artifact and the run the tag's
+push starts from `stand-in-gh` (`[[fixture.github.runs]]`); the release CI publishes
+appears once the tag is on `${remote}`. `{ stages = [...] }` checks a log's stage
+lines without their times. The Python tests these replace are in
 [PYTHON-TESTS.md](PYTHON-TESTS.md).
+
+| Behaviour | Status | Cases |
+| --- | --- | --- |
+| `run --publish --prepare --ci-run ID`: the gate runs once, the candidate is downloaded once and its bytes are what the publication is verified against; the receipt records the same-invocation preparation; `run.log` holds the preparation's stages before the tag's | port | `release-run-prepare-gates-once-and-publishes-the-verified-candidate` |
+| no check result is reused between invocations: `run --publish` after `prepare --ci-run` runs the gate and downloads the candidate again (later stage receipts are to change this) | port | `release-run-in-a-later-invocation-runs-the-gate-again` |
+| `resume` after one invocation verifies from the files GitHub serves and does not run the gate again | port | `release-resume-after-one-invocation-downloads-the-published-files` |
+| published files other than the candidate, or a signed release statement naming other digests, fail verification | port | `release-run-prepare-refuses-published-files-other-than-the-candidate`, `release-run-prepare-refuses-a-signed-statement-that-disagrees` |
+| `--prepare` without `--ci-run`, `--ci-run` without `--prepare`, a stale `--plan-hash`: refused before anything is prepared, recorded or tagged | port | `release-run-prepare-without-a-ci-run-creates-nothing`, `release-run-with-a-ci-run-but-without-prepare-is-refused`, `release-run-prepare-with-a-stale-plan-hash-prepares-nothing` |
+| a failed candidate run leaves its stage line, no receipt and no lock, and the version is retried at once | port | `release-run-prepare-a-failed-candidate-run-leaves-its-stage-lines-and-allows-a-retry` |
+| a failure after the tag still cleans the held candidate workspace; a failed check keeps only what it wrote and names it | port | `release-run-prepare-a-failure-after-the-tag-cleans-the-held-candidate`, `release-run-prepare-a-failed-check-keeps-only-what-it-does-not-own` |
+| `release plan` names `prepare --ci-run ID` and the one-invocation command | port | `release-plan-names-the-one-invocation-command-for-actions` |
+| `run.log` of a run: a start and a done line with its duration for every stage, in the order of the run, in the documented timestamped shape | port | `release-run-on-actions-logs-every-stage-with-its-duration` |
+| a local preparation's attempt log and its publication's `run.log` carry their stages | port | `release-local-preparation-and-publication-log-their-stages` |
+| a failed project command: its configured command, exit status and failing lines before the log, the same in the receipt, the JSON error and standard error; its stage logged as failed and no later stage started | port | `release-run-a-failed-check-names-the-failure-before-the-log` |
+| a failed publication audit: its scope, exit status and findings before the log | port | `release-run-a-failed-audit-names-its-findings-before-the-log` |
+| `--root` spelt with a lower-case drive or `\`: one spelling stored and compared, so `next` and `status` read what `prepare` and `run` wrote | port | `release-root-spelled-another-way-reads-the-same-receipts` |
+| heartbeats of a long stage; selection of the failing lines; a held candidate file changed or a CI attempt renewed between preparation and tag; a termination that cannot be confirmed | not black-box | unit tests of `output::StageLog`, `release::failure`, `release::run` and `release::actions` |
 
 ## Local publishers and the release lock (`release run`, `release unlock`)
 

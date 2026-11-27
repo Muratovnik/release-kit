@@ -1,0 +1,82 @@
+description = """
+When a project check fails in release run, the refusal names the configured command and
+its exit status, then the lines of its output that say what failed, and only then the
+log; the receipt, the JSON error and standard error carry the same text. run.log records
+the failing stage as failed with its duration, and no later stage starts."""
+
+[fixture]
+remote = true
+remote_url = "git@github.com:example/project.git"
+# The maintainer's identity, which the annotated tag is made with.
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[[fixture.commits]]
+message = "feat: start the project"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"VERSION" = "1.0.0\n"
+".github/workflows/release.yml" = """
+on: {push: {tags: ['v*']}, workflow_dispatch: {}}
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+"""
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+
+[changelog]
+profile = "strict"
+first_version = "1.0.0"
+
+[release]
+publisher = "github-actions"
+repository = "example/project"
+workflow = ".github/workflows/release.yml"
+required_jobs = ["publish"]
+require_provenance = false
+version_file = "VERSION"
+version_pattern = "^([0-9]+[.][0-9]+[.][0-9]+)$"
+assets = ["application.bin", "SHA256SUMS"]
+checksum_file = "SHA256SUMS"
+checks = [["relkit-case-command", "fail", "1", "FAIL: test_widget_total (suite.test_widget.WidgetTests.test_widget_total)", "AssertionError: 3 != 4"]]
+smoke = [["relkit-case-command", "expect-file", "{assets}/application.bin", "application"]]
+smoke_platforms = ["linux", "darwin", "win32"]
+"""
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.0.0] - 2026-11-27
+
+### Added
+
+- The first release.
+"""
+
+[fixture.github]
+repository = "example/project"
+repository_id = 123
+
+[[fixture.github.workflows]]
+id = 8
+path = ".github/workflows/release.yml"
+
+[[steps]]
+args = ["release", "run", "v1.0.0", "--publish", "--json"]
+[steps.expect]
+exit = 1
+stderr = ["FAIL: test_widget_total (suite.test_widget.WidgetTests.test_widget_total)"]
+json = '''
+{"errors": [{"code": "release_error", "message": "project command 1/1 `relkit-case-command fail 1 \"FAIL: test_widget_total (suite.test_widget.WidgetTests.test_widget_total)\" \"AssertionError: 3 != 4\"` exited 1:\n  FAIL: test_widget_total (suite.test_widget.WidgetTests.test_widget_total)\n  AssertionError: 3 != 4\nfull output: ${root}/.git/relkit/releases/v1.0.0/run.log"}]}
+'''
+[steps.expect.files]
+".git/relkit/releases/v1.0.0/state.json" = { json = '''
+{"error": "project command 1/1 `relkit-case-command fail 1 \"FAIL: test_widget_total (suite.test_widget.WidgetTests.test_widget_total)\" \"AssertionError: 3 != 4\"` exited 1:\n  FAIL: test_widget_total (suite.test_widget.WidgetTests.test_widget_total)\n  AssertionError: 3 != 4\nfull output: ${root}/.git/relkit/releases/v1.0.0/run.log"}
+''' }
+".git/relkit/releases/v1.0.0/run.log" = { stages = [
+  "preflight start", "preflight done", "local-checks start", "local-checks failed",
+], stages_absent = ["worktree-audit", "history-audit", "annotated-tag"] }
+[steps.expect.remote]
+absent = ["refs/tags/v1.0.0"]

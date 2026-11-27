@@ -1,0 +1,73 @@
+description = """
+With the Actions publisher, release run --prepare needs --ci-run ID, the completed
+tagless run whose candidate it publishes; without it the run is refused before anything
+is prepared, recorded or tagged."""
+
+[fixture]
+remote = true
+remote_url = "git@github.com:example/project.git"
+# The maintainer's identity, which the annotated tag is made with.
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[[fixture.commits]]
+message = "feat: start the project"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"VERSION" = "1.0.0\n"
+".github/workflows/release.yml" = """
+on: {push: {tags: ['v*']}, workflow_dispatch: {}}
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+"""
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+
+[changelog]
+profile = "strict"
+first_version = "1.0.0"
+
+[release]
+publisher = "github-actions"
+repository = "example/project"
+workflow = ".github/workflows/release.yml"
+required_jobs = ["publish"]
+candidate_jobs = ["publish"]
+require_provenance = false
+version_file = "VERSION"
+version_pattern = "^([0-9]+[.][0-9]+[.][0-9]+)$"
+assets = ["application.bin", "SHA256SUMS"]
+checksum_file = "SHA256SUMS"
+checks = [["relkit-case-command", "expect-file", "VERSION"]]
+smoke = [["relkit-case-command", "expect-file", "{assets}/application.bin", "application"]]
+smoke_platforms = ["linux", "darwin", "win32"]
+"""
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.0.0] - 2026-11-27
+
+### Added
+
+- The first release.
+"""
+
+[fixture.github]
+repository = "example/project"
+repository_id = 123
+
+[[fixture.github.workflows]]
+id = 8
+path = ".github/workflows/release.yml"
+
+[[steps]]
+args = ["release", "run", "v1.0.0", "--publish", "--prepare"]
+[steps.expect]
+exit = 2
+stderr = ["pass --ci-run ID, the completed tagless workflow run, together with --prepare"]
+files_absent = [".git/relkit/candidates", ".git/relkit/releases", ".git/refs/tags/v1.0.0"]
+[steps.expect.remote]
+absent = ["refs/tags/v1.0.0"]

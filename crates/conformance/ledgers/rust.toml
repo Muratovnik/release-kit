@@ -68,6 +68,22 @@
 "release-verify-refuses-a-receipt-that-adds-a-force-push" = "the release coordinator's verify action (release verify)"
 
 # One invocation, stage lines and failures
+"release-local-preparation-and-publication-log-their-stages" = "the release coordinator's prepare and run with the github publisher and their stage lines (release prepare, run --publish)"
+"release-plan-names-the-one-invocation-command-for-actions" = "the release coordinator's plan with the Actions publisher (release plan)"
+"release-resume-after-one-invocation-downloads-the-published-files" = "the release coordinator's resume after a one-invocation run with the Actions publisher (release run --prepare, resume)"
+"release-run-a-failed-audit-names-its-findings-before-the-log" = "the release coordinator's run with the Actions publisher and the summary of a failed project command or audit (release run --publish)"
+"release-run-a-failed-check-names-the-failure-before-the-log" = "the release coordinator's run with the Actions publisher and the summary of a failed project command or audit (release run --publish)"
+"release-run-in-a-later-invocation-runs-the-gate-again" = "the release coordinator's prepare and run with the Actions publisher (release prepare --ci-run, run --publish)"
+"release-run-on-actions-logs-every-stage-with-its-duration" = "the release coordinator's run with the Actions publisher and its stage lines (release run --publish)"
+"release-run-prepare-a-failed-candidate-run-leaves-its-stage-lines-and-allows-a-retry" = "the release coordinator's one-invocation run with the Actions publisher (release run --publish --prepare --ci-run)"
+"release-run-prepare-a-failed-check-keeps-only-what-it-does-not-own" = "the release coordinator's one-invocation run with the Actions publisher (release run --publish --prepare --ci-run)"
+"release-run-prepare-a-failure-after-the-tag-cleans-the-held-candidate" = "the release coordinator's one-invocation run with the Actions publisher (release run --publish --prepare --ci-run)"
+"release-run-prepare-gates-once-and-publishes-the-verified-candidate" = "the release coordinator's one-invocation run with the Actions publisher (release run --publish --prepare --ci-run)"
+"release-run-prepare-refuses-a-signed-statement-that-disagrees" = "the release coordinator's one-invocation run with the Actions publisher (release run --publish --prepare --ci-run)"
+"release-run-prepare-refuses-published-files-other-than-the-candidate" = "the release coordinator's one-invocation run with the Actions publisher (release run --publish --prepare --ci-run)"
+"release-run-prepare-with-a-stale-plan-hash-prepares-nothing" = "the release coordinator's one-invocation run with the Actions publisher (release run --publish --prepare --ci-run)"
+"release-run-prepare-without-a-ci-run-creates-nothing" = "the release coordinator's one-invocation run with the Actions publisher (release run --publish --prepare --ci-run)"
+"release-run-with-a-ci-run-but-without-prepare-is-refused" = "the release coordinator's one-invocation run with the Actions publisher (release run --publish --prepare --ci-run)"
 "release-root-spelled-another-way-reads-the-same-receipts" = "the release coordinator's one spelling of --root across prepare, run, next and status (release --root)"
 
 # Local publishers and the release lock

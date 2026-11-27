@@ -86,19 +86,56 @@ tests. [COVERAGE.md](COVERAGE.md) maps the same surfaces to cases.
 
 | Test | Where | Cases, module or surface |
 | --- | --- | --- |
-| (rows follow) | | |
+| `test_the_gate_runs_once_and_the_candidate_is_downloaded_once` | case | `release-run-prepare-gates-once-and-publishes-the-verified-candidate` |
+| `test_separate_invocations_still_run_the_gate_again` | case | `release-run-in-a-later-invocation-runs-the-gate-again` |
+| `test_resume_downloads_the_published_files_because_nothing_was_verified_here` | case | `release-resume-after-one-invocation-downloads-the-published-files` |
+| `test_a_candidate_file_changed_since_it_was_verified_is_downloaded_not_trusted` | unit | `release::run`: verification takes a held candidate file only when its size and digest equal the published asset, else downloads it; the file changes while CI runs, which no command result can arrange |
+| `test_a_corrupt_download_after_a_changed_candidate_file_still_fails_verification` | unit | `release::run`: the same path, with the fallback download corrupt |
+| `test_published_files_that_differ_from_the_candidate_fail_verification` | case | `release-run-prepare-refuses-published-files-other-than-the-candidate` |
+| `test_a_signed_attestation_that_disagrees_with_the_published_files_still_fails` | case | `release-run-prepare-refuses-a-signed-statement-that-disagrees` |
+| `test_the_candidate_is_revalidated_from_disk_before_the_tag` | unit | `release::actions`: the held candidate is hashed again from disk before the tag; nothing outside the process runs between preparation and tag |
+| `test_a_new_ci_attempt_between_preparation_and_the_tag_is_caught` | unit | `release::actions`: the CI run is read again before the tag; a case would bind the port to the reference's number of reads |
+| `test_prepare_in_run_needs_the_ci_run_and_creates_nothing_without_it` | case | `release-run-prepare-without-a-ci-run-creates-nothing` |
+| `test_a_stale_hash_stops_before_the_candidate_is_downloaded` | case | `release-run-prepare-with-a-stale-plan-hash-prepares-nothing` |
+| `test_ci_run_without_prepare_is_refused_for_run` | case | `release-run-with-a-ci-run-but-without-prepare-is-refused` |
+| `test_run_log_carries_the_preparation_stages_of_the_same_invocation` | case | `release-run-prepare-gates-once-and-publishes-the-verified-candidate` |
+| `test_a_failed_preparation_leaves_its_stage_lines_and_allows_a_retry` | case | `release-run-prepare-a-failed-candidate-run-leaves-its-stage-lines-and-allows-a-retry` |
+| `test_plan_names_the_one_invocation_command_for_the_actions_adapter` | case | `release-plan-names-the-one-invocation-command-for-actions` |
+| `test_a_failure_after_the_tag_cleans_the_held_candidate_workspace` | case | `release-run-prepare-a-failure-after-the-tag-cleans-the-held-candidate` |
+| `test_a_preparation_that_fails_cleans_what_it_owns_and_keeps_the_rest` | case | `release-run-prepare-a-failed-check-keeps-only-what-it-does-not-own` |
+| `test_an_unconfirmed_termination_in_a_held_preparation_retains_everything` | unit | `release::actions` with `process`: a held preparation whose commands cannot be confirmed stopped keeps its workspace and the lock; no project command fails that way on every platform |
 
 ## `tests/test_release_stages.py`
 
 | Test | Where | Cases, module or surface |
 | --- | --- | --- |
-| (rows follow) | | |
+| `test_every_stage_of_a_hosted_run_writes_start_and_done_with_a_duration` | case | `release-run-on-actions-logs-every-stage-with-its-duration` |
+| `test_a_failing_stage_is_logged_as_failed_with_its_duration` | case | `release-run-a-failed-check-names-the-failure-before-the-log` |
+| `test_a_long_stage_writes_heartbeats_while_it_runs` | unit | `output::StageLog`: the heartbeat is every 30 seconds, and a case may not wait for one |
+| `test_lines_are_the_documented_timestamped_shape` | case | every stage-line expectation checks the shape of every stage line of its log; `release-run-on-actions-logs-every-stage-with-its-duration` |
+| `test_local_preparation_logs_its_build_and_smoke_stages` | case | `release-local-preparation-and-publication-log-their-stages` |
+| `test_publication_of_a_local_candidate_logs_publish_and_verification` | case | `release-local-preparation-and-publication-log-their-stages` |
 
 ## `tests/test_release_failure.py`
 
 | Test | Where | Cases, module or surface |
 | --- | --- | --- |
-| (rows follow) | | |
+| `test_total` | not a test | `def test_total():` is a line of the `PYTEST_OUTPUT` fixture text, the pytest output `test_pytest_output_names_the_failing_test` reads; the `grep -c` count includes it |
+| `test_unittest_output_names_the_failing_test_and_the_assertion` | unit | `release::failure` (line selection) |
+| `test_pytest_output_names_the_failing_test` | unit | `release::failure` (line selection) |
+| `test_named_failures_win_when_there_are_more_matches_than_room` | unit | `release::failure` (line selection) |
+| `test_the_answer_is_capped_and_keeps_the_output_order` | unit | `release::failure` (line selection) |
+| `test_without_a_marker_the_tail_is_the_fallback` | unit | `release::failure` (line selection) |
+| `test_a_clean_summary_and_a_passing_test_name_are_not_failures` | unit | `release::failure` (line selection) |
+| `test_color_codes_and_very_long_lines_are_tamed` | unit | `release::failure` (line selection) |
+| `test_empty_output_has_no_lines` | unit | `release::failure` (line selection) |
+| `test_it_is_still_a_command_error_that_keeps_the_process_result` | unit | `release::failure` (the project command error) |
+| `test_it_names_the_configured_command_exit_code_and_evidence_before_the_log` | unit | `release::failure` (the project command error); in a run, `release-run-a-failed-check-names-the-failure-before-the-log` |
+| `test_both_streams_are_searched_and_undecodable_bytes_do_not_break_it` | unit | `release::failure` (the project command error) |
+| `test_a_very_long_command_is_shortened` | unit | `release::failure` (the project command error) |
+| `test_the_refusal_names_the_command_the_exit_code_and_the_failed_test_before_the_log` | case | `release-run-a-failed-check-names-the-failure-before-the-log` |
+| `test_a_failed_release_audit_names_its_findings_before_the_log` | case | `release-run-a-failed-audit-names-its-findings-before-the-log` |
+| `test_json_carries_the_same_evidence_in_the_error_message` | case | `release-run-a-failed-check-names-the-failure-before-the-log` |
 
 ## `tests/test_release_local.py`
 
