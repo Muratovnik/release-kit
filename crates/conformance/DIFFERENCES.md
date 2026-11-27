@@ -2,8 +2,8 @@
 
 The Rust implementation of `relkit` must reach the verdicts of the Python reference,
 release 0.37.0. A verdict may differ only where an entry below records the difference,
-and every entry is approved by the maintainer. The Rust implementation is not written
-yet, so each entry describes its intended behaviour.
+and every entry is approved by the maintainer. Each entry names the cases of this suite
+or the tests inside the crates that hold the difference.
 
 Each entry has a stable id, used as its anchor: an entry is never renumbered, and the id
 of a removed entry is not reused.
