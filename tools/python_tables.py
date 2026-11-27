@@ -1184,6 +1184,7 @@ ARCHIVE_OPTIONS = (
         "private_patterns": [["ticket", "personal-data", "TICKET-[0-9]+"]],
         "providers": [["Vendorly", ["docs/*"]]],
     },
+    {"forbid_png_metadata": True},
 )
 LINK_MODE = 0o120777 << 16
 FILE_MODE = 0o100644 << 16
@@ -1321,8 +1322,20 @@ def nested(levels: int, inner: bytes) -> bytes:
     return inner
 
 
+def png_chunks(*chunks: tuple[bytes, bytes]) -> bytes:
+    out = b"\x89PNG\r\n\x1a\n"
+    for kind, data in chunks:
+        out += (
+            struct.pack(">L", len(data)) + kind + data + struct.pack(">L", zlib.crc32(kind + data))
+        )
+    return out
+
+
 def archive_fixtures() -> list[tuple[str, bytes, int]]:
     secret = b"uses Someservice here\n"
+    lfs = b"version https://git-lfs.github.com/spec/v1\noid sha256:" + b"a" * 64 + b"\nsize 12\n"
+    shot = png_chunks((b"IHDR", b"\x00" * 13), (b"tEXt", b"k\x00v"), (b"IEND", b""))
+    clean_shot = png_chunks((b"IHDR", b"\x00" * 13), (b"IEND", b""))
     flipped = bytearray(build([entry("a.txt", secret * 4)]))
     for index in range(35, 41):
         flipped[index] ^= 0xFF
@@ -1433,6 +1446,20 @@ def archive_fixtures() -> list[tuple[str, bytes, int]]:
         ("docs/guide.zip", build([entry("Vendorly.txt", b"Vendorly\n")]), 2),
         ("src/guide.zip", build([entry("Vendorly.txt", b"Vendorly\n")]), 2),
         ("src/guide.zip", build([entry("a.txt", b"Vendorly\n")]), 2),
+        ("bytes.zip", build([entry("data.gz", b"\x1f\x8b\x08\x00")]), 0),
+        ("bytes.zip", build([entry("data.bin", b"\x1f\x8b\x08\x00")]), 0),
+        ("bytes.zip", build([entry("tree.tar", b"clean\n")]), 0),
+        ("bytes.zip", build([entry("model.bin", lfs)]), 0),
+        ("bytes.zip", build([entry("history.gitbundle", b"clean\n")]), 0),
+        ("bytes.zip", build([entry("a.gz", b"\x1f\x8b"), entry("b.lfs", lfs)]), 0),
+        ("bytes.zip", build([entry("inner.zip", build([entry("deep.gz", b"x")]))]), 0),
+        ("images.zip", build([entry("shot.png", shot)]), 0),
+        ("images.zip", build([entry("shot.png", shot)]), 3),
+        ("images.zip", build([entry("Shot.PNG", shot)]), 3),
+        ("images.zip", build([entry("shot.bin", shot)]), 3),
+        ("images.zip", build([entry("shot.png", clean_shot)]), 3),
+        ("images.zip", build([entry("shot.png", shot[:-20])]), 3),
+        ("images.zip", build([entry("inner.zip", build([entry("shot.png", shot)]))]), 3),
         ("corrupt.zip", bytes(flipped), 1),
         (
             "corrupt.zip",
