@@ -84,7 +84,7 @@ impl Repository {
     }
 
     fn problem(&self) -> Option<String> {
-        problem(&self.root, &self.config())
+        problem(&self.root, Ok(&self.config()))
     }
 }
 
@@ -150,6 +150,26 @@ fn the_guarded_inputs_are_the_policy_the_projection_the_secret_policy_and_the_wo
     assert_eq!(
         guarded_inputs(&plain.config()),
         ["relkit.toml", ".github/relkit.pyz", ".betterleaks.toml"]
+    );
+}
+
+#[test]
+fn a_policy_that_did_not_load_leaves_an_installed_guard_unverifiable() {
+    let repository = Repository::new(RELEASE);
+    repository.write(".github/workflows/release.yml", b"on: push\n");
+    // Without a guard the missing hook is the problem, as the reference reads the hook
+    // before it loads the policy.
+    assert!(
+        problem(&repository.root, Err("exclude must be a list of strings"))
+            .expect("not installed")
+            .starts_with("owner pre-push guard is not installed at ")
+    );
+    let intact = hook_content(&repository.pins());
+    repository.install(intact.as_bytes());
+    assert_eq!(repository.problem(), None);
+    assert_eq!(
+        problem(&repository.root, Err("exclude must be a list of strings")).as_deref(),
+        Some("owner pre-push guard cannot be verified: exclude must be a list of strings")
     );
 }
 
@@ -438,10 +458,10 @@ fn only_the_owner_audit_checks_the_guards_and_the_sandbox_checks_none() {
     let repository = Repository::new("[exposure]\n");
     let config = repository.config();
     assert_eq!(
-        check(&repository.root, &config, false, false),
+        check(&repository.root, Ok(&config), false, false),
         Checked::default()
     );
-    let sandbox = check(&repository.root, &config, true, true);
+    let sandbox = check(&repository.root, Ok(&config), true, true);
     assert_eq!(
         sandbox,
         Checked {
@@ -449,7 +469,7 @@ fn only_the_owner_audit_checks_the_guards_and_the_sandbox_checks_none() {
             ..Checked::default()
         }
     );
-    let owner = check(&repository.root, &config, true, false);
+    let owner = check(&repository.root, Ok(&config), true, false);
     assert!(
         owner.failure.is_some() && owner.commit_warning.is_some(),
         "{owner:?}"

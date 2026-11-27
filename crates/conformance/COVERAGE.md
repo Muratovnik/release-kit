@@ -167,6 +167,7 @@ whatever the worktree holds. The harness stages changes without committing them 
 | Betterleaks scans the staged change in its `git --pre-commit --staged` mode, under the indexed secret policy and its relative files | port | `staged-secret-scan-judges-only-the-staged-change`, `staged-secret-scan-uses-the-indexed-policy` |
 | `--strict` with `--staged`: the indexed baseline's findings fail | port | `staged-strict-fails-on-a-baseline-the-index-records` |
 | `--owner` with `--staged`: owner values in the indexed bytes, the pre-push guard required, the commit guard a warning | port | `staged-owner-audit-judges-the-index-and-requires-the-guard` |
+| `--owner` with `--staged`: the pre-push guard is checked against the worktree's relkit.toml, and cannot be verified when that copy does not load | port | `staged-owner-guard-with-an-unloadable-worktree-policy-cannot-be-verified` |
 | text output and `--json` | port | `staged-policy-is-read-from-the-index` (text), every other index case (`--json`) |
 | the indexed bytes are read in pieces bounded by bytes, one Git process each, not one per file | not black-box | the Rust unit tests in `crates/relkit/src/exposure/index.rs`; `test_a_staged_scan_reads_indexed_bytes_in_bounded_batches` in `tests/test_audit.py` |
 | a worktree junction or symlinked directory does not change the index audit | not black-box | portable fixtures cannot make them on every host; the Python scope tests in `tests/test_audit.py` keep it |

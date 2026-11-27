@@ -1,0 +1,50 @@
+description = """
+The owner's pre-push guard protects what a push publishes from the worktree, so the
+index audit checks it against the worktree's relkit.toml. When that copy does not load,
+the guard cannot be verified and --owner fails, even though the index holds a policy
+that loads."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[fixture.git_dir."hooks/pre-push"]
+text = "#!/bin/sh\nexit 0\n"
+executable = true
+
+[fixture.worktree.files]
+"relkit.toml" = """
+[exposure]
+exclude = "docs/*"
+"""
+
+[run]
+args = ["audit", "--staged", "--owner", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+stderr = ["owner pre-push guard cannot be verified: "]
+json = """
+{
+  "data": {"scope": "staged"},
+  "errors": [
+    {"code": "check_failed", "message": "owner pre-push guard cannot be verified: exclude must be a list of strings"}
+  ],
+  "warnings": [{"code": "commit_guard"}]
+}
+"""

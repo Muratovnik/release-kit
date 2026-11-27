@@ -62,8 +62,9 @@ pub struct Checked {
 }
 
 /// The guard checks the arguments ask for: none without `--owner`, none but the notice
-/// with `--sandbox`, otherwise both guards of the repository at `root`.
-pub fn check(root: &Path, config: &Config, owner: bool, sandbox: bool) -> Checked {
+/// with `--sandbox`, otherwise both guards of the repository at `root`. `config` is the
+/// policy whose inputs the pre-push guard pins, or why it did not load.
+pub fn check(root: &Path, config: Result<&Config, &str>, owner: bool, sandbox: bool) -> Checked {
     if sandbox {
         return Checked {
             sandbox: true,
@@ -105,8 +106,10 @@ fn warn(report: &mut Report, code: &str, message: &str) {
     report.warnings.push(Value::Object(warning));
 }
 
-/// Why the pre-push guard does not protect publication, or `None`.
-pub fn problem(root: &Path, config: &Config) -> Option<String> {
+/// Why the pre-push guard does not protect publication, or `None`. A policy that did
+/// not load leaves an installed guard unverifiable, as the reference's `_guarded_digests`
+/// does.
+pub fn problem(root: &Path, config: Result<&Config, &str>) -> Option<String> {
     let path = match hook_path(root, "pre-push") {
         Ok(path) => path,
         Err(error) => return Some(format!("owner pre-push guard cannot be verified: {error}")),
@@ -117,7 +120,10 @@ pub fn problem(root: &Path, config: &Config) -> Option<String> {
             path.display()
         ));
     };
-    let current = match guarded_digests(root, config) {
+    let current = match config
+        .map_err(str::to_owned)
+        .and_then(|config| guarded_digests(root, config))
+    {
         Ok(current) => current,
         Err(error) => return Some(format!("owner pre-push guard cannot be verified: {error}")),
     };

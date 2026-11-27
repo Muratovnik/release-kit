@@ -317,19 +317,19 @@ fn judge(audit: &Audit, json: bool, report: &mut Report) -> Result<u8, (&'static
 
 /// The owner's guard checks these arguments ask for. The guards protect what is
 /// published from the worktree, so the index audit checks them, as the reference
-/// does, against the worktree's relkit.toml; the index's stands in when the worktree's
-/// does not load.
+/// does, against the worktree's relkit.toml: when that copy does not load, the
+/// pre-push guard cannot be verified, whatever policy the index holds.
 fn guards(root: &Path, scope: Scope, config: &Config, audit: &Audit) -> guard::Checked {
-    let worktree;
-    let config = match scope {
-        Scope::Index if audit.owner && !audit.sandbox => match config::load(root) {
-            Ok(loaded) => {
-                worktree = loaded;
-                &worktree
-            }
-            Err(_) => config,
-        },
-        _ => config,
+    let worktree = match scope {
+        Scope::Index if audit.owner && !audit.sandbox => {
+            Some(config::load(root).map_err(|error| error.to_string()))
+        }
+        _ => None,
+    };
+    let config = match &worktree {
+        Some(Ok(loaded)) => Ok(loaded),
+        Some(Err(error)) => Err(error.as_str()),
+        None => Ok(config),
     };
     guard::check(root, config, audit.owner, audit.sandbox)
 }
