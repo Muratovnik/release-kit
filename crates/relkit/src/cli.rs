@@ -13,9 +13,10 @@ use clap::error::ErrorKind;
 use clap::{ArgGroup, Args, CommandFactory, Parser, Subcommand};
 use serde_json::{Map, Value};
 
-use crate::audit::{Console, NoRules, Verdict};
+use crate::audit::{Console, Verdict};
 use crate::engines;
 use crate::engines::provision::Overrides;
+use crate::exposure::scan::ExposureScan;
 use crate::fault::Fault;
 use crate::output::{Report, VERSION, dumps};
 use crate::owner;
@@ -284,8 +285,8 @@ fn judge(audit: &Audit, json: bool, report: &mut Report) -> Result<u8, (&'static
         console: Console { json },
         cancel: process::interrupts(),
     };
-    // The content rules are not carried yet: the scan beside the engines finds nothing.
-    Ok(match crate::audit::run(&worktree, &NoRules, report) {
+    let scan = ExposureScan::new(&policy);
+    Ok(match crate::audit::run(&worktree, &scan, report) {
         Verdict::Exit(code) => code,
         Verdict::Interrupted => {
             let message = Fault::Interrupted.to_string();

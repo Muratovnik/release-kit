@@ -4,7 +4,8 @@
 //!
 //! The engines run on the calling thread, one after the other, over one snapshot, which
 //! is removed as soon as they are done. The policy scan is a seam: [`PolicyScan`] is
-//! what the exposure scan implements, and [`NoRules`] runs nothing.
+//! what the exposure scan (`exposure::scan::ExposureScan`) implements, and [`NoRules`]
+//! runs nothing.
 
 use std::io::Write;
 use std::path::Path;
@@ -60,7 +61,7 @@ pub trait PolicyScan: Sync {
     ) -> Result<PolicyOutcome, Fault>;
 }
 
-/// The scan of an implementation that carries no rules yet: it finds nothing.
+/// A scan that applies no rule and finds nothing, for an audit of the engines alone.
 pub struct NoRules;
 
 impl PolicyScan for NoRules {
