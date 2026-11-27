@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 
 use crate::case::{ArchiveSeed, Fixture, GitFile};
 use crate::matching;
+use crate::mirror::Served;
+use crate::pin_layout;
 use crate::process;
 use crate::sha256;
 
@@ -184,6 +186,12 @@ impl Scratch {
 
     /// Build the fixture the case describes.
     pub fn build(&self, fixture: &Fixture) -> Result<(), String> {
+        self.build_serving(fixture, None)
+    }
+
+    /// Build the fixture the case describes, with `served`, the mirror a case with
+    /// `fixture.mirror` runs against, for the parts that name its archive.
+    pub fn build_serving(&self, fixture: &Fixture, served: Option<&Served>) -> Result<(), String> {
         let branch = fixture.branch.as_deref().unwrap_or("main");
         std::fs::create_dir_all(&self.root).map_err(|error| error.to_string())?;
         self.git(&self.root, &["init", "-q", "-b", branch], None)?;
@@ -217,6 +225,10 @@ impl Scratch {
         }
         for (name, seed) in &fixture.engines {
             self.seed_engine(name, &seed.version, seed.archives)?;
+        }
+        if fixture.pin_layout {
+            let served = served.ok_or("pin_layout names the mirror's archive: it needs mirror")?;
+            pin_layout::write(&self.root, &served.packed)?;
         }
         for commit in &fixture.commits {
             match (&commit.branch, &commit.start) {
@@ -399,17 +411,27 @@ impl Scratch {
 
     /// The bytes of one Git directory file, its placeholders expanded.
     fn git_file(&self, file: &GitFile) -> Result<Vec<u8>, String> {
-        let text = match (&file.text, &file.guard, &file.hex) {
-            (Some(text), None, None) => text.clone(),
-            (None, Some(name), None) => {
+        let text = match (&file.text, &file.guard, &file.hex, &file.copy) {
+            (Some(text), None, None, None) => text.clone(),
+            (None, Some(name), None, None) => {
                 let path = Path::new(env!("CARGO_MANIFEST_DIR"))
                     .join("guards")
                     .join(name);
+                // A native hook pins nothing, and its `${0%/*}` is the shell's.
+                if name.starts_with("native-") {
+                    return std::fs::read(&path)
+                        .map_err(|error| format!("cannot read {}: {error}", path.display()));
+                }
                 std::fs::read_to_string(&path)
                     .map_err(|error| format!("cannot read {}: {error}", path.display()))?
             }
-            (None, None, Some(digits)) => return decode_hex(digits),
-            _ => return Err("name exactly one of text, guard and hex".to_owned()),
+            (None, None, Some(digits), None) => return decode_hex(digits),
+            (None, None, None, Some(relative)) => {
+                let path = self.root.join(relative);
+                return std::fs::read(&path)
+                    .map_err(|error| format!("cannot copy {}: {error}", path.display()));
+            }
+            _ => return Err("name exactly one of text, guard, hex and copy".to_owned()),
         };
         self.expand_with_digests(&text).map(String::into_bytes)
     }

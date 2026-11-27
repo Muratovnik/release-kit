@@ -58,6 +58,7 @@ pub mod matching;
 pub mod mirror;
 pub mod pack;
 pub mod parity;
+pub mod pin_layout;
 pub mod process;
 pub mod pyjson;
 pub mod receipts;
@@ -154,12 +155,12 @@ pub enum Verdict {
 pub fn run_case(path: &Path, relkit: &Path, tools: &Tools) -> Result<Verdict, String> {
     let case = Case::read(path)?;
     let scratch = Scratch::new()?;
-    scratch.build(&case.fixture)?;
     let served = if case.fixture.mirror {
         Some(mirror::Served::start(relkit, &scratch.base.join("mirror"))?)
     } else {
         None
     };
+    scratch.build_serving(&case.fixture, served.as_ref())?;
     let python_free = if case.fixture.without_python {
         Some(isolation::python_free_path(&scratch.base)?)
     } else {
@@ -417,6 +418,26 @@ impl World<'_> {
             inspect::staged(scratch, staged, &mut differences)?;
         }
         inspect::modes(&scratch.root, &expect.modes, &mut differences);
+        if let Some(wanted) = &expect.mirror_requests {
+            let served = self
+                .served
+                .ok_or("expect.mirror_requests needs fixture.mirror = true")?;
+            let wanted = wanted
+                .iter()
+                .map(|line| matching::expand(line, &mut revisions))
+                .collect::<Result<Vec<_>, _>>()?;
+            let answered: Vec<String> = served
+                .mirror
+                .requests()
+                .into_iter()
+                .map(|request| format!("{} {} {}", request.method, request.file, request.status))
+                .collect();
+            if answered != wanted {
+                differences.push(format!(
+                    "mirror requests: expected {wanted:?}, got {answered:?}"
+                ));
+            }
+        }
         if output.code != expect.exit {
             differences.push(format!(
                 "exit code: expected {}, got {}",

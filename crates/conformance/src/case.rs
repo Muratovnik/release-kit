@@ -127,22 +127,32 @@ pub struct Fixture {
     /// [`crate::receipts`].
     #[serde(default)]
     pub receipts: BTreeMap<String, crate::receipts::Seed>,
+    /// Give the tree the native implementation's pin layout before the first commit,
+    /// which then carries it: `.github/relkit.pin` naming the mirror's archive, the sh
+    /// wrapper `.github/relkit` and a stand-in `.github/relkit.ps1` (see
+    /// `pin_layout`). Needs `mirror`.
+    #[serde(default)]
+    pub pin_layout: bool,
 }
 
-/// One file of [`Fixture::git_dir`]: exactly one of `text`, `guard` and `hex`.
+/// One file of [`Fixture::git_dir`]: exactly one of `text`, `guard`, `hex` and `copy`.
 ///
-/// In `text` and `guard`, `${sha256:PATH}` is the SHA-256 digest of the repository file
-/// PATH as it is when the file is written, in lowercase hexadecimal, and the path and
-/// revision placeholders are expanded.
+/// In `text` and a `guard` of the Python reference, `${sha256:PATH}` is the SHA-256
+/// digest of the repository file PATH as it is when the file is written, in lowercase
+/// hexadecimal, and the path and revision placeholders are expanded.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GitFile {
     pub text: Option<String>,
     /// A file of `guards/` by name: a hook as the Python reference writes it, generated
-    /// by `guards/regenerate.py`.
+    /// by `guards/regenerate.py`, or a native hook (`native-pre-push`,
+    /// `native-commit-msg`), which is written as it is, without expanding anything.
     pub guard: Option<String>,
     /// Hexadecimal bytes, written as they are.
     pub hex: Option<String>,
+    /// The bytes of this repository file as it is when the file is written, such as the
+    /// reviewed copy of the wrapper an installed native guard runs.
+    pub copy: Option<String>,
     /// Mode 0755 where files have a mode; Windows has no executable bit to set.
     #[serde(default)]
     pub executable: bool,
@@ -330,6 +340,10 @@ pub struct Expect {
     /// which has no such bits, only that each is a regular file.
     #[serde(default)]
     pub modes: BTreeMap<String, String>,
+    /// Exactly the requests the mirror of `fixture.mirror` has answered by the end of the
+    /// step, in order and counting earlier steps, each as `<method> <file> <status>`
+    /// (`GET ${archive} 200`): how often a client downloaded.
+    pub mirror_requests: Option<Vec<String>>,
     /// What the command changed on GitHub, as `stand-in-gh` recorded it.
     pub github: Option<crate::github::Expect>,
     /// The refs `${remote}` must hold once the command has run.

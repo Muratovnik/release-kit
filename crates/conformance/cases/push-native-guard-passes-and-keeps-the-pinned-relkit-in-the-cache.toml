@@ -1,0 +1,95 @@
+description = """
+The native guard on the pin layout, end to end: two real `git push`es to the fixture's
+origin, in the isolated Git configuration and from a PATH on which no Python can be
+found, each run by Git through the native pre-push hook. The hook runs the reviewed copy
+of the sh wrapper in hooks/relkit-guard/, which reads the reviewed pin beside it. On the
+first push the cache is empty, so the copy downloads the pinned archive of the relkit
+under test from the release mirror through RELKIT_DOWNLOAD_URL, checks it and publishes
+it in the cache; the second push takes it from the cache and downloads nothing. Both
+audits accept the native hooks, the copies whose digests guard.toml records and every
+guarded input of the pin layout, whose digest is in its reviewed set, and both pass with
+the owner policy enforced."""
+
+[fixture]
+remote = true
+mirror = true
+without_python = true
+pin_layout = true
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[fixture.git_dir."hooks/pre-push"]
+guard = "native-pre-push"
+executable = true
+
+[fixture.git_dir."hooks/commit-msg"]
+guard = "native-commit-msg"
+executable = true
+
+[fixture.git_dir."hooks/relkit-guard/relkit"]
+copy = ".github/relkit"
+executable = true
+
+[fixture.git_dir."hooks/relkit-guard/relkit.pin"]
+copy = ".github/relkit.pin"
+
+[fixture.git_dir."hooks/relkit-guard/guard.toml"]
+text = '''
+format = 1
+template = 1
+wrapper = "${sha256:.github/relkit}"
+pin = "${sha256:.github/relkit.pin}"
+
+[accepted]
+"relkit.toml" = ["${sha256:relkit.toml}"]
+".betterleaks.toml" = ["absent"]
+".github/relkit.pin" = ["${sha256:.github/relkit.pin}"]
+".github/relkit" = ["${sha256:.github/relkit}"]
+".github/relkit.ps1" = ["${sha256:.github/relkit.ps1}"]
+'''
+
+# The cache is empty: the copy of the wrapper downloads the pinned archive once.
+[[steps]]
+program = "git"
+args = ["push", "origin", "main"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+
+[steps.expect]
+exit = 0
+# The hook writes its verdict to Git's standard output, and Git its own report to
+# standard error.
+stdout = ["relkit audit: passed (1 pushed commit(s) checked) (owner policy enforced)"]
+stderr = ["main -> main"]
+stderr_absent = ["relkit wrapper:", "drifted", "failed"]
+mirror_requests = ["GET ${archive} 200"]
+
+# The second push runs the build the first published in the cache: the mirror has
+# still answered the one download.
+[[steps]]
+program = "git"
+args = ["push", "origin", "main:second"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+
+[steps.expect]
+exit = 0
+stdout = ["relkit audit: passed (0 pushed commit(s) checked) (owner policy enforced)"]
+stderr = ["main -> second"]
+stderr_absent = ["relkit wrapper:", "drifted", "failed"]
+mirror_requests = ["GET ${archive} 200"]

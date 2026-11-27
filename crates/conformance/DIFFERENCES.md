@@ -238,3 +238,26 @@ agree, as the three `notes-strict-flag-without-a-profile-*` cases hold.
 `notes` and a release agree on what an entry is.
 
 Approved by the maintainer on 2026-11-27.
+
+## <a id="dx-guard-1"></a>dx-guard-1. The native guard and the pin layout
+
+**What differs.** A repository can run `relkit` through `.github/relkit.pin` and the
+wrappers `.github/relkit` and `.github/relkit.ps1` instead of `.github/relkit.pyz`. In
+such a tree `relkit protect install` writes pre-push and commit-msg hooks that run the
+reviewed copy of the wrapper kept in `hooks/relkit-guard/` of the Git common directory,
+with the record of the reviewed inputs next to it. `relkit audit --owner`,
+`audit --push --owner`, `audit --staged --owner` and `relkit protect check` accept these
+hooks. For each guarded input the record accepts the digests of every live worktree the
+owner reviewed, so trees on different `relkit.toml` files pass under one guard; the
+reference's guard pins one digest per input. The reference knows only the zipapp layout:
+for these hooks it fails with exit 1 and a `check_failed` error. In a tree without
+`.github/relkit.pyz` the error is `owner pre-push guard cannot be verified: guarded
+publication input is unavailable: <root>/.github/relkit.pyz; …`; where the zipapp is
+still there it is `owner pre-push guard has drifted: <hook>; …`, and it warns that the
+commit guard has drifted. The cases
+`push-native-guard-passes-and-keeps-the-pinned-relkit-in-the-cache` and
+`push-native-guard-refuses-a-changed-pin-by-name` hold the native guard through a real
+push.
+
+**Why.** The hooks then start no Python, and the tool that guards the repository is the
+pinned native build. The reference is frozen and does not learn the new layout.
