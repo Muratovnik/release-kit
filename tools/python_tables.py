@@ -205,6 +205,13 @@ def unicode_table() -> dict[str, object]:
         "\u0f73 \u0f75 \u0f81",
         "\u3300 \u32ff",
         "\U000e0001\U000e0020\U000e007f",
+        # Traps for expressions outside ASCII: the long s, final sigma, a dotted
+        # capital I with its combining dot, other scripts' digits, the line and
+        # paragraph separators, the zero-width joiner and the letterlike symbols.
+        "Some\u017fervice \u03a3\u039f\u03a3 \u03bf\u03b4\u03bf\u03c2 \u0130\u0307",
+        "\u0660\u0661\u0669 \u06f0\u06f9 \u0966",
+        "a\u2028b\u2029c\u0085d",
+        "Clau\u200dde \u212ab: x \u2126 \u212b \u1e9b",
     ]
     return {
         "python": ".".join(map(str, PYTHON)),
@@ -246,12 +253,15 @@ def fuzz(rng: random.Random, pieces: Sequence[str], count: int, longest: int) ->
 def strings_table() -> dict[str, object]:
     rng = random.Random(20261126)
     lines = ["", "\n", "a", "a\n", "a\r\nb", "a\n\nb\n", "\r\r\n", "x\x1fy", "x\x1cy"]
+    lines += ["a\u2028b\u2029c\x85d", "\u2028", "a\u200d\nb"]
     lines += fuzz(rng, LINE_PIECES, 400, 8)
     spaced = ["", " ", "a b", "  a  b  ", "a\x1cb", "a\u200bb", "\u180ea"]
+    spaced += ["a\u2028b", "a\u2029b", "a\u200db", "\u0085a\u0085"]
     spaced += fuzz(rng, SPACE_PIECES, 400, 8)
     strip_chars = ("/", " ", "\ufeff", "0", "/ ")
     stems = ["", "con", "CON", "con.txt", "com1", "com0", "lpt9.x.y", "aux.", ".con", "nul"]
     stems += ["prn.tar.gz", "Con", "conx", "ＣＯＮ", "com¹", "lpt\u0131", "COM10", "c\u0130n"]
+    stems += ["com\u0661", "lpt\u06f3", "con\u200d", "co\u0274", "nu\u029f"]
     return {
         "splitlines": [
             [hexed(text), [hexed(line) for line in text.splitlines()]] for text in lines
@@ -368,6 +378,19 @@ def glob_table() -> list[list[object]]:
         ("^", "[^]"),
         ("x", "[^x]"),
         ("^", "[!^]"),
+        ("\u0130", "i"),
+        ("i", "\u0130"),
+        ("\u0131", "[a-z]"),
+        ("\u017f", "s"),
+        ("\u017f", "[r-t]"),
+        ("\u212a", "[A-Z]"),
+        ("K", "\u212a"),
+        ("\u03c2", "\u03c3"),
+        ("\u0661", "[0-9]"),
+        ("a\u2028b", "a?b"),
+        ("a\u2028b", "a*b"),
+        ("a\u200db", "a?b"),
+        ("a\u200db", "ab"),
     ]
     for _ in range(2500):
         pattern = "".join(rng.choice(GLOB_PIECES) for _ in range(rng.randint(0, 7)))
@@ -447,6 +470,10 @@ def decode_table() -> list[list[str]]:
         b"a" * 14 + b"\xff",
         b"\x80" + b"a" * 14 + b"\x80",
         b"\x00a\x00b\x00c\x00d\x00\xff\x00e\x00f\x00g\x00h\x00i\x00j\x00k\x00l\x00m",
+        "note: \u0661\u0662\u2028x Some\u200dflow".encode("utf-16-le"),
+        "note: \u0661\u0662\u2028x Some\u200dflow".encode("utf-16-be"),
+        "\u2028\u2029".encode("utf-16-le"),
+        "\u03bf\u03b4\u03bf\u03c2 \u0130".encode(),
     ]
     for _ in range(300):
         length = rng.randint(0, 24)
@@ -490,6 +517,8 @@ TEMPLATES = {
         "C:%S%Documents and{c}Settings%S%bob",
         "C:%B%Users%B%runner{c}C:%B%Users%B%bob",
         "{c}:%S%Users%S%bob",
+        "C:%S%Documents and Sett{c}ngs%S%bob",
+        "C:%B%U{c}er{c}%B%bob",
     ),
     "UNC_USER_ROOT": (
         "{c}%B%%B%server%B%Users%B%bob",
@@ -497,6 +526,7 @@ TEMPLATES = {
         "%S%%S%h%S%{c}$%S%Users%S%bob",
         "%S%%S%h%S%Users%S%runner{c}%S%%S%h%S%Users%S%bob",
         "a{c}%S%%S%h%S%users%S%bob",
+        "%B%%B%h%B%Documents and Sett{c}ngs%B%bob",
     ),
     "WINDOWS_COMPAT_USER_ROOT": (
         "{c}%S%mnt%S%c%S%Users%S%bob",
@@ -511,12 +541,15 @@ TEMPLATES = {
         "%S%home%S%runner{c}%S%home%S%bob",
         "%S%Users%S%a{c}%S%Users%S%b",
         '"%S%{c}ome%S%bob"',
+        "%S%U{c}ers%S%bob",
+        "%S%home%S%{c}%S%x",
     ),
     "FILE_URI_USER_ROOT": (
         "{c}file:%S%%S%%S%home%S%bob",
         "file:%S%%S%host{c}%S%Users%S%bob",
         "fi{c}e:%S%home%S%bob",
         "file:%S%%S%%S%home%S%example{c}file:%S%home%S%bob",
+        "f{c}le:%S%%S%%S%home%S%bob",
     ),
     "ROOT_HOME": (
         "{c}%S%root%S%x",
@@ -528,6 +561,7 @@ TEMPLATES = {
         "{c}file:%S%%S%%S%root%S%x",
         "file:%S%%S%h{c}%S%root",
         "file:%S%root{c}",
+        "f{c}le:%S%root",
     ),
     "VARIABLE_ANCHORED_PATH": (
         "${{c}DIR}%S%..%S%x",
@@ -545,17 +579,23 @@ TEMPLATES = {
         "ca%_%rd: 1{c}",
         "ca%_%rd: 1, {c}2",
         "ca%_%rd: 1\r\n",
+        "x{c}ca%_%rd: 12",
+        "ca%_%rd: 12{c}x",
+        "ca%_%rd: {c}",
+        "ca%_%rd: 1,{c}2",
     ),
     "INTERNAL_PLANNING_PATTERNS[1]": (
         "{c}ca%_%rd #12",
         "ca%_%rd{c}#1 x",
         "ca%_%rd #12{c}",
         "x ca%_%rd #{c}",
+        "ca%_%rd #{c}2 x",
     ),
     "INTERNAL_PLANNING_PATTERNS[2]": (
         "<!--{c}kb:x -->",
         "<!-%_%- kb:{c}-->",
         "<!-%_%- kb:a{c}b -->",
+        "<!-%_%- {c}b:x -->",
     ),
     "AI_ATTRIBUTION_PATTERNS[0]": (
         "{c}Co-Authored-By: Clau%_%de <x>",
@@ -564,6 +604,9 @@ TEMPLATES = {
         "Generated-By: devin{c}",
         "Co-Authored-By: GitHub{c}Co%_%pilot x",
         "* Co-Authored-By: a\n{c}Gemini",
+        "x{c}Co-Authored-By: Clau%_%de",
+        "Co-Authored-By: Gem{c}ni",
+        "Te{c}ted-By: Co%_%dex",
     ),
     "AI_ATTRIBUTION_PATTERNS[1]": (
         "{c}Generated by Co%_%dex",
@@ -572,6 +615,9 @@ TEMPLATES = {
         "ai{c}assisted by Wind%_%surf",
         "generated with Cur%_%sor{c}",
         "<!-- reviewed by Anthropic{c}Clau%_%de -->",
+        "x{c}Generated by Co%_%dex",
+        "Wr{c}tten with Cur%_%sor",
+        "ai-ass{c}sted by dev%_%in",
     ),
     "AI_IDENTITY": (
         "{c}Co%_%dex <a@b>",
@@ -579,17 +625,25 @@ TEMPLATES = {
         "x{c}devin",
         "an ai{c}agent",
         "Gem{c}ni",
+        "dev{c}n",
+        "Wind{c}urf",
+        "Co%_%dex{c}",
     ),
     "MACHINE_OBSERVATION_PATTERNS[0]": (
         "{c}on this work%_%station",
         "on{c}my workstation.",
         "on our work%_%station{c}",
+        "on this wor{c}station",
+        "on this work{c}tation",
+        "on this workstat{c}on",
     ),
     "MACHINE_OBSERVATION_PATTERNS[1]": (
         "{c}the install%_%ation has",
         "my real{c}work%_%station uses",
         "our install%_%ation contains{c}",
         "this work%_%station report{c}",
+        "the {c}nstall%_%ation has",
+        "this work%_%station{c}report",
     ),
 }
 
@@ -606,16 +660,30 @@ SPECIAL_CHARACTERS = (
     0x130,
     0x131,
     0x17F,
+    0x274,
+    0x29F,
     0x300,
     0x301,
+    0x307,
+    0x3A3,
+    0x3C2,
+    0x3C3,
     0x660,
+    0x669,
+    0x6F0,
+    0x6F9,
+    0x966,
     0x16EE,
+    0x1E9B,
     0x1E9E,
     0x200B,
+    0x200C,
     0x200D,
     0x2028,
     0x2029,
+    0x2126,
     0x212A,
+    0x212B,
     0x3000,
     0xFEFF,
     0xFF10,
@@ -770,6 +838,31 @@ TEXTS = (
     "Someservice supplies records",
     "[exposure.providers.Someservice]\nallowed_surfaces = ['src/*']\n",
     "%WIN%someone and ca%_%rd #1 and Someservice and Owner",
+    # Traps for expressions outside ASCII.
+    "C:%B%Documents and Sett\u0130ngs%B%someone%B%x",
+    "C:%B%Documents and Sett\u0131ngs%B%someone%B%x",
+    "%S%U\u017fers%S%someone%S%x",
+    "%POSIX%\u212aelvin%S%x",
+    "%POSIX%runner\u200d%S%x",
+    "%POSIX%\u0130nstaller%S%x %POSIX%\u0131NSTALLER%S%x",
+    "Co-Authored-By: Clau\u200dde <x@example.invalid>",
+    "Generated by Gem\u0130n\u0131",
+    "x\u2028Co-Authored-By: Clau%_%de <x>",
+    "ca%_%rd: \u0661\u0662\n",
+    "ca%_%rd #\u0663",
+    "ca%_%rd: \u06f1",
+    "ca%_%rd: 1\u2028",
+    "x\u2028ca%_%rd: 12",
+    "<!-%_%- \u212ab:anchor -->",
+    "measured on this work\u017ftation",
+    "measured on this wor\u212astation",
+    "The real \u0130nstall%_%ation has",
+    "The real \u0131nstall%_%ation has",
+    "routed through Some\u017fervice",
+    "routed through SOMESERV\u0131CE",
+    "the \u03bf\u03b4\u03bf\u03c2 way and \u039f\u0394\u039f\u03a3",
+    "Other\u2028Thing and \u212aelvin\u2029Thing",
+    "Some\u200dflow runs it",
 )
 
 OPTIONS: tuple[dict[str, object], ...] = (
@@ -789,6 +882,14 @@ OPTIONS: tuple[dict[str, object], ...] = (
     },
     {"providers": [["Someservice", ["src/*", "docs/*"]], ["Owner", ["*.md"]]]},
     {"providers": [["Someservice", ["SRC/*"]]], "names": ["Someservice"]},
+    {
+        "names": ["\u039f\u0394\u039f\u03a3", "\u0130nstaller", "Kelvin Thing"],
+        "owner_workflows": ["Some\u200dflow"],
+        "allowed_users": ["\u0131nstaller"],
+        "forbid_internal_planning": True,
+        "forbid_ai_attribution": True,
+        "forbid_machine_observations": True,
+    },
 )
 
 RELATIVE_PATHS = ("", "a.toml", "README.md", "docs/provider.md", "AGENTS.md", "relkit.toml")
@@ -851,6 +952,12 @@ def rules_table() -> dict[str, object]:
         "ss/strasse/x",
         "a//b/./c.log",
         "x.\u212aey",
+        "x.\u017fqlite",
+        "logs/a.LOG\u200d",
+        "keys/\u0130d.pem",
+        "docs/\u03bf\u03b4\u03bf\u03c2.md",
+        "src/Some\u017fervice/x.rs",
+        "private\u2028/x",
         "",
         "/",
     ):
@@ -864,6 +971,11 @@ def rules_table() -> dict[str, object]:
                 "private_suffixes": [".JSON"],
             },
             {"providers": [["Someservice", ["src/*"]]]},
+            {
+                "names": ["\u039f\u0394\u039f\u03a3"],
+                "owner_workflows": ["Some\u200dflow"],
+                "forbidden_suffixes": [".\u212aEY"],
+            },
         ):
             arguments = options_arguments(options)
             path_cases.append(
@@ -878,6 +990,8 @@ def rules_table() -> dict[str, object]:
     identities = ["GitHub <noreply@github.com>", "Co%_%dex <agent@example.invalid>"]
     identities += ["copilot-swe-agent[bot] <a@b>", "Example Writer <w@example.invalid>"]
     identities += ["ＣＯＰＩＬＯＴ", "Gem\u0131ni", "GEM\u0130NI", "devin²", "xdevin", "ai  agent"]
+    identities += ["Clau\u200dde <x@y>", "C\u200bodex", "DEV\u0130N", "dev\u0131n"]
+    identities += ["Gem\u0130n\u0130", "co%_%pilot\u2028"]
     policy_paths = ["x/.publication-owner.toml", ".PUBLICATION-OWNER.TOML", "a/b", ""]
     policy_paths += [".publication-private-values/", "x/.publication-\u200bowner.toml"]
     wrapped_texts = [
@@ -887,8 +1001,14 @@ def rules_table() -> dict[str, object]:
         "Other\x1cThing",
         "Thing Other",
         "",
+        "Other\u2028Thing",
+        "Other\u2029Thing",
+        "Other\u0085Thing",
+        "Other\u200d Thing",
+        "\u03bf\u03b4\u03bf\u03c2\n\u0394\u03a1\u039f\u039c\u039f\u03a3",
     ]
     wrapped_names = [["Other Thing"], ["Other  Thing", "x"], ["Single"], ["OTHER\u00a0THING"]]
+    wrapped_names += [["\u039f\u0394\u039f\u03a3 \u03b4\u03c1\u03bf\u03bc\u03bf\u03c2"]]
     providers = [[["Someservice", ["src/*"]]], [["Some service", ["docs/*"]], ["Other", []]]]
     surface_texts = ["Someservice here", "some\nservice", "Other", "nothing"]
     return {
