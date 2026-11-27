@@ -524,7 +524,12 @@ mod tests {
         assert!(message.contains("withdrawn"), "{message}");
         // The worktree audit runs, --no-download only governs provisioning, and the
         // baseline check, the owner audit and its sandbox run in the worktree.
-        for arguments in [&[][..], &["--no-download"], &["--strict"], &["--owner", "--sandbox"]] {
+        for arguments in [
+            &[][..],
+            &["--no-download"],
+            &["--strict"],
+            &["--owner", "--sandbox"],
+        ] {
             assert_eq!(refusal(&audit(arguments)), None, "{arguments:?}");
         }
     }

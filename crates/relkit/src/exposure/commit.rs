@@ -262,7 +262,7 @@ pub fn judge(
         .zip(git::batch_objects(root, &objects, "blob", cancel)?)
     {
         for change in held {
-            let findings = payload::content_findings(&payload, &checks.text(&change.path));
+            let findings = payload::owner_details(&payload, checks.text(&change.path));
             for (kind, detail) in findings.iter() {
                 record(&change.path, kind, detail);
             }
