@@ -12,3 +12,4 @@
 "audit-owner-pattern-dollar-before-a-final-newline" = "DIFFERENCES.md#d2"
 "audit-owner-previous-guard-template-is-withdrawn" = "DIFFERENCES.md#d7"
 "audit-owner-guard-not-utf8-is-drifted" = "DIFFERENCES.md#d8"
+"audit-archive-with-a-corrupt-member-is-archive-limit" = "DIFFERENCES.md#d9"

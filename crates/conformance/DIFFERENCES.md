@@ -150,3 +150,19 @@ message that says how to review and reinstall it, not a decoding error that name
 neither the hook nor the fix.
 
 Made under the maintainer's direction of 2026-11-26 to improve the tool for its purpose.
+
+## <a id="d9"></a>D9. An archive member that cannot be read
+
+**What differs.** An archive whose member cannot be read is an `archive-limit` finding
+(`archive could not be inspected safely`) in the Rust implementation, and the audit goes
+on: a member whose compressed stream is corrupt, whose name is flagged as UTF-8 but is
+not, or whose offset points before the archive. The reference reports the same finding
+for the archives Python's `zipfile` rejects with its own errors, but these raise other
+errors, and the audit stops: it exits 2 with `internal_error` under `--json` and 1 with
+a traceback otherwise (`audit-archive-with-a-corrupt-member-is-archive-limit`).
+
+**Why.** One damaged archive should not hide the rest of a tree's findings behind an
+internal error. An archive that cannot be read is already an `archive-limit` finding, so
+an archive that cannot be read for these reasons is one too.
+
+Made under the maintainer's direction of 2026-11-26 to improve the tool for its purpose.

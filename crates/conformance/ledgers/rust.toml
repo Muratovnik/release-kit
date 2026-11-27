@@ -12,6 +12,11 @@
 "audit-private-values-inside-archives" = "archives and the hosted CI check"
 "audit-unreadable-archive-is-archive-limit" = "archives and the hosted CI check"
 "audit-hosted-ci-public-only" = "archives and the hosted CI check"
+"audit-archive-nested-deeper-than-the-limit" = "archives and the hosted CI check"
+"audit-archive-with-a-corrupt-member-is-archive-limit" = "archives and the hosted CI check"
+
+# Archives under an excluded path
+"audit-excluded-archive-is-judged-by-the-owners-rules" = "archives under an excluded path"
 
 # The push audit
 "push-stdin-judges-only-the-pushed-range" = "the push audit (--push)"

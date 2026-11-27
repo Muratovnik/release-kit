@@ -1,0 +1,52 @@
+description = """
+An archive whose member cannot be read is an archive-limit finding and the audit goes
+on: here a member whose compressed stream is corrupt, and a member whose name is
+flagged as UTF-8 but is not."""
+
+[[fixture.commits]]
+message = "chore: add damaged artifacts"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+[fixture.commits.hex]
+"stream.zip" = """
+504b03041400000008000000215cf8a6b51b1b0000004200000005000000612e
+747874d4d2b1d2a9f7cecf4d2d4e2d2acb4c4e55c8482d4ae52a25411400504b
+010214001400000008000000215cf8a6b51b1b00000042000000050000000000
+000000000000a48100000000612e747874504b05060000000001000100330000
+003e0000000000
+"""
+"name.zip" = """
+504b03041400000808000000215c0a4f263d08000000060000000700000061ff
+fe2e7478744bce494dcce30200504b010214001400000808000000215c0a4f26
+3d0800000006000000070000000000000000000000a4810000000061fffe2e74
+7874504b05060000000001000100350000002d0000000000
+"""
+
+[run]
+args = ["audit", "--json"]
+
+[run.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+stderr = ["stream.zip: archive-limit (archive could not be inspected safely)"]
+json = """
+{
+  "data": {
+    "exposure": {
+      "new": [
+        "<any order>",
+        {"path": "stream.zip", "kind": "archive-limit"},
+        {"path": "name.zip", "kind": "archive-limit"}
+      ]
+    }
+  }
+}
+"""

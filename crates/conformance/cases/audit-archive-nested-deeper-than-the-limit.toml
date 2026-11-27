@@ -1,0 +1,77 @@
+description = """
+Archives nested in an archive are opened down to three below the file: a private value
+there is a private-value finding naming its member, while an archive four below the
+file is not opened and the file is an archive-limit finding."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: add nested artifacts"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+[fixture.commits.hex]
+"shallow.zip" = """
+504b03041400000008000000215c3c2f0b22fc000000230100000a0000006c65
+76656c322e7a69700bf0666611616060e0606060508c992e2c1cbd968181e12a
+030303170303434e6a596a8ea15e556601f787b434c1c4848407090909013d95
+5555b79b2bd8d8dae2d8d8d8f4d8d8dae65cd974458679efaa334ceff833339b
+3a3939f985848498aaeaf2ce44ee3dda327367a4858bebd592d5877fa976c72c
+5aff7bf6779b7dc192f2d9f2bbbf6d8abdeb543a7bd2decf9bc2a24a25378448
+48974ad9182427cd4ebbf4c470f1c48ff766c9b05aa7a63d4df34c7b96f694c3
+b18d21df4d4d90ed0e5f63a36aaf82d0c3350cf9616613389499959b5999999d
+ad23241902bc19994418707b0b0696348248842703bc59d940228c0c8c0c1650
+f50c0c00504b010214001400000008000000215c3c2f0b22fc00000023010000
+0a0000000000000000000000a481000000006c6576656c322e7a6970504b0506
+000000000100010038000000240100000000
+"""
+"deep.zip" = """
+504b03041400000008000000215c2eeed97655010000720100000a0000006c65
+76656c332e7a69700bf0666611616060e0606060508cb1d1e756fac3c0c0a0cc
+c8c0c0c5c0c090935a969a63a4579559c0fd212d4d303121e14142424240cf4c
+3d1d99bdd31a1b1f6a3133338b33333bfb654566f52d8c0b4d63fcdebec5e4e0
+919616764e4e4e46dba9a1a1db676bdfb871ebd18d1b37bedcb871eb59cccd12
+d7b6caf7ab8c7ddeff30369e6d6569f9b3b5a565c6aa579fceb9bcb3bd65549c
+bea4b5fbf5d54957dbeb57961dd789fa5ffdad7c76edc1499f6e7edabd3fb76b
+efeb10abea4bf7cecf3eb4c84bd5bcc5c363bad74d0915f5b37ebbbf1c29f878
+a4ff7bdac90d51cb97d9fa7ef6a99ef66dcae18dbd8af77d7d27bce58b4f5e9c
+b5bee9c261539e9f8969c21653664e9d1d3973e6dcb5ca2a924c7b2467ba4814
+5473b34d3369f2685167de1379d341a987a787472ce02b0f0f43803723930803
+ee508281258d2012116601deac6c2011460646060b0606061546903200504b01
+0214001400000008000000215c2eeed97655010000720100000a000000000000
+0000000000a481000000006c6576656c332e7a6970504b050600000000010001
+00380000007d0100000000
+"""
+
+[run]
+args = ["audit", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+stderr = [
+  "shallow.zip: private-value (archive entry deep.txt)",
+  "deep.zip: archive-limit (nested archive depth exceeds the safe inspection budget)",
+]
+json = """
+{
+  "data": {
+    "exposure": {
+      "new": [
+        "<any order>",
+        {"path": "shallow.zip", "kind": "private-value"},
+        {"path": "deep.zip", "kind": "archive-limit"}
+      ]
+    }
+  }
+}
+"""

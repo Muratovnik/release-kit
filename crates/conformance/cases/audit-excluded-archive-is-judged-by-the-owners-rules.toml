@@ -1,0 +1,48 @@
+description = """
+An exclusion does not hide what the owner's rules find: a private value in a member of
+a ZIP archive under an excluded path is still a private-value finding, and the archive
+is still listed as excluded."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "test: add a fixture archive"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+exclude = ["fixtures/*"]
+"""
+[fixture.commits.hex]
+"fixtures/bundle.zip" = """
+504b03041400000008000000215cf8a6b51b1b00000042000000090000006e6f
+7465732e7478742b2d4e2d5608cecf4d2d4e2d2acb4c4e55c8482d4ae52a2541
+1400504b010214001400000008000000215cf8a6b51b1b000000420000000900
+00000000000000000000a481000000006e6f7465732e747874504b0506000000
+000100010037000000420000000000
+"""
+
+[run]
+args = ["audit", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+stderr = ["fixtures/bundle.zip: private-value (archive entry notes.txt)"]
+json = """
+{
+  "data": {
+    "exposure": {
+      "new": [{"path": "fixtures/bundle.zip", "kind": "private-value"}],
+      "excluded": ["fixtures/bundle.zip"]
+    }
+  }
+}
+"""
