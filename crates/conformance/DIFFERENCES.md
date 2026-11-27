@@ -166,3 +166,24 @@ internal error. An archive that cannot be read is already an `archive-limit` fin
 an archive that cannot be read for these reasons is one too.
 
 Made under the maintainer's direction of 2026-11-26 to improve the tool for its purpose.
+
+## <a id="d10"></a>D10. An interrupted audit
+
+**What differs.** The Rust implementation ends an audit interrupted by Ctrl-C, Ctrl-Break
+or SIGINT the same way in text mode and under `--json`: exit 130 with `Command
+interrupted; inspect state before retrying` and its summary line in text mode, exit 3
+with the `interrupted` error under `--json`, and no workspace left below `.git/relkit`.
+The reference does this only for Ctrl-C under `--json`. In text mode it does not catch
+the interrupt: on Windows it exits 0xC000013A with a traceback and no summary line, on
+Linux it dies by the signal, and there an interrupt that lands while Betterleaks writes
+its cache leaves that cache in the workspace. On Windows, Ctrl-Break ends it at once with
+no output, and the workspace with its copy of the tracked tree stays behind.
+
+**Why.** The `--json` result of an interrupted command (exit 3, `interrupted`,
+`docs/cli-json.md`) should not depend on which console event stopped it; text mode ends
+with the conventional 130 and the summary line every command prints; and a stopped
+audit should not leave a copy of the repository's files behind it. A black-box case
+cannot send a console event, so no case pins this; the acceptance run that compared both
+implementations under each event on Windows and Linux is the evidence.
+
+Made under the maintainer's direction of 2026-11-26 to improve the tool for its purpose.
