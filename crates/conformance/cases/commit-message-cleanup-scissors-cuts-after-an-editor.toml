@@ -1,0 +1,39 @@
+description = """
+`commit.cleanup = scissors` after an editor ran makes Git cut the message at the
+scissors line. The line below it names a private value and is not recorded, so the
+commit passes with exit 0."""
+
+[fixture]
+config = [["commit.cleanup", "scissors"]]
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+"README.md" = "# Example\n"
+
+[fixture.outside]
+"message.txt" = """
+docs: a clean subject
+
+# ------------------------ >8 ------------------------
+-removed line naming Someservice
+"""
+
+[run]
+args = ["audit", "--commit", "--message", "${scratch}/message.txt", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+
+[expect]
+exit = 0
+stderr = ["relkit audit: passed (0 staged path(s) and the message checked) (owner policy enforced)"]
+json = """
+{
+  "data": {"scope": "commit", "changed_paths": 0, "message_checked": true, "owner_policy": true},
+  "errors": []
+}
+"""

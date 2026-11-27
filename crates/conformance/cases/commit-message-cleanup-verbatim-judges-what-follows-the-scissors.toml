@@ -1,0 +1,40 @@
+description = """
+`commit.cleanup = verbatim` makes Git record the message as it is, even after an editor
+ran: nothing is cut at the scissors line and no comment is stripped. A line below the
+scissors line that names a private value is therefore judged, and refuses the commit
+with exit 1."""
+
+[fixture]
+config = [["commit.cleanup", "verbatim"]]
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+"README.md" = "# Example\n"
+
+[fixture.outside]
+"message.txt" = """
+docs: a clean subject
+
+# ------------------------ >8 ------------------------
+a line Git records here, naming Someservice
+"""
+
+[run]
+args = ["audit", "--commit", "--message", "${scratch}/message.txt", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+
+[expect]
+exit = 1
+stderr = ["  commit message: private-value"]
+json = """
+{
+  "data": {"scope": "commit", "changed_paths": 0, "message_checked": true},
+  "errors": [{"code": "check_failed", "message": "commit message: private-value"}]
+}
+"""

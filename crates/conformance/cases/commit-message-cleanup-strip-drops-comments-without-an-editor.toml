@@ -1,0 +1,39 @@
+description = """
+`commit.cleanup = strip` makes Git strip comment lines even when no editor ran
+(`GIT_EDITOR=:`), so a comment line naming a private value is not recorded and the
+commit passes with exit 0."""
+
+[fixture]
+config = [["commit.cleanup", "strip"]]
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+"README.md" = "# Example\n"
+
+[fixture.outside]
+"message.txt" = """
+docs: a clean subject
+
+# a comment naming Someservice, which Git strips
+"""
+
+[run]
+args = ["audit", "--commit", "--message", "${scratch}/message.txt", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+GIT_EDITOR = ":"
+
+[expect]
+exit = 0
+stderr = ["relkit audit: passed (0 staged path(s) and the message checked) (owner policy enforced)"]
+json = """
+{
+  "data": {"scope": "commit", "changed_paths": 0, "message_checked": true, "owner_policy": true},
+  "errors": []
+}
+"""

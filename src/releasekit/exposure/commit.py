@@ -14,6 +14,7 @@ would teach the owner to bypass the hook, which costs the private policy with it
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -30,6 +31,10 @@ NEW_NAME = frozenset("ACR")
 # `git commit --verbose` appends the diff below this line; Git drops it, and so must a
 # check of the message, or the removed lines of the diff would be judged as prose.
 SCISSORS = re.compile(r"^\S+ -{24} >8 -{24}\s*$", re.MULTILINE)
+# The modes of `git commit --cleanup` and `commit.cleanup` besides `default`. Git runs
+# the commit-msg hook with `GIT_EDITOR=:` exactly when it opens no editor.
+CLEANUP_MODES = frozenset({"strip", "whitespace", "verbatim", "scissors"})
+NO_EDITOR = ":"
 # Every option that a user's configuration could otherwise change in this output.
 DIFF_OPTIONS = (
     "--cached",
@@ -185,15 +190,53 @@ def added_hunks(root: Path) -> dict[str, list[str]]:
     return hunks
 
 
-def message_text(root: Path, path: Path) -> str:
-    """The message Git will record: comments and a verbose diff removed, as Git does."""
-    raw = path.read_bytes().decode("utf-8", errors="replace")
-    if cut := SCISSORS.search(raw):
+def cleanup_mode(configured: str | None, *, editor: bool) -> str:
+    """The cleanup Git applies to a message: `strip`, `whitespace`, `verbatim` or `scissors`.
+
+    `configured` is `commit.cleanup`. Unset or `default`, Git strips comments only from a
+    message an editor ran on; `scissors` cuts only after an editor, otherwise it is
+    `whitespace`. A `--cleanup` option given to `git commit` is not visible to the hook.
+    """
+    if configured not in CLEANUP_MODES:
+        return "strip" if editor else "whitespace"
+    if configured == "scissors" and not editor:
+        return "whitespace"
+    return configured
+
+
+def configured_cleanup(root: Path) -> str | None:
+    """`commit.cleanup` as Git reads it in `root`, or None when it is unset."""
+    configured = audit._git(root, ["config", "--get", "commit.cleanup"])
+    if configured.returncode == 1:
+        return None
+    if configured.returncode != 0:
+        raise RuntimeError(configured.stderr.strip() or "git config could not read commit.cleanup")
+    return configured.stdout.strip()
+
+
+def recorded_message(root: Path, raw: str, mode: str) -> str:
+    """`raw` as Git records it under the cleanup `mode`.
+
+    `strip` also cuts at the scissors line: below it `git commit --verbose` appends the
+    diff, which Git drops, and the hook cannot see whether `--verbose` was given.
+    """
+    if mode == "verbatim":
+        return raw
+    if mode in ("strip", "scissors") and (cut := SCISSORS.search(raw)):
         raw = raw[: cut.start()]
-    stripped = audit._git(root, ["stripspace", "--strip-comments"], stdin=raw)
+    # `git stripspace` reads the comment character Git uses in this repository.
+    arguments = ["stripspace", "--strip-comments"] if mode == "strip" else ["stripspace"]
+    stripped = audit._git(root, arguments, stdin=raw)
     if stripped.returncode != 0:
         raise RuntimeError(stripped.stderr.strip() or "git stripspace failed")
     return stripped.stdout
+
+
+def message_text(root: Path, path: Path) -> str:
+    """The message Git will record, cleaned up as Git will clean it up."""
+    raw = path.read_bytes().decode("utf-8", errors="replace")
+    editor = os.environ.get("GIT_EDITOR") != NO_EDITOR
+    return recorded_message(root, raw, cleanup_mode(configured_cleanup(root), editor=editor))
 
 
 def judge(

@@ -24,7 +24,7 @@ from unittest.mock import patch
 from test_update import artifact_bytes
 
 from releasekit import cli, owner, protection
-from releasekit.exposure import rules
+from releasekit.exposure import commit, rules
 
 PRIVATE_VALUE = "Someservice"
 # The stand-in projection below is a script, not an archive the full audit could open.
@@ -218,6 +218,44 @@ class CommitScopeTests(CommitRepository):
         self.assertEqual(1, code, err)
         self.assertIn("commit message: private-value", err)
 
+    def test_the_message_is_cleaned_up_as_git_will_clean_it_up(self) -> None:
+        # `git help commit`, `--cleanup`: `default` is `strip` after an editor and
+        # `whitespace` without one; `scissors` cuts only after an editor.
+        for configured, editor, mode in (
+            (None, True, "strip"),
+            (None, False, "whitespace"),
+            ("default", True, "strip"),
+            ("default", False, "whitespace"),
+            ("strip", False, "strip"),
+            ("whitespace", True, "whitespace"),
+            ("verbatim", True, "verbatim"),
+            ("scissors", True, "scissors"),
+            ("scissors", False, "whitespace"),
+        ):
+            with self.subTest(configured=configured, editor=editor):
+                self.assertEqual(mode, commit.cleanup_mode(configured, editor=editor))
+
+        raw = "subject\n\n# comment\n# " + "-" * 24 + " >8 " + "-" * 24 + "\nbelow\n"
+        for mode, kept, dropped in (
+            ("strip", ["subject"], ["# comment", "below"]),
+            ("scissors", ["subject", "# comment"], ["below"]),
+            ("whitespace", ["subject", "# comment", "below"], []),
+            ("verbatim", ["subject", "# comment", "below"], []),
+        ):
+            with self.subTest(mode=mode):
+                text = commit.recorded_message(self.root, raw, mode)
+                lines = text.splitlines()
+                for line in kept:
+                    self.assertIn(line, lines)
+                for line in dropped:
+                    self.assertNotIn(line, lines)
+        self.assertEqual(raw, commit.recorded_message(self.root, raw, "verbatim"))
+
+    def test_a_configuration_git_cannot_read_stops_the_message_check(self) -> None:
+        (self.root / ".git" / "config").write_text("[broken\n", encoding="utf-8")
+        with self.assertRaises(RuntimeError):
+            commit.configured_cleanup(self.root)
+
     def test_nothing_staged_passes(self) -> None:
         code, out, err = self.audit("--owner")
 
@@ -375,6 +413,25 @@ class CommitGuardTests(CommitRepository):
 
         self.assertNotEqual(0, refused.returncode)
         self.assertIn("commit message: private-value", refused.stderr)
+
+    def test_a_comment_line_git_records_without_an_editor_is_judged(self) -> None:
+        # `-m` opens no editor, so Git keeps the comment line in the recorded message.
+        before = self.head()
+        comment = f"# names {PRIVATE_VALUE}"
+
+        refused = self.commit("--allow-empty", "-m", "docs: a note", "-m", comment)
+
+        self.assertNotEqual(0, refused.returncode)
+        self.assertIn("commit message: private-value", refused.stderr)
+        self.assertEqual(before, self.head())
+
+        cleanup = ("-c", "commit.cleanup=strip")
+        stripped = self.hooked(
+            *cleanup, "commit", "-q", "--allow-empty", "-m", "docs: a note", "-m", comment
+        )
+
+        self.assertEqual(0, stripped.returncode, stripped.stderr)
+        self.assertEqual("docs: a note", self.git("log", "-1", "--format=%B"))
 
     def test_commit_all_and_a_pathspec_are_judged_on_the_index_git_commits(self) -> None:
         # Both hand the hook a temporary index; the default index still holds HEAD.

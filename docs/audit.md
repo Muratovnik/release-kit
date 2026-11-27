@@ -208,8 +208,10 @@ Commit scope is what the [commit guard](#repository-guard) runs on every commit.
 judges only what the next commit adds against the [private owner
 policy](#private-owner-policy): the lines the staged diff adds, the names of paths it
 creates or renames, the whole of each changed file Git shows as binary (archives
-included), and, with `--message`, the commit message Git will record, without its
-comment lines or the diff `git commit --verbose` appends. A value already in a file is
+included), and, with `--message`, the commit message Git will record, cleaned up as
+`commit.cleanup` or Git's default says: after an editor its comment lines and the diff
+`git commit --verbose` appends are dropped, while a message given with `-m` or `-F` keeps
+its comment lines, as Git records them. A value already in a file is
 not judged again when a commit edits another line. Public rules, both engines,
 `relkit.toml`, the baseline and the guards are not read: a repository that still fails
 a public rule can keep committing, and the full audit keeps those verdicts. Its cost

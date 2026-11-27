@@ -1,0 +1,41 @@
+description = """
+`commit.cleanup = scissors` cuts the message at the scissors line only when an editor
+ran. Without one (`GIT_EDITOR=:`) Git records everything with the `whitespace` cleanup,
+so the line below the scissors line, which names a private value, is judged and refuses
+the commit with exit 1."""
+
+[fixture]
+config = [["commit.cleanup", "scissors"]]
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+"README.md" = "# Example\n"
+
+[fixture.outside]
+"message.txt" = """
+docs: a clean subject
+
+# ------------------------ >8 ------------------------
+a line Git records here, naming Someservice
+"""
+
+[run]
+args = ["audit", "--commit", "--message", "${scratch}/message.txt", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+GIT_EDITOR = ":"
+
+[expect]
+exit = 1
+stderr = ["  commit message: private-value"]
+json = """
+{
+  "data": {"scope": "commit", "changed_paths": 0, "message_checked": true},
+  "errors": [{"code": "check_failed", "message": "commit message: private-value"}]
+}
+"""

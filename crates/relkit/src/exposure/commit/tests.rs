@@ -171,6 +171,81 @@ fn the_message_drops_comments_and_the_verbose_diff() {
 }
 
 #[test]
+fn the_cleanup_is_the_one_git_will_apply() {
+    // `git help commit`, `--cleanup`: `default` is `strip` after an editor and
+    // `whitespace` without one; `scissors` cuts only after an editor.
+    for (configured, editor, cleanup) in [
+        (None, true, Cleanup::Strip),
+        (None, false, Cleanup::Whitespace),
+        (Some("default"), true, Cleanup::Strip),
+        (Some("default"), false, Cleanup::Whitespace),
+        (Some("strip"), false, Cleanup::Strip),
+        (Some("whitespace"), true, Cleanup::Whitespace),
+        (Some("verbatim"), true, Cleanup::Verbatim),
+        (Some("scissors"), true, Cleanup::Scissors),
+        (Some("scissors"), false, Cleanup::Whitespace),
+    ] {
+        assert_eq!(
+            Cleanup::chosen(configured, editor),
+            cleanup,
+            "{configured:?}, editor {editor}"
+        );
+    }
+}
+
+#[test]
+fn each_cleanup_keeps_what_git_records() {
+    let (directory, cancel) = repository();
+    let dashes = "-".repeat(24);
+    let raw = format!("subject\n\n# comment\n# {dashes} >8 {dashes}\nbelow\n");
+    for (cleanup, kept, dropped) in [
+        (
+            Cleanup::Strip,
+            &["subject"][..],
+            &["# comment", "below"][..],
+        ),
+        (
+            Cleanup::Scissors,
+            &["subject", "# comment"][..],
+            &["below"][..],
+        ),
+        (
+            Cleanup::Whitespace,
+            &["subject", "# comment", "below"][..],
+            &[][..],
+        ),
+        (
+            Cleanup::Verbatim,
+            &["subject", "# comment", "below"][..],
+            &[][..],
+        ),
+    ] {
+        let text = recorded_message(directory.path(), raw.clone(), cleanup, &cancel)
+            .expect("recorded message");
+        let lines: Vec<&str> = text.lines().collect();
+        for line in kept {
+            assert!(lines.contains(line), "{cleanup:?} keeps {line:?}: {text:?}");
+        }
+        for line in dropped {
+            assert!(
+                !lines.contains(line),
+                "{cleanup:?} drops {line:?}: {text:?}"
+            );
+        }
+    }
+    let verbatim = recorded_message(directory.path(), raw.clone(), Cleanup::Verbatim, &cancel);
+    assert_eq!(verbatim.expect("verbatim"), raw);
+}
+
+#[test]
+fn a_configuration_git_cannot_read_stops_the_message_check() {
+    let (directory, cancel) = repository();
+    std::fs::write(directory.path().join(".git").join("config"), "[broken\n").expect("config");
+    let error = configured_cleanup(directory.path(), &cancel).expect_err("refused");
+    assert!(matches!(error, Fault::Failed(_)), "{error}");
+}
+
+#[test]
 fn the_scissors_line_is_recognised_only_whole() {
     let dashes = "-".repeat(24);
     assert!(SCISSORS.is_match(&format!("subject\n# {dashes} >8 {dashes}\ndiff\n")));

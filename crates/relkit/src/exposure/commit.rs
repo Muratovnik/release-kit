@@ -464,7 +464,7 @@ fn c_escape(letter: u8) -> Option<u8> {
     })
 }
 
-/// The message Git will record: comments and a verbose diff removed, as Git does.
+/// The message Git will record, cleaned up as Git will clean it up.
 pub fn message_text(root: &Path, path: &Path, cancel: &Cancel) -> Result<String, Fault> {
     let bytes = std::fs::read(path).map_err(|error| {
         Fault::Failed(format!(
@@ -472,16 +472,90 @@ pub fn message_text(root: &Path, path: &Path, cancel: &Cancel) -> Result<String,
             path.display()
         ))
     })?;
-    let mut text = String::from_utf8_lossy(&bytes).into_owned();
-    if let Some(cut) = SCISSORS.find(&text) {
+    let editor = std::env::var_os("GIT_EDITOR").is_none_or(|editor| editor != NO_EDITOR);
+    let cleanup = Cleanup::chosen(configured_cleanup(root, cancel)?.as_deref(), editor);
+    recorded_message(
+        root,
+        String::from_utf8_lossy(&bytes).into_owned(),
+        cleanup,
+        cancel,
+    )
+}
+
+/// What Git runs the commit-msg hook with in `GIT_EDITOR` exactly when it opens no editor.
+const NO_EDITOR: &str = ":";
+
+/// The cleanup Git applies to a commit message (`git commit --cleanup`, `commit.cleanup`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cleanup {
+    /// Comment lines removed, whitespace tidied.
+    Strip,
+    /// Whitespace tidied, comment lines kept.
+    Whitespace,
+    /// The message as it is.
+    Verbatim,
+    /// As `Whitespace`, and everything from the scissors line on removed.
+    Scissors,
+}
+
+impl Cleanup {
+    /// The cleanup for `commit.cleanup` set to `configured`, after an editor ran or not.
+    ///
+    /// Unset or `default`, Git strips comments only from a message an editor ran on;
+    /// `scissors` cuts only after an editor, otherwise it is `whitespace`. A `--cleanup`
+    /// option given to `git commit` is not visible to the hook.
+    pub fn chosen(configured: Option<&str>, editor: bool) -> Cleanup {
+        match configured {
+            Some("strip") => Cleanup::Strip,
+            Some("whitespace") => Cleanup::Whitespace,
+            Some("verbatim") => Cleanup::Verbatim,
+            Some("scissors") if editor => Cleanup::Scissors,
+            Some("scissors") => Cleanup::Whitespace,
+            _ if editor => Cleanup::Strip,
+            _ => Cleanup::Whitespace,
+        }
+    }
+}
+
+/// `commit.cleanup` as Git reads it in `root`, or `None` when it is unset.
+fn configured_cleanup(root: &Path, cancel: &Cancel) -> Result<Option<String>, Fault> {
+    let output = git::run(root, &["config", "--get", "commit.cleanup"], None, cancel)?;
+    match output.code {
+        0 => Ok(Some(
+            String::from_utf8_lossy(&output.stdout).trim().to_owned(),
+        )),
+        1 => Ok(None),
+        _ => Err(Fault::Failed(
+            output.message("git config could not read commit.cleanup"),
+        )),
+    }
+}
+
+/// `text` as Git records it under `cleanup`.
+///
+/// `Strip` also cuts at the scissors line: below it `git commit --verbose` appends the
+/// diff, which Git drops, and the hook cannot see whether `--verbose` was given.
+pub fn recorded_message(
+    root: &Path,
+    mut text: String,
+    cleanup: Cleanup,
+    cancel: &Cancel,
+) -> Result<String, Fault> {
+    if cleanup == Cleanup::Verbatim {
+        return Ok(text);
+    }
+    if matches!(cleanup, Cleanup::Strip | Cleanup::Scissors)
+        && let Some(cut) = SCISSORS.find(&text)
+    {
         text.truncate(cut.start());
     }
-    let stripped = git::run(
-        root,
-        &["stripspace", "--strip-comments"],
-        Some(text.into_bytes()),
-        cancel,
-    )?;
+    // `git stripspace` reads the comment character Git uses in this repository.
+    let arguments: &[&str] = if cleanup == Cleanup::Strip {
+        &["stripspace", "--strip-comments"]
+    } else {
+        &["stripspace"]
+    };
+    let stripped = git::run(root, arguments, Some(text.into_bytes()), cancel)?;
     if !stripped.success() {
         return Err(Fault::Failed(stripped.message("git stripspace failed")));
     }

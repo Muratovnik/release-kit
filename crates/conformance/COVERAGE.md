@@ -194,6 +194,8 @@ harness stages changes with `[fixture.staged]` and writes a message file with
 | only the owner's kinds and `private-path` are judged; public findings are left to the full audit | port | `commit-public-findings-are-left-to-the-full-audit` |
 | owner workflows and private patterns on added lines, with their details, in kind order | port | `commit-owner-workflow-and-patterns-on-added-lines` |
 | `--message`: the message is judged without its comment lines and the verbose diff below the scissors line | port | `commit-message-is-judged-without-comments-or-verbose-diff` |
+| `--message` without an editor (`GIT_EDITOR=:`): comment lines and what follows the scissors line are judged, as Git records them | port | `commit-message-without-an-editor-keeps-its-comment-lines` |
+| `--message` and `commit.cleanup`: `strip`, `scissors` and `verbatim` are applied as Git applies them | port | `commit-message-cleanup-strip-drops-comments-without-an-editor`, `commit-message-cleanup-scissors-cuts-after-an-editor`, `commit-message-cleanup-scissors-without-an-editor-keeps-what-follows`, `commit-message-cleanup-verbatim-judges-what-follows-the-scissors` |
 | a message naming a private value refuses as `commit message` | port | `commit-message-naming-the-value-refuses` |
 | nothing staged passes; the report goes to standard output without `--json` | port | `commit-nothing-staged-passes` |
 | before the first commit everything staged counts as added | port | `commit-first-commit-of-a-repository-is-judged` |

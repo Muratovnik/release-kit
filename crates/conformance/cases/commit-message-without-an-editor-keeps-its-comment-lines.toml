@@ -1,0 +1,37 @@
+description = """
+Git strips comment lines from a message only when an editor ran. `git commit -m` and
+`-F` open none: Git runs the commit-msg hook with `GIT_EDITOR=:` and records the message
+with the `whitespace` cleanup, comment lines and the scissors line included. A comment
+line that names a private value is therefore judged, and refuses the commit with exit 1."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+"README.md" = "# Example\n"
+
+[fixture.outside]
+"message.txt" = """
+docs: a clean subject
+
+# a line Git records here, naming Someservice
+"""
+
+[run]
+args = ["audit", "--commit", "--message", "${scratch}/message.txt", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+GIT_EDITOR = ":"
+
+[expect]
+exit = 1
+stderr = ["  commit message: private-value"]
+json = """
+{
+  "data": {"scope": "commit", "changed_paths": 0, "message_checked": true},
+  "errors": [{"code": "check_failed", "message": "commit message: private-value"}]
+}
+"""
