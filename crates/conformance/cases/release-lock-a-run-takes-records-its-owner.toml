@@ -1,0 +1,47 @@
+description = """
+The lock a release takes records its owner: the PID, the tag, the root, this machine's
+host name and the time. A project check copies the lock while the release holds it, and
+the release removes the lock when it ends."""
+
+[[fixture.commits]]
+message = "feat: prepare example release"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"VERSION" = "1.0.0\n"
+"CHANGELOG.md" = """
+## [1.0.0] (2026-09-02)
+
+### Highlights
+
+- First useful release.
+"""
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[release]
+version_file = "VERSION"
+version_pattern = "^(.+)$"
+assets = []
+checks = [["relkit-case-command", "expect-file", "VERSION", "1.0.0\\n"], ["relkit-case-command", "copy", ".git/relkit/release.lock", ".git/lock-seen.json"]]
+smoke = [["relkit-case-command", "expect-file", "VERSION", "1.0.0\\n"]]
+smoke_platforms = ["win32", "linux", "darwin"]
+"""
+
+[[steps]]
+args = ["release", "prepare", "v1.0.0", "--json"]
+[steps.expect]
+exit = 0
+json = """
+{"data": {"candidate": {"status": "passed"}}}
+"""
+files_absent = [".git/relkit/release.lock"]
+[steps.expect.files]
+".git/lock-seen.json" = { json = """
+{"pid": "${any}", "tag": "v1.0.0", "root": "${root}", "host": "${hostname}", "at": "${any}"}
+""" }

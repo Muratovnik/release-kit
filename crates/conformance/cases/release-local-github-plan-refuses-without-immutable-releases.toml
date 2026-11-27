@@ -1,0 +1,64 @@
+description = """
+The github publisher relies on GitHub making a published release immutable: with
+immutable releases off for the repository, release plan refuses before anything is
+tagged or pushed."""
+
+[fixture]
+remote = true
+remote_url = "git@github.com:example/project.git"
+# The maintainer's identity, which the annotated tag is made with.
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[[fixture.commits]]
+message = "feat: prepare example release"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"VERSION" = "1.0.0\n"
+"CHANGELOG.md" = """
+## [1.0.0] (2026-09-02)
+
+### Highlights
+
+- First useful release.
+"""
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[release]
+publisher = "github"
+repository = "example/project"
+version_file = "VERSION"
+version_pattern = "^(.+)$"
+assets = ["application.bin", "SHA256SUMS"]
+checksum_file = "SHA256SUMS"
+build = [
+  ["relkit-case-command", "write", "{assets}/application.bin", "application"],
+  ["relkit-case-command", "write", "{assets}/SHA256SUMS", "1fe289205936c3fdb61158223892c7a8bee6ff4dfa085ea1c094ce0294e32114  application.bin\\n"],
+]
+checks = [["relkit-case-command", "expect-file", "VERSION", "1.0.0\\n"]]
+smoke = [["relkit-case-command", "expect-file", "{assets}/application.bin", "application"]]
+smoke_platforms = ["win32", "linux", "darwin"]
+"""
+
+
+[fixture.github]
+repository = "example/project"
+repository_id = 4242
+immutable_releases = false
+
+[[steps]]
+args = ["release", "plan", "v1.0.0"]
+
+[steps.expect]
+exit = 2
+stderr = ["immutable"]
+files_absent = [".git/refs/tags/v1.0.0"]
+[steps.expect.remote]
+absent = ["refs/tags/v1.0.0"]

@@ -34,13 +34,58 @@ tests. [COVERAGE.md](COVERAGE.md) maps the same surfaces to cases.
 
 | Test | Where | Cases, module or surface |
 | --- | --- | --- |
-| (rows follow) | | |
+| `test_a_draft_absent_from_a_stale_list_is_still_published` | case | `release-local-github-publishes-a-draft-the-releases-list-omits` |
+| `test_prepare_publish_verify_without_actions_or_payment_capabilities` | case | `release-local-github-prepares-publishes-and-verifies-without-actions` |
+| `test_lost_remote_responses_resume_without_duplicate_writes` | case | `release-local-github-resumes-lost-responses-without-duplicate-writes` |
+| `test_modified_candidate_is_refused_before_tag` | case | `release-local-github-refuses-a-modified-candidate-before-the-tag` |
+| `test_foreign_or_corrupted_draft_is_never_published` | case | `release-local-github-never-publishes-a-draft-someone-renamed` |
+| `test_changed_uploaded_file_is_not_overwritten_on_resume` | case | `release-local-github-does-not-overwrite-a-changed-file-on-the-draft` |
+| `test_failed_build_retries_same_number_without_tag` | case | `release-local-a-failed-build-leaves-no-tag-and-the-version-prepares-again` |
+| `test_disabled_immutability_refuses_plan_before_any_tag` | case | `release-local-github-plan-refuses-without-immutable-releases` |
+| `test_local_mode_rejects_ci_and_paid_provenance_requirements` | case | `release-local-github-refuses-provenance`, `release-local-github-refuses-ci-candidate-jobs` |
+| `test_offline_prepare_export_verify_and_next_without_hosting_or_remote` | case | `release-local-directory-exports-verifies-and-proposes-the-next-version`, `release-local-directory-verify-refuses-a-changed-exported-file` |
+| `test_interrupted_export_can_be_abandoned_without_hosting` | case | `release-local-directory-an-interrupted-export-can-be-abandoned` |
+| `test_gitlab_commit_links_are_checked_against_local_git` | case | `release-local-directory-gitlab-commit-links-are-checked-against-local-git` |
+| `test_a_release_without_files_is_created_published_and_verified` | case | `release-local-github-publishes-a-release-without-files` |
+| `test_a_file_someone_attached_afterwards_fails_verification` | unit | `release/local.rs`: verification compares the published files with the planned exact set. GitHub refuses a file added to an immutable release, and so does `stand-in-gh`, so no command can reach that state |
+| `test_plan_says_that_no_files_are_published` | case | `release-local-github-plan-says-that-no-files-are-published` |
+| `test_offline_release_without_files_exports_the_manifest_and_an_empty_set` | case | `release-local-directory-exports-a-release-without-files` |
+| `test_an_empty_asset_set_needs_no_build_and_no_checksum_manifest` | case | `release-local-directory-exports-a-release-without-files` |
+| `test_a_build_or_checksum_file_without_assets_is_refused` | case | `release-local-refuses-a-build-without-assets`, `release-local-refuses-a-checksum-file-without-assets` |
+| `test_a_local_release_with_files_still_needs_a_build` | case | `release-local-refuses-assets-without-a-build` |
+| `test_run_with_prepare_publishes_in_one_invocation_and_runs_the_gate_once` | case | `release-local-github-runs-prepare-and-publish-in-one-invocation` |
+| `test_a_stale_hash_stops_before_any_preparation` | case | `release-local-github-one-invocation-refuses-a-stale-plan-hash-before-preparing` |
+| `test_a_local_candidate_needs_no_ci_run_and_nothing_is_created_for_one` | case | `release-local-github-one-invocation-takes-no-ci-run` |
+| `test_the_one_invocation_logs_the_preparation_stages_in_run_log` | case | `release-local-github-runs-prepare-and-publish-in-one-invocation` |
+| `test_resume_is_a_new_invocation_and_reruns_the_gate_before_the_tag` | case | `release-local-github-resume-reruns-the-gate-before-the-tag` |
+| `test_prepare_flag_is_accepted_only_by_run` | case | `release-local-prepare-is-accepted-only-by-run` |
+| `test_plan_names_the_one_invocation_command_before_a_candidate_exists` | case | `release-local-github-plan-names-the-one-invocation-command` |
+| `test_the_actions_adapter_refuses_to_prepare_inside_run` | case | `release-actions-adapter-refuses-to-prepare-inside-run` |
 
 ## `tests/test_release_lock.py`
 
 | Test | Where | Cases, module or surface |
 | --- | --- | --- |
-| (rows follow) | | |
+| `test_a_lock_with_a_dead_owner_is_removed_and_a_release_can_then_run` | case | `release-unlock-removes-a-lock-whose-owner-is-gone-and-a-release-can-then-run` |
+| `test_a_lock_whose_owner_is_running_is_refused_and_the_owner_is_left_alone` | case | `release-unlock-refuses-a-lock-whose-owner-pid-is-running` |
+| `test_this_process_as_owner_is_refused` | unit | `release/lock.rs`: the liveness check finds the calling process itself running; a case cannot name the PID of the command under test before it starts |
+| `test_liveness_that_cannot_be_checked_is_not_proof` | unit | `release/lock.rs`: a liveness answer of unknown refuses; no command input makes the check fail |
+| `test_an_unreadable_or_malformed_owner_record_is_refused_with_the_path` | case | `release-unlock-refuses-a-lock-whose-owner-record-is-not-json`, `release-unlock-refuses-a-lock-whose-owner-record-names-no-owner`, `release-unlock-refuses-a-lock-whose-owner-record-pid-is-not-a-number` |
+| `test_a_lock_taken_for_another_root_tag_or_host_is_refused` | case | `release-unlock-refuses-a-lock-taken-for-another-root`, `release-unlock-refuses-a-lock-taken-for-another-tag`, `release-unlock-refuses-a-lock-taken-for-another-host` |
+| `test_omitting_the_version_unlocks_whatever_tag_holds_the_lock` | case | `release-unlock-without-a-version-removes-the-lock-of-any-tag` |
+| `test_no_lock_is_reported_without_error` | case | `release-unlock-reports-that-no-lock-exists` |
+| `test_an_older_lock_without_a_host_is_judged_on_the_evidence_it_has` | case | `release-unlock-judges-a-lock-without-a-host-on-the-evidence-it-has` |
+| `test_a_lock_that_changes_while_it_is_checked_is_not_removed` | unit | `release/lock.rs`: the lock's bytes are read again just before removal; the change has to land between two reads of one command |
+| `test_a_lock_a_real_run_takes_records_its_owner_identity` | case | `release-lock-a-run-takes-records-its-owner`, `release-unlock-removes-a-lock-whose-owner-is-gone-and-a-release-can-then-run` |
+| `test_unlock_accepts_no_publication_flags` | case | `release-unlock-accepts-no-publication-flags` |
+| `test_unconfirmed_cleanup_is_never_proven_by_a_stopped_pid` | case | `release-unlock-refuses-while-a-receipt-records-unconfirmed-cleanup` |
+| `test_an_unconfirmed_receipt_older_than_the_lock_is_not_this_locks_evidence` | case | `release-unlock-ignores-a-receipt-older-than-the-lock` |
+| `test_a_candidate_attempt_with_unconfirmed_cleanup_blocks_removal` | case | `release-unlock-refuses-while-a-candidate-attempt-records-unconfirmed-cleanup` |
+| `test_a_receipt_that_cannot_be_read_is_not_proof` | case | `release-unlock-refuses-while-a-receipt-cannot-be-read` |
+| `test_a_dead_owner_left_mid_command_is_refused_where_commands_can_outlive_it` | unit | `release/lock.rs`: the platform rule refuses a receipt left mid-stage outside Windows; a case's expectation cannot differ by platform |
+| `test_a_dead_owner_left_mid_command_is_removed_where_its_job_ends_with_it` | unit | `release/lock.rs`: on Windows a receipt left mid-stage does not block removal, because the job object ends the owner's commands with it |
+| `test_the_platform_rule_matches_the_job_object_the_owner_runs_commands_in` | unit | `release/lock.rs`, with `process.rs`: the rule holds exactly where commands run in a job object |
+| `test_the_json_envelope_reports_the_removal_and_the_refusal` | case | `release-unlock-removes-a-lock-whose-owner-is-gone-and-a-release-can-then-run`, `release-unlock-refuses-a-lock-whose-owner-pid-is-running` |
 
 ## `tests/test_release_notes.py`
 

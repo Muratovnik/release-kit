@@ -1,0 +1,45 @@
+description = """
+A lock whose PID names no running process here but which was taken
+for another root than this checkout is refused, saying so, and left in place."""
+
+[[fixture.commits]]
+message = "feat: prepare example release"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"VERSION" = "1.0.0\n"
+"CHANGELOG.md" = """
+## [1.0.0] (2026-09-02)
+
+### Highlights
+
+- First useful release.
+"""
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[release]
+version_file = "VERSION"
+version_pattern = "^(.+)$"
+assets = []
+checks = [["relkit-case-command", "expect-file", "VERSION", "1.0.0\\n"]]
+smoke = [["relkit-case-command", "expect-file", "VERSION", "1.0.0\\n"]]
+smoke_platforms = ["win32", "linux", "darwin"]
+"""
+
+[fixture.git_dir."relkit/release.lock"]
+text = '{"pid": ${dead_pid}, "tag": "v1.0.0", "root": "/elsewhere/project"}'
+
+[run]
+args = ["release", "unlock", "v1.0.0"]
+
+[expect]
+exit = 2
+stderr = ["cannot remove ${root}/.git/relkit/release.lock: it was taken for /elsewhere/project, not for ${root}"]
+[expect.files]
+".git/relkit/release.lock" = { contains = ['"pid": ${dead_pid}'] }

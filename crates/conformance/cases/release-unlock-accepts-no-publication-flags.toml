@@ -1,0 +1,68 @@
+description = """
+release unlock takes only an optional version and --root: --plan-hash, --no-download,
+--reason and --publish are refused, and the lock is left in place."""
+
+[[fixture.commits]]
+message = "feat: prepare example release"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"VERSION" = "1.0.0\n"
+"CHANGELOG.md" = """
+## [1.0.0] (2026-09-02)
+
+### Highlights
+
+- First useful release.
+"""
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[release]
+version_file = "VERSION"
+version_pattern = "^(.+)$"
+assets = []
+checks = [["relkit-case-command", "expect-file", "VERSION", "1.0.0\\n"]]
+smoke = [["relkit-case-command", "expect-file", "VERSION", "1.0.0\\n"]]
+smoke_platforms = ["win32", "linux", "darwin"]
+"""
+
+[fixture.git_dir."relkit/release.lock"]
+text = '{"pid": ${dead_pid}, "tag": "v1.0.0", "root": "${root_json}"}'
+
+[[steps]]
+args = ["release", "unlock", "v1.0.0", "--plan-hash", "0000000000000000000000000000000000000000000000000000000000000000"]
+[steps.expect]
+exit = 2
+stderr = ["release unlock accepts only an optional VERSION and --root"]
+[steps.expect.files]
+".git/relkit/release.lock" = { contains = ['"pid": ${dead_pid}', '"tag": "v1.0.0"'] }
+
+[[steps]]
+args = ["release", "unlock", "v1.0.0", "--no-download"]
+[steps.expect]
+exit = 2
+stderr = ["release unlock accepts only an optional VERSION and --root"]
+[steps.expect.files]
+".git/relkit/release.lock" = { contains = ['"pid": ${dead_pid}', '"tag": "v1.0.0"'] }
+
+[[steps]]
+args = ["release", "unlock", "v1.0.0", "--reason", "x"]
+[steps.expect]
+exit = 2
+stderr = ["release unlock accepts only an optional VERSION and --root"]
+[steps.expect.files]
+".git/relkit/release.lock" = { contains = ['"pid": ${dead_pid}', '"tag": "v1.0.0"'] }
+
+[[steps]]
+args = ["release", "unlock", "v1.0.0", "--publish"]
+[steps.expect]
+exit = 2
+stderr = ["release unlock accepts only an optional VERSION and --root"]
+[steps.expect.files]
+".git/relkit/release.lock" = { contains = ['"pid": ${dead_pid}', '"tag": "v1.0.0"'] }

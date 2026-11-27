@@ -390,8 +390,37 @@ Rows follow with the cases of this surface; the Python tests it replaces are in
 
 ## Local publishers and the release lock (`release run`, `release unlock`)
 
-Rows follow with the cases of this surface; the Python tests it replaces are in
+The `github` publisher runs the whole release on this machine: no workflow, no CI to
+wait for and no provenance service; `stand-in-gh` serves GitHub, and its faults lose
+answers. The `directory` publisher needs neither a remote nor GitHub: its cases
+configure no `gh`, so any call would fail them. The release lock is seeded in the Git
+directory (`fixture.git_dir`) with an owner that has ended (`${dead_pid}`) or the
+suite's own running process (`${live_pid}`), and receipts dated before or after it
+(`age_seconds`). The Python tests these cases replace are in
 [PYTHON-TESTS.md](PYTHON-TESTS.md).
+
+| Behaviour | Status | Cases |
+| --- | --- | --- |
+| `github` without Actions: prepare makes no tag and no GitHub change; run tags, pushes, creates the draft, uploads, publishes with `ci_verdict` `not-required`; verify changes nothing | port | `release-local-github-prepares-publishes-and-verifies-without-actions` |
+| a draft the releases list does not show yet is read by its id and published once | port | `release-local-github-publishes-a-draft-the-releases-list-omits` |
+| lost answers to creation, upload and publication: resume reconciles, each write happens once, the tag is pushed once | port | `release-local-github-resumes-lost-responses-without-duplicate-writes` |
+| a draft renamed by someone else, or carrying a file whose bytes differ from the candidate: refused, nothing overwritten or published | port | `release-local-github-never-publishes-a-draft-someone-renamed`, `release-local-github-does-not-overwrite-a-changed-file-on-the-draft` |
+| a candidate changed after preparation is refused before the tag | port | `release-local-github-refuses-a-modified-candidate-before-the-tag` |
+| a failed build records a failed attempt and no tag; the version prepares again | port | `release-local-a-failed-build-leaves-no-tag-and-the-version-prepares-again` |
+| plan refuses without immutable releases; a local publisher refuses `require_provenance` and `candidate_jobs` | port | `release-local-github-plan-refuses-without-immutable-releases`, `release-local-github-refuses-provenance`, `release-local-github-refuses-ci-candidate-jobs` |
+| a release without files: no upload, published and verified; the plan says no files are published | port | `release-local-github-publishes-a-release-without-files`, `release-local-github-plan-says-that-no-files-are-published` |
+| a published file added afterwards fails verification | not black-box | GitHub and `stand-in-gh` refuse a file added to an immutable release; the unit test of `release/local.rs` keeps it |
+| `directory`: the export, its manifest and files, verify, `release next` after it; an unexpected or changed exported file fails verify | port | `release-local-directory-exports-verifies-and-proposes-the-next-version`, `release-local-directory-verify-refuses-a-changed-exported-file` |
+| `directory` without files: no build or checksum file needed, the manifest with an empty file set, a stray file fails verify | port | `release-local-directory-exports-a-release-without-files` |
+| `assets = []` with a build or a checksum file, and assets without a build, refused as configuration | port | `release-local-refuses-a-build-without-assets`, `release-local-refuses-a-checksum-file-without-assets`, `release-local-refuses-assets-without-a-build` |
+| a release that failed after its local tag is abandoned without hosting; the tag stays | port | `release-local-directory-an-interrupted-export-can-be-abandoned` |
+| a GitLab commit link is checked against the local repository | port | `release-local-directory-gitlab-commit-links-are-checked-against-local-git` |
+| `run --prepare` with a local candidate: one invocation prepares and publishes, the receipt records it, `run.log` the stages; a stale hash or `--ci-run` refused before preparing; `resume` reruns the gate before the tag; `--prepare` only on `run`; plan names the command; the Actions adapter refuses it | port | `release-local-github-runs-prepare-and-publish-in-one-invocation`, `release-local-github-one-invocation-refuses-a-stale-plan-hash-before-preparing`, `release-local-github-one-invocation-takes-no-ci-run`, `release-local-github-resume-reruns-the-gate-before-the-tag`, `release-local-prepare-is-accepted-only-by-run`, `release-local-github-plan-names-the-one-invocation-command`, `release-actions-adapter-refuses-to-prepare-inside-run` |
+| the lock a release takes names its PID, tag, root, host and time; another release is refused with the command that removes a stale one | port | `release-lock-a-run-takes-records-its-owner`, `release-unlock-removes-a-lock-whose-owner-is-gone-and-a-release-can-then-run` |
+| `release unlock` removes a lock whose owner has ended, with its proof in `data.unlock`; without a version, whatever tag holds it; one without a host on its other evidence; no lock is reported | port | `release-unlock-removes-a-lock-whose-owner-is-gone-and-a-release-can-then-run`, `release-unlock-without-a-version-removes-the-lock-of-any-tag`, `release-unlock-judges-a-lock-without-a-host-on-the-evidence-it-has`, `release-unlock-reports-that-no-lock-exists` |
+| refused, the lock left: a running PID, an unreadable owner record, another root, tag or host, a publication flag | port | `release-unlock-refuses-a-lock-whose-owner-pid-is-running`, `release-unlock-refuses-a-lock-whose-owner-record-is-not-json`, `release-unlock-refuses-a-lock-whose-owner-record-names-no-owner`, `release-unlock-refuses-a-lock-whose-owner-record-pid-is-not-a-number`, `release-unlock-refuses-a-lock-taken-for-another-root`, `release-unlock-refuses-a-lock-taken-for-another-tag`, `release-unlock-refuses-a-lock-taken-for-another-host`, `release-unlock-accepts-no-publication-flags` |
+| receipts written under the lock: unconfirmed cleanup in a release receipt or a candidate attempt, or a receipt that cannot be read, refuses; an older receipt is not this lock's evidence | port | `release-unlock-refuses-while-a-receipt-records-unconfirmed-cleanup`, `release-unlock-refuses-while-a-candidate-attempt-records-unconfirmed-cleanup`, `release-unlock-refuses-while-a-receipt-cannot-be-read`, `release-unlock-ignores-a-receipt-older-than-the-lock` |
+| PID liveness (the caller itself, an unknown answer), a lock changed between two reads, a receipt left mid-stage by platform | not black-box | the unit tests of `release/lock.rs` |
 
 ## Receipts, republished notes and versions (`release status`, `release notes`)
 

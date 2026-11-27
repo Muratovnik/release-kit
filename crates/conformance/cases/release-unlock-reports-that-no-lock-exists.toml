@@ -1,0 +1,47 @@
+description = """
+Without a release lock, release unlock reports that none exists and succeeds: as text
+naming the lock's path, and as data.unlock with removed false."""
+
+[[fixture.commits]]
+message = "feat: prepare example release"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"VERSION" = "1.0.0\n"
+"CHANGELOG.md" = """
+## [1.0.0] (2026-09-02)
+
+### Highlights
+
+- First useful release.
+"""
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[release]
+version_file = "VERSION"
+version_pattern = "^(.+)$"
+assets = []
+checks = [["relkit-case-command", "expect-file", "VERSION", "1.0.0\\n"]]
+smoke = [["relkit-case-command", "expect-file", "VERSION", "1.0.0\\n"]]
+smoke_platforms = ["win32", "linux", "darwin"]
+"""
+
+[[steps]]
+args = ["release", "unlock", "v1.0.0"]
+[steps.expect]
+exit = 0
+stdout = ["relkit release: no release lock exists: ${root}/.git/relkit/release.lock"]
+
+[[steps]]
+args = ["release", "unlock", "v1.0.0", "--json"]
+[steps.expect]
+exit = 0
+json = """
+{"data": {"unlock": {"removed": false, "lock": "${root}/.git/relkit/release.lock", "reason": "no release lock exists"}}}
+"""

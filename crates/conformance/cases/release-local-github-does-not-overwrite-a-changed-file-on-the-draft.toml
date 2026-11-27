@@ -1,0 +1,94 @@
+description = """
+A file on the release's partial draft whose bytes differ from the prepared candidate is
+a conflict, never a reason to replace it: release resume refuses, uploads nothing and
+does not publish."""
+
+[fixture]
+remote = true
+remote_url = "git@github.com:example/project.git"
+# The maintainer's identity, which the annotated tag is made with.
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[[fixture.commits]]
+message = "feat: prepare example release"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"VERSION" = "1.0.0\n"
+"CHANGELOG.md" = """
+## [1.0.0] (2026-09-02)
+
+### Highlights
+
+- First useful release.
+"""
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[release]
+publisher = "github"
+repository = "example/project"
+version_file = "VERSION"
+version_pattern = "^(.+)$"
+assets = ["application.bin", "SHA256SUMS"]
+checksum_file = "SHA256SUMS"
+build = [
+  ["relkit-case-command", "write", "{assets}/application.bin", "application"],
+  ["relkit-case-command", "write", "{assets}/SHA256SUMS", "1fe289205936c3fdb61158223892c7a8bee6ff4dfa085ea1c094ce0294e32114  application.bin\\n"],
+]
+checks = [["relkit-case-command", "expect-file", "VERSION", "1.0.0\\n"]]
+smoke = [["relkit-case-command", "expect-file", "{assets}/application.bin", "application"]]
+smoke_platforms = ["win32", "linux", "darwin"]
+"""
+
+
+[fixture.outside]
+"tampered/application.bin" = "tampered"
+
+[fixture.github]
+repository = "example/project"
+repository_id = 4242
+
+[[fixture.github.faults]]
+call = "upload"
+effect = "lose-response"
+
+
+[[steps]]
+args = ["release", "prepare", "v1.0.0"]
+
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["release", "plan", "v1.0.0", "--json"]
+capture = { plan = "/data/plan/plan_sha256" }
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["release", "run", "v1.0.0", "--publish", "--plan-hash", "${captured:plan}"]
+
+[steps.expect]
+exit = 1
+
+[[steps]]
+program = "gh"
+args = ["release", "upload", "v1.0.0", "${scratch}/tampered/application.bin", "--repo", "example/project"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["release", "resume", "v1.0.0", "--publish"]
+
+[steps.expect]
+exit = 1
+stderr = ["draft contains unexpected or changed files; nothing was overwritten"]
+[steps.expect.github]
+mutations = []

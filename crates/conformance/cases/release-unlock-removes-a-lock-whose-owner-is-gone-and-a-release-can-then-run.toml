@@ -1,0 +1,76 @@
+description = """
+A release lock left by an owner that has ended, on this machine, for this root and tag,
+refuses the next release with its path and the command that removes it; release unlock
+removes it once it has proven the owner gone, reports what it proved in data.unlock, and
+the release can then take the lock and run."""
+
+[[fixture.commits]]
+message = "feat: prepare example release"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"VERSION" = "1.0.0\n"
+"CHANGELOG.md" = """
+## [1.0.0] (2026-09-02)
+
+### Highlights
+
+- First useful release.
+"""
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[release]
+version_file = "VERSION"
+version_pattern = "^(.+)$"
+assets = []
+checks = [["relkit-case-command", "expect-file", "VERSION", "1.0.0\\n"]]
+smoke = [["relkit-case-command", "expect-file", "VERSION", "1.0.0\\n"]]
+smoke_platforms = ["win32", "linux", "darwin"]
+"""
+
+[fixture.git_dir."relkit/release.lock"]
+text = '{"pid": ${dead_pid}, "tag": "v1.0.0", "root": "${root_json}", "host": "${hostname}"}'
+
+[[steps]]
+args = ["release", "prepare", "v1.0.0"]
+[steps.expect]
+exit = 2
+stderr = ["another release owns ${root}/.git/relkit/release.lock", "relkit release unlock --root ${root}"]
+
+[[steps]]
+args = ["release", "unlock", "v1.0.0", "--json"]
+[steps.expect]
+exit = 0
+json = """
+{
+  "command": ["release", "unlock"],
+  "data": {
+    "unlock": {
+      "removed": true,
+      "lock": "${root}/.git/relkit/release.lock",
+      "owner": {"pid": "${any}", "tag": "v1.0.0", "root": "${root}", "host": "${hostname}"},
+      "proof": [
+        "owner pid ${dead_pid} is not running",
+        "no receipt for v1.0.0 written under this lock records unconfirmed cleanup",
+        "the lock was unchanged between inspection and removal"
+      ]
+    }
+  }
+}
+"""
+files_absent = [".git/relkit/release.lock"]
+
+[[steps]]
+args = ["release", "prepare", "v1.0.0", "--json"]
+[steps.expect]
+exit = 0
+json = """
+{"data": {"candidate": {"status": "passed", "plan": {"tag": "v1.0.0"}}}}
+"""
+files_absent = [".git/relkit/release.lock"]

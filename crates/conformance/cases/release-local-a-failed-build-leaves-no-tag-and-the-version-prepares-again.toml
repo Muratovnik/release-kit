@@ -1,0 +1,95 @@
+description = """
+A preparation whose build fails records a failed attempt and makes no tag, so the same
+version is prepared again once the build is fixed: the new attempt passes and is the
+ready candidate."""
+
+[fixture]
+# The maintainer's identity, which the annotated tag is made with.
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[[fixture.commits]]
+message = "feat: prepare example release"
+push = false
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"VERSION" = "1.0.0\n"
+"CHANGELOG.md" = """
+## [1.0.0] (2026-09-02)
+
+### Highlights
+
+- First useful release.
+"""
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[release]
+version_file = "VERSION"
+version_pattern = "^(.+)$"
+assets = ["application.bin", "SHA256SUMS"]
+checksum_file = "SHA256SUMS"
+build = [["relkit-case-command", "fail", "1", "build failed"]]
+checks = [["relkit-case-command", "expect-file", "VERSION", "1.0.0\\n"]]
+smoke = [["relkit-case-command", "expect-file", "{assets}/application.bin", "application"]]
+smoke_platforms = ["win32", "linux", "darwin"]
+"""
+
+
+[[steps]]
+args = ["release", "prepare", "v1.0.0"]
+
+[steps.expect]
+exit = 2
+stderr = ["preparation failed; retry the same version", "build failed"]
+files_absent = [".git/refs/tags/v1.0.0"]
+[steps.expect.files]
+".git/relkit/candidates/v1.0.0/*.json" = { json = """{"status": "failed"}""" }
+
+[[steps]]
+program = "relkit-case-command"
+args = ["write", "relkit.toml", """
+[exposure]
+check_secrets = false
+check_links = false
+
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[release]
+version_file = "VERSION"
+version_pattern = "^(.+)$"
+assets = ["application.bin", "SHA256SUMS"]
+checksum_file = "SHA256SUMS"
+build = [
+  ["relkit-case-command", "write", "{assets}/application.bin", "application"],
+  ["relkit-case-command", "write", "{assets}/SHA256SUMS", "1fe289205936c3fdb61158223892c7a8bee6ff4dfa085ea1c094ce0294e32114  application.bin\\n"],
+]
+checks = [["relkit-case-command", "expect-file", "VERSION", "1.0.0\\n"]]
+smoke = [["relkit-case-command", "expect-file", "{assets}/application.bin", "application"]]
+smoke_platforms = ["win32", "linux", "darwin"]
+"""]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["commit", "-q", "-a", "-m", "fix: repair the build"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["release", "prepare", "v1.0.0", "--json"]
+
+[steps.expect]
+exit = 0
+json = """{"data": {"candidate": {"status": "passed", "plan": {"tag": "v1.0.0", "sha": "${rev:HEAD}"}}}}"""
+files_absent = [".git/refs/tags/v1.0.0"]
+[steps.expect.files]
+".git/relkit/candidates/v1.0.0/ready.json" = { json = """{"status": "passed"}""" }
