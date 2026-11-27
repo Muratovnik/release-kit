@@ -4,8 +4,16 @@
 //! text is what Python's `json.dumps` writes with its defaults: `", "` and `": "`
 //! between items, keys in insertion order, every character outside printable ASCII
 //! escaped (astral characters as a surrogate pair), and floats as Python's `repr`.
+//!
+//! It also writes the stage lines a long command leaves on standard error and the report
+//! of how long each stage took.
 
 use std::fmt::Write as _;
+use std::io::Write;
+use std::sync::Mutex;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::thread::ThreadId;
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Number, Value};
 
@@ -180,6 +188,182 @@ fn write_string(text: &mut String, string: &str) {
     text.push('"');
 }
 
+// Stage lines and timing.
+//
+// An agent or CI job drives relkit through a pipe and reads the result later. Without
+// times a long gap between two steps cannot be attributed, and a silent stage cannot be
+// told from a hung one. A stage writes one line when it starts, one when it ends and,
+// while it runs, a heartbeat at least every `HEARTBEAT`:
+//
+//     [2026-10-16T12:34:56+03:00] stage betterleaks: start
+//     [2026-10-16T12:35:26+03:00] stage betterleaks: running (30s)
+//     [2026-10-16T12:35:41+03:00] stage betterleaks: done (45.2s)
+
+/// The longest silence while a stage runs.
+pub const HEARTBEAT: Duration = Duration::from_secs(30);
+
+/// Local time with its UTC offset, to the second: `2026-10-16T12:34:56+03:00`.
+pub fn timestamp() -> String {
+    jiff::ZonedDateTime::now()
+        .strftime("%Y-%m-%dT%H:%M:%S%:z")
+        .to_string()
+}
+
+/// How long one stage took, and whether it ran beside the stages of the thread that made
+/// the log, in which case stage times do not add up to the elapsed time.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Timing {
+    pub name: String,
+    pub seconds: f64,
+    pub concurrent: bool,
+}
+
+/// The handle a stage's work receives; `fail` marks a stage that ended without an error
+/// of its own, such as an engine's operational exit code.
+#[derive(Debug, Default)]
+pub struct Stage {
+    failed: bool,
+}
+
+impl Stage {
+    pub fn fail(&mut self) {
+        self.failed = true;
+    }
+}
+
+type Sink = Box<dyn Write + Send>;
+
+/// Writes stage lines to one sink and keeps each ended stage's time.
+pub struct StageLog {
+    sink: Mutex<Sink>,
+    heartbeat: Option<Duration>,
+    now: fn() -> String,
+    owner: ThreadId,
+    finished: Mutex<Vec<Timing>>,
+}
+
+impl Default for StageLog {
+    fn default() -> StageLog {
+        StageLog::new(Box::new(std::io::stderr()), Some(HEARTBEAT), timestamp)
+    }
+}
+
+impl StageLog {
+    /// A log writing to `sink`, with a heartbeat after each `heartbeat` of silence and
+    /// line times from `now`. The thread that makes it is the owner.
+    pub fn new(sink: Sink, heartbeat: Option<Duration>, now: fn() -> String) -> StageLog {
+        StageLog {
+            sink: Mutex::new(sink),
+            heartbeat: heartbeat.filter(|period| !period.is_zero()),
+            now,
+            owner: std::thread::current().id(),
+            finished: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Every stage that has ended, in the order they ended.
+    pub fn timings(&self) -> Vec<Timing> {
+        self.finished.lock().expect("the timings").clone()
+    }
+
+    fn write(&self, text: &str) {
+        let line = format!("[{}] {text}\n", (self.now)());
+        let mut sink = self.sink.lock().expect("the stage sink");
+        // A closed sink is its reader's choice; the stage still runs.
+        let _ = sink.write_all(line.as_bytes()).and_then(|()| sink.flush());
+    }
+
+    /// Run `work` as the stage `name` and return what it returns. An error, or a call
+    /// of [`Stage::fail`], ends the stage as failed.
+    pub fn stage<T, E>(
+        &self,
+        name: &str,
+        work: impl FnOnce(&mut Stage) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let started = Instant::now();
+        let mut handle = Stage::default();
+        self.write(&format!("stage {name}: start"));
+        let outcome = std::thread::scope(|scope| {
+            let (stop, stopped) = mpsc::channel::<()>();
+            if let Some(period) = self.heartbeat {
+                scope.spawn(move || {
+                    while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(period) {
+                        let running = started.elapsed().as_secs();
+                        self.write(&format!("stage {name}: running ({running}s)"));
+                    }
+                });
+            }
+            let outcome = work(&mut handle);
+            drop(stop);
+            outcome
+        });
+        if outcome.is_err() {
+            handle.fail();
+        }
+        let seconds = started.elapsed().as_secs_f64();
+        self.finished.lock().expect("the timings").push(Timing {
+            name: name.to_owned(),
+            seconds,
+            concurrent: std::thread::current().id() != self.owner,
+        });
+        let ended = if handle.failed { "failed" } else { "done" };
+        self.write(&format!("stage {name}: {ended} ({seconds:.1}s)"));
+        outcome
+    }
+}
+
+/// `value` rounded to one decimal as Python's `round(value, 1)` rounds it: the nearest
+/// decimal to the exact binary value, ties to even.
+pub fn round_tenth(value: f64) -> f64 {
+    format!("{value:.1}")
+        .parse()
+        .expect("a formatted float reads back")
+}
+
+/// `data.timing`: the wall time and each stage's, in the order they ended.
+pub fn timing_data(elapsed: f64, timings: &[Timing]) -> Value {
+    let stages: Vec<Value> = timings
+        .iter()
+        .map(|timing| {
+            let mut stage = Map::new();
+            stage.insert("name".into(), timing.name.clone().into());
+            stage.insert("seconds".into(), round_tenth(timing.seconds).into());
+            stage.insert("concurrent".into(), timing.concurrent.into());
+            Value::Object(stage)
+        })
+        .collect();
+    let mut timing = Map::new();
+    timing.insert("elapsed_seconds".into(), round_tenth(elapsed).into());
+    timing.insert("stages".into(), Value::Array(stages));
+    Value::Object(timing)
+}
+
+/// `relkit audit: 3.2s elapsed; provision 0.1s, snapshot 0.4s; at the same time:
+/// policy-rules 1.0s`. Stages that ran beside the others are named apart, so a reader
+/// who adds up stage times does not take the sum for the elapsed time.
+pub fn timing_line(elapsed: f64, timings: &[Timing]) -> String {
+    let listed = |concurrent: bool| {
+        timings
+            .iter()
+            .filter(|timing| timing.concurrent == concurrent)
+            .map(|timing| format!("{} {:.1}s", timing.name, timing.seconds))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut line = format!("relkit audit: {elapsed:.1}s elapsed");
+    let sequential = listed(false);
+    if !sequential.is_empty() {
+        line.push_str("; ");
+        line.push_str(&sequential);
+    }
+    let concurrent = listed(true);
+    if !concurrent.is_empty() {
+        line.push_str("; at the same time: ");
+        line.push_str(&concurrent);
+    }
+    line
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -279,5 +463,128 @@ mod tests {
         let value = report.envelope(&[], None, 2);
         assert_eq!(value["status"], "refused");
         assert_eq!(value["errors"].as_array().map(Vec::len), Some(1));
+    }
+
+    /// A sink a test reads back.
+    #[derive(Clone, Default)]
+    struct Lines(std::sync::Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Lines {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().expect("lines").extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Lines {
+        fn text(&self) -> String {
+            String::from_utf8(self.0.lock().expect("lines").clone()).expect("UTF-8")
+        }
+    }
+
+    fn fixed_time() -> String {
+        "2026-10-16T12:34:56+03:00".into()
+    }
+
+    #[test]
+    fn a_stage_writes_its_start_and_end_and_keeps_its_time() {
+        let lines = Lines::default();
+        let log = StageLog::new(Box::new(lines.clone()), None, fixed_time);
+        let value: Result<u8, ()> = log.stage("snapshot", |_| Ok(7));
+        assert_eq!(value, Ok(7));
+        let failed: Result<(), &str> = log.stage("betterleaks", |stage| {
+            stage.fail();
+            Ok(())
+        });
+        assert!(failed.is_ok());
+        let raised: Result<(), &str> = log.stage("lychee", |_| Err("broken"));
+        assert_eq!(raised, Err("broken"));
+        let text = lines.text();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 6, "{text}");
+        assert_eq!(
+            lines[0],
+            "[2026-10-16T12:34:56+03:00] stage snapshot: start"
+        );
+        assert!(lines[1].starts_with("[2026-10-16T12:34:56+03:00] stage snapshot: done ("));
+        assert!(lines[3].starts_with("[2026-10-16T12:34:56+03:00] stage betterleaks: failed ("));
+        assert!(lines[5].starts_with("[2026-10-16T12:34:56+03:00] stage lychee: failed ("));
+        assert!(lines[5].ends_with("s)"));
+        let names: Vec<_> = log
+            .timings()
+            .into_iter()
+            .map(|timing| timing.name)
+            .collect();
+        assert_eq!(names, ["snapshot", "betterleaks", "lychee"]);
+    }
+
+    #[test]
+    fn a_long_stage_writes_heartbeats_and_a_stage_on_another_thread_is_concurrent() {
+        let lines = Lines::default();
+        let log = StageLog::new(
+            Box::new(lines.clone()),
+            Some(Duration::from_millis(20)),
+            fixed_time,
+        );
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    log.stage("policy-rules", |_| {
+                        std::thread::sleep(Duration::from_millis(110));
+                        Ok::<(), ()>(())
+                    })
+                })
+                .join()
+                .expect("stage thread")
+        })
+        .expect("stage");
+        let text = lines.text();
+        let beats = text.matches("stage policy-rules: running (0s)").count();
+        assert!(beats >= 2, "{text}");
+        assert!(log.timings()[0].concurrent);
+        let _: Result<(), ()> = log.stage("provision", |_| Ok(()));
+        assert!(!log.timings()[1].concurrent);
+    }
+
+    #[test]
+    fn the_timestamp_is_local_time_with_its_offset() {
+        let stamp = timestamp();
+        let bytes = stamp.as_bytes();
+        assert_eq!(stamp.len(), 25, "{stamp}");
+        assert_eq!(
+            (
+                bytes[4], bytes[7], bytes[10], bytes[13], bytes[16], bytes[22]
+            ),
+            (b'-', b'-', b'T', b':', b':', b':')
+        );
+        assert!(matches!(bytes[19], b'+' | b'-'), "{stamp}");
+    }
+
+    #[test]
+    fn timing_is_reported_as_the_reference_reports_it() {
+        let timing = |name: &str, seconds: f64, concurrent: bool| Timing {
+            name: name.into(),
+            seconds,
+            concurrent,
+        };
+        let timings = [
+            timing("provision", 0.25, false),
+            timing("policy-rules", 1.04, true),
+            timing("snapshot", 0.35, false),
+        ];
+        // What CPython 3.15.2 printed for the reference's line and for json.dumps of its
+        // data, from the same values.
+        assert_eq!(
+            timing_line(2.05, &timings),
+            "relkit audit: 2.0s elapsed; provision 0.2s, snapshot 0.3s; at the same time: policy-rules 1.0s"
+        );
+        assert_eq!(
+            dumps(&timing_data(2.05, &timings)),
+            r#"{"elapsed_seconds": 2.0, "stages": [{"name": "provision", "seconds": 0.2, "concurrent": false}, {"name": "policy-rules", "seconds": 1.0, "concurrent": true}, {"name": "snapshot", "seconds": 0.3, "concurrent": false}]}"#
+        );
+        assert_eq!(timing_line(0.0, &[]), "relkit audit: 0.0s elapsed");
     }
 }

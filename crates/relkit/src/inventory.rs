@@ -1,1 +1,481 @@
-//! The list of files an audit judges, taken once.
+//! One inventory of the worktree, taken once per run: what Git lists, what its index
+//! holds and which of it the next `git add -A` would publish.
+//!
+//! The three listings run at the same time. Paths stay the bytes Git printed, and are
+//! ordered as the reference orders them: by code point, with each byte that is not
+//! UTF-8 counted as the lone surrogate Python's `surrogateescape` decodes it to.
+
+use std::borrow::Cow;
+use std::cmp::Ordering;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use crate::fault::Fault;
+use crate::git;
+use crate::process::Cancel;
+use crate::storage::{self, Entry};
+
+/// A path relative to the repository root, `/`-separated, as Git prints it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct GitPath(Vec<u8>);
+
+impl GitPath {
+    pub fn new(bytes: impl Into<Vec<u8>>) -> GitPath {
+        GitPath(bytes.into())
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+
+    /// The path as text, when it is UTF-8.
+    pub fn to_str(&self) -> Option<&str> {
+        std::str::from_utf8(&self.0).ok()
+    }
+
+    /// The path as text for a message, with any byte that is not UTF-8 replaced.
+    pub fn lossy(&self) -> Cow<'_, str> {
+        String::from_utf8_lossy(&self.0)
+    }
+
+    /// Where the path is below `root` on this machine.
+    pub fn under(&self, root: &Path) -> PathBuf {
+        let mut path = root.to_path_buf();
+        for part in self.0.split(|byte| *byte == b'/') {
+            #[cfg(unix)]
+            path.push(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(part));
+            #[cfg(not(unix))]
+            path.push(&*String::from_utf8_lossy(part));
+        }
+        path
+    }
+
+    /// The suffix of the path's last component as Python's `PurePath.suffix` gives it:
+    /// from its last dot, not counting the dots that start the name.
+    pub fn suffix(&self) -> &[u8] {
+        let name = match self.0.iter().rposition(|byte| *byte == b'/') {
+            Some(slash) => &self.0[slash + 1..],
+            None => &self.0[..],
+        };
+        let leading = name.iter().take_while(|byte| **byte == b'.').count();
+        let name = &name[leading..];
+        match name.iter().rposition(|byte| *byte == b'.') {
+            Some(dot) => &name[dot..],
+            None => b"",
+        }
+    }
+
+    /// Its components before the last, each as the path up to and including it.
+    fn parents(&self) -> impl Iterator<Item = &[u8]> {
+        self.0
+            .iter()
+            .enumerate()
+            .filter(|(_, byte)| **byte == b'/')
+            .map(|(index, _)| &self.0[..index])
+    }
+}
+
+impl Ord for GitPath {
+    fn cmp(&self, other: &GitPath) -> Ordering {
+        python_order(&self.0, &other.0)
+    }
+}
+
+impl PartialOrd for GitPath {
+    fn partial_cmp(&self, other: &GitPath) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// The order of the two byte strings decoded as Python decodes a path, by code point.
+fn python_order(left: &[u8], right: &[u8]) -> Ordering {
+    match (std::str::from_utf8(left), std::str::from_utf8(right)) {
+        // UTF-8 orders its bytes as their code points.
+        (Ok(_), Ok(_)) => left.cmp(right),
+        _ => code_points(left).cmp(code_points(right)),
+    }
+}
+
+fn code_points(bytes: &[u8]) -> impl Iterator<Item = u32> + '_ {
+    bytes.utf8_chunks().flat_map(|chunk| {
+        chunk
+            .valid()
+            .chars()
+            .map(u32::from)
+            .chain(chunk.invalid().iter().map(|byte| 0xDC00 | u32::from(*byte)))
+    })
+}
+
+/// One record of `git ls-files --stage`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexEntry {
+    pub path: GitPath,
+    /// The fields before the path: mode, object name and stage, when well formed.
+    pub fields: Vec<String>,
+}
+
+impl IndexEntry {
+    pub fn mode(&self) -> Option<&str> {
+        self.fields.first().map(String::as_str)
+    }
+}
+
+/// What a worktree audit reads from Git about the worktree.
+#[derive(Debug, Default)]
+pub struct Inventory {
+    /// Tracked paths and untracked ones Git does not ignore, in the reference's order;
+    /// a path the index holds at several stages is listed once per stage.
+    pub listed: Vec<GitPath>,
+    /// The index, in its own order.
+    pub index: Vec<IndexEntry>,
+    /// Paths marked skip-worktree: absent from the worktree by design.
+    pub skipped: HashSet<GitPath>,
+    /// The listed paths present after the next `git add -A`: files, symlinks,
+    /// skip-worktree paths and gitlink directories, never a path below a symlink.
+    pub worktree: Vec<GitPath>,
+}
+
+impl Inventory {
+    /// Take the inventory of the worktree at `root`.
+    pub fn take(root: &Path, cancel: &Cancel) -> Result<Inventory, Fault> {
+        let listing = |arguments: &'static [&'static str], fallback: &'static str| {
+            move || -> Result<Vec<u8>, Fault> {
+                let output = git::run(root, arguments, None, cancel)?;
+                if !output.success() {
+                    return Err(Fault::Failed(output.message(fallback)));
+                }
+                Ok(output.stdout)
+            }
+        };
+        let (listed, staged, tagged) = std::thread::scope(|scope| {
+            let listed = scope.spawn(listing(
+                &[
+                    "ls-files",
+                    "-z",
+                    "--cached",
+                    "--others",
+                    "--exclude-standard",
+                ],
+                "git ls-files failed",
+            ));
+            let tagged = scope.spawn(listing(
+                &["ls-files", "-t", "-z"],
+                "git ls-files sparse inventory failed",
+            ));
+            let staged = listing(
+                &["ls-files", "-s", "-z"],
+                "git ls-files mode inventory failed",
+            )();
+            (
+                listed.join().expect("the listing thread does not panic"),
+                staged,
+                tagged.join().expect("the listing thread does not panic"),
+            )
+        });
+        let mut inventory = Inventory {
+            listed: records(&listed?).map(GitPath::new).collect(),
+            index: records(&staged?).filter_map(index_entry).collect(),
+            skipped: records(&tagged?)
+                .filter(|record| record.len() >= 3 && record.starts_with(b"S "))
+                .map(|record| GitPath::new(&record[2..]))
+                .collect(),
+            worktree: Vec::new(),
+        };
+        inventory.listed.sort();
+        inventory.worktree = inventory.present(root)?;
+        Ok(inventory)
+    }
+
+    /// Each indexed path's mode; for a path at several stages, the last one listed.
+    pub fn modes(&self) -> HashMap<&GitPath, &str> {
+        self.index
+            .iter()
+            .filter_map(|entry| Some((&entry.path, entry.mode()?)))
+            .collect()
+    }
+
+    fn present(&self, root: &Path) -> Result<Vec<GitPath>, Fault> {
+        let modes = self.modes();
+        let mut parents = Parents::default();
+        let mut present = Vec::new();
+        for relative in &self.listed {
+            if self.skipped.contains(relative) {
+                present.push(relative.clone());
+                continue;
+            }
+            if parents.has_symlink(root, relative)? {
+                continue;
+            }
+            let path = relative.under(root);
+            let gitlink = modes.get(relative) == Some(&"160000");
+            let kept = match storage::entry(&path) {
+                Ok(Entry::File | Entry::Symlink) => true,
+                Ok(Entry::Directory) => gitlink,
+                // A junction or other link that is not a symlink counts by its target.
+                Ok(Entry::OtherLink) => match std::fs::metadata(&path) {
+                    Ok(target) => target.is_file() || (gitlink && target.is_dir()),
+                    Err(_) => false,
+                },
+                Ok(Entry::Missing | Entry::Other) | Err(_) => false,
+            };
+            if kept {
+                present.push(relative.clone());
+            }
+        }
+        Ok(present)
+    }
+}
+
+/// The non-empty records of NUL-separated Git output.
+fn records(output: &[u8]) -> impl Iterator<Item = &[u8]> {
+    output
+        .split(|byte| *byte == 0)
+        .filter(|record| !record.is_empty())
+}
+
+fn index_entry(record: &[u8]) -> Option<IndexEntry> {
+    let tab = record.iter().position(|byte| *byte == b'\t')?;
+    Some(IndexEntry {
+        path: GitPath::new(&record[tab + 1..]),
+        fields: String::from_utf8_lossy(&record[..tab])
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect(),
+    })
+}
+
+/// Whether a component above `relative` is a symlink. A junction or another directory
+/// reparse point there is refused.
+pub fn below_symlink(root: &Path, relative: &GitPath) -> Result<bool, Fault> {
+    Parents::default().has_symlink(root, relative)
+}
+
+/// What each parent directory of the listed paths is, looked at once per run.
+#[derive(Default)]
+struct Parents(HashMap<Vec<u8>, Parent>);
+
+#[derive(Clone, Copy)]
+enum Parent {
+    Missing,
+    Symlink,
+    Directory,
+}
+
+impl Parents {
+    /// Whether a component above `relative` is a symlink. A junction or another
+    /// directory reparse point there is refused: what it points at is not the
+    /// repository's.
+    fn has_symlink(&mut self, root: &Path, relative: &GitPath) -> Result<bool, Fault> {
+        for parent in relative.parents() {
+            let kind = match self.0.get(parent) {
+                Some(kind) => *kind,
+                None => {
+                    let path = GitPath::new(parent).under(root);
+                    let kind = match storage::entry(&path) {
+                        Ok(Entry::Missing) => Parent::Missing,
+                        Ok(Entry::Symlink) => Parent::Symlink,
+                        Ok(Entry::OtherLink) => {
+                            return Err(Fault::Failed(format!(
+                                "publication path {} traverses a junction or directory reparse \
+                                 point at {}; remove the junction or replace it with a real \
+                                 directory",
+                                relative.lossy(),
+                                path.display()
+                            )));
+                        }
+                        Ok(Entry::File | Entry::Directory | Entry::Other) => Parent::Directory,
+                        Err(error) if error.kind() == std::io::ErrorKind::NotADirectory => {
+                            Parent::Missing
+                        }
+                        Err(error) => {
+                            return Err(Fault::Failed(format!("{}: {error}", path.display())));
+                        }
+                    };
+                    self.0.insert(parent.to_vec(), kind);
+                    kind
+                }
+            };
+            match kind {
+                Parent::Missing => return Ok(false),
+                Parent::Symlink => return Ok(true),
+                Parent::Directory => {}
+            }
+        }
+        Ok(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn path(text: &[u8]) -> GitPath {
+        GitPath::new(text)
+    }
+
+    #[test]
+    fn paths_sort_by_code_point_with_undecodable_bytes_as_lone_surrogates() {
+        // Expected order from CPython 3.15.2: sorted() of the surrogateescape decodings.
+        // U+E000 sorts after the lone surrogate U+DCFF the byte 0xFF decodes to, while
+        // its UTF-8 bytes (EE 80 80) sort before 0xFF.
+        let mut paths = vec![
+            path(b"b"),
+            path("\u{e000}".as_bytes()),
+            path(b"a\xff"),
+            path(b"\xff"),
+            path(b"a"),
+            path("\u{d7ff}".as_bytes()),
+            path("é".as_bytes()),
+        ];
+        paths.sort();
+        let expected = vec![
+            path(b"a"),
+            path(b"a\xff"),
+            path(b"b"),
+            path("é".as_bytes()),
+            path("\u{d7ff}".as_bytes()),
+            path(b"\xff"),
+            path("\u{e000}".as_bytes()),
+        ];
+        assert_eq!(paths, expected);
+    }
+
+    #[test]
+    fn the_suffix_is_pythons() {
+        // PurePath(name).suffix in CPython 3.15.2 for each name.
+        for (name, suffix) in [
+            (&b"docs/README.md"[..], &b".md"[..]),
+            (b"a.b.MD", b".MD"),
+            (b".md", b""),
+            (b"dir.d/file", b""),
+            (b"name.", b"."),
+            (b"..a", b""),
+            (b".a.", b"."),
+            (b"x", b""),
+        ] {
+            assert_eq!(
+                path(name).suffix(),
+                suffix,
+                "{}",
+                String::from_utf8_lossy(name)
+            );
+        }
+    }
+
+    #[test]
+    fn a_path_is_placed_below_the_root_component_by_component() {
+        let root = Path::new("root");
+        assert_eq!(
+            path(b"a/b/c.txt").under(root),
+            root.join("a").join("b").join("c.txt")
+        );
+    }
+
+    #[test]
+    fn index_records_keep_their_fields_and_path() {
+        let entry = index_entry(b"100644 0123abcd 0\tdir/name with\ttab").expect("entry");
+        assert_eq!(entry.path, path(b"dir/name with\ttab"));
+        assert_eq!(entry.fields, ["100644", "0123abcd", "0"]);
+        assert_eq!(entry.mode(), Some("100644"));
+        assert!(index_entry(b"no tab here").is_none());
+    }
+
+    fn git(root: &Path, arguments: &[&str]) {
+        let output = git::run(root, arguments, None, &Cancel::new()).expect("git");
+        assert!(output.success(), "{}", output.message("git failed"));
+    }
+
+    fn write(root: &Path, relative: &str, text: &str) {
+        let path = root.join(relative);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("directories");
+        std::fs::write(path, text).expect("write");
+    }
+
+    fn names(paths: &[GitPath]) -> Vec<String> {
+        paths.iter().map(|path| path.lossy().into_owned()).collect()
+    }
+
+    #[test]
+    fn the_worktree_is_what_the_next_add_publishes() {
+        let directory = tempfile::tempdir().expect("directory");
+        let root = directory.path();
+        git(root, &["init", "-q"]);
+        write(root, ".gitignore", "ignored.txt\n");
+        write(root, "tracked.txt", "a\n");
+        write(root, "deleted.txt", "b\n");
+        write(root, "sparse.txt", "c\n");
+        write(root, "dir/nested.txt", "d\n");
+        git(root, &["add", "-A"]);
+        std::fs::remove_file(root.join("deleted.txt")).expect("delete");
+        git(root, &["update-index", "--skip-worktree", "sparse.txt"]);
+        std::fs::remove_file(root.join("sparse.txt")).expect("sparse");
+        write(root, "untracked.txt", "e\n");
+        write(root, "ignored.txt", "f\n");
+
+        let inventory = Inventory::take(root, &Cancel::new()).expect("inventory");
+        assert_eq!(
+            names(&inventory.listed),
+            [
+                ".gitignore",
+                "deleted.txt",
+                "dir/nested.txt",
+                "sparse.txt",
+                "tracked.txt",
+                "untracked.txt"
+            ]
+        );
+        // The deleted file is gone; the sparse one is published from the index.
+        assert_eq!(
+            names(&inventory.worktree),
+            [
+                ".gitignore",
+                "dir/nested.txt",
+                "sparse.txt",
+                "tracked.txt",
+                "untracked.txt"
+            ]
+        );
+        assert_eq!(
+            names(&inventory.skipped.iter().cloned().collect::<Vec<_>>()),
+            ["sparse.txt"]
+        );
+        assert_eq!(inventory.index.len(), 5);
+        assert_eq!(
+            inventory.modes().get(&path(b"tracked.txt")),
+            Some(&"100644")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_below_a_symlink_is_not_in_the_worktree_but_the_symlink_is() {
+        let directory = tempfile::tempdir().expect("directory");
+        let root = directory.path();
+        git(root, &["init", "-q"]);
+        write(root, "real/file.txt", "a\n");
+        git(root, &["add", "-A"]);
+        std::fs::rename(root.join("real"), root.join("moved")).expect("move");
+        std::os::unix::fs::symlink("moved", root.join("real")).expect("link");
+        write(root, "link-target.txt", "b\n");
+        std::os::unix::fs::symlink("link-target.txt", root.join("pointer")).expect("link");
+
+        let inventory = Inventory::take(root, &Cancel::new()).expect("inventory");
+        let worktree = names(&inventory.worktree);
+        assert!(
+            !worktree.contains(&"real/file.txt".to_owned()),
+            "{worktree:?}"
+        );
+        assert!(worktree.contains(&"pointer".to_owned()), "{worktree:?}");
+        assert!(worktree.contains(&"real".to_owned()), "{worktree:?}");
+    }
+
+    #[test]
+    fn a_listing_that_fails_names_gits_message() {
+        let directory = tempfile::tempdir().expect("directory");
+        let error = Inventory::take(directory.path(), &Cancel::new()).expect_err("no repository");
+        assert!(
+            error.to_string().contains("not a git repository"),
+            "{error}"
+        );
+    }
+}

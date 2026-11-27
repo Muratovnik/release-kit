@@ -1,1 +1,724 @@
-//! Child processes: their trees, deadlines and cancellation.
+//! Child processes relkit runs: bounded in time, ended as a whole tree, and never left
+//! running behind relkit.
+//!
+//! On Windows a child starts in a job object whose processes die when its last handle
+//! closes, and without a console of its own, so a Ctrl-C at relkit's console reaches
+//! relkit rather than the child. Ending a run terminates the job and waits until each
+//! process that was in it is gone, which is also when its working directory is released.
+//! On Unix a child leads its own process group. Ending a run sends the group SIGTERM,
+//! allows five seconds, then sends SIGKILL, and `killpg(group, 0)` confirms the group is
+//! gone. A run ends when its leader exits, when its time runs out or when it is cancelled;
+//! a run that had to be forced, or whose tree cannot be confirmed gone, is reported as an
+//! unconfirmed cleanup, never as a result.
+//!
+//! Both output streams are read on threads of their own, so a child that fills one while
+//! relkit waits on the other cannot stall, and each stream is either kept or passed on to
+//! relkit's own output as it arrives.
+
+use std::io::{self, Read, Write};
+use std::process::{Child, ChildStderr, ChildStdout, Command, ExitStatus, Stdio};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use process_wrap::std::{ChildWrapper, CommandWrap};
+
+/// How long a tree gets to end after it is asked to, and how long relkit then waits for
+/// its output to close.
+pub const GRACE: Duration = Duration::from_secs(5);
+
+const CLEANUP_UNCONFIRMED: &str = "owned command cleanup is unconfirmed; retain its state lock";
+
+/// A request to stop that every running command watches.
+#[derive(Debug, Default)]
+pub struct Cancel(AtomicBool);
+
+impl Cancel {
+    pub const fn new() -> Cancel {
+        Cancel(AtomicBool::new(false))
+    }
+
+    pub fn request(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+
+    pub fn requested(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+static INTERRUPTS: Cancel = Cancel::new();
+
+/// The process-wide request Ctrl-C and termination signals set. The first call installs
+/// the handler; a process that already has one keeps it.
+pub fn interrupts() -> &'static Cancel {
+    static INSTALLED: OnceLock<()> = OnceLock::new();
+    INSTALLED.get_or_init(|| {
+        let _ = ctrlc::set_handler(|| INTERRUPTS.request());
+    });
+    &INTERRUPTS
+}
+
+/// Where one of a child's output streams goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sink {
+    /// Kept and returned in [`Finished`].
+    Capture,
+    /// Written to relkit's standard output as it arrives.
+    Stdout,
+    /// Written to relkit's standard error as it arrives.
+    Stderr,
+}
+
+/// How to run one command.
+#[derive(Debug)]
+pub struct Options<'a> {
+    pub timeout: Duration,
+    /// Bytes for the child's standard input; without them the input is empty and closed.
+    pub stdin: Option<Vec<u8>>,
+    pub stdout: Sink,
+    pub stderr: Sink,
+    pub cancel: &'a Cancel,
+}
+
+impl<'a> Options<'a> {
+    /// Both streams kept, no input.
+    pub fn capture(timeout: Duration, cancel: &'a Cancel) -> Options<'a> {
+        Options {
+            timeout,
+            stdin: None,
+            stdout: Sink::Capture,
+            stderr: Sink::Capture,
+            cancel,
+        }
+    }
+}
+
+/// A command whose leader exited and whose tree is confirmed gone.
+#[derive(Debug)]
+pub struct Finished {
+    pub status: ExitStatus,
+    /// The kept standard output; empty when it was passed on.
+    pub stdout: Vec<u8>,
+    /// The kept standard error; empty when it was passed on.
+    pub stderr: Vec<u8>,
+}
+
+impl Finished {
+    /// The exit status as the reference reports it: the exit code, read as unsigned on
+    /// Windows, or minus the signal that ended the process on Unix.
+    pub fn returncode(&self) -> i64 {
+        returncode(&self.status)
+    }
+
+    pub fn success(&self) -> bool {
+        self.status.success()
+    }
+}
+
+/// Why a command produced no [`Finished`].
+#[derive(Debug)]
+pub enum RunError {
+    /// The command could not be started.
+    Spawn(io::Error),
+    /// Its time ran out; its tree was ended.
+    TimedOut,
+    /// It was cancelled; its tree was ended.
+    Interrupted,
+    /// Reading or waiting on it failed; its tree was ended.
+    Io(io::Error),
+    /// Its tree could not be confirmed gone.
+    CleanupUnconfirmed(String),
+}
+
+/// Run `command` to its end as `options` say. Standard input, output and error are
+/// relkit's to set: whatever `command` set for them is replaced.
+pub fn run(mut command: Command, options: Options) -> Result<Finished, RunError> {
+    command
+        .stdin(if options.stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut wrapped = CommandWrap::from(command);
+    platform::contain(&mut wrapped);
+    let mut child = wrapped.spawn().map_err(RunError::Spawn)?;
+    let deadline = Instant::now() + options.timeout;
+    let input = child.stdin().take().zip(options.stdin);
+    let writer = input.map(|(mut pipe, bytes)| {
+        // A child that exits without reading its input closes the pipe: not an error.
+        thread::spawn(move || drop(pipe.write_all(&bytes)))
+    });
+    let (sender, receiver) = mpsc::channel();
+    let readers = [
+        child.stdout().take().map(Stream::Out),
+        child.stderr().take().map(Stream::Err),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|stream| {
+        let sender = sender.clone();
+        let sink = match stream {
+            Stream::Out(_) => options.stdout,
+            Stream::Err(_) => options.stderr,
+        };
+        thread::spawn(move || {
+            let is_out = matches!(stream, Stream::Out(_));
+            let _ = sender.send((is_out, pump(stream, sink)));
+        })
+    })
+    .count();
+    drop(sender);
+
+    let watched = watch(&mut child, deadline, options.cancel);
+    let was_running = !matches!(watched, Ok(Watched::Exited));
+    let stopped = platform::stop(&mut child, was_running);
+    // The tree is gone, so its pipes have closed unless something outside it holds them.
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut read_error = None;
+    let closes_by = Instant::now() + GRACE;
+    for _ in 0..readers {
+        let remaining = closes_by.saturating_duration_since(Instant::now());
+        match receiver.recv_timeout(remaining) {
+            Ok((true, Ok(bytes))) => stdout = bytes,
+            Ok((false, Ok(bytes))) => stderr = bytes,
+            Ok((_, Err(error))) => read_error = Some(error),
+            Err(_) => {
+                return Err(RunError::CleanupUnconfirmed(format!(
+                    "{CLEANUP_UNCONFIRMED}: its output stayed open after its processes ended"
+                )));
+            }
+        }
+    }
+    if let Some(writer) = writer {
+        let _ = writer.join();
+    }
+    stopped?;
+    match watched {
+        Err(error) => Err(RunError::Io(error)),
+        Ok(Watched::TimedOut) => Err(RunError::TimedOut),
+        Ok(Watched::Interrupted) => Err(RunError::Interrupted),
+        Ok(Watched::Exited) => match read_error {
+            Some(error) => Err(RunError::Io(error)),
+            None => {
+                let status = leader(&mut child).wait().map_err(RunError::Io)?;
+                Ok(Finished {
+                    status,
+                    stdout,
+                    stderr,
+                })
+            }
+        },
+    }
+}
+
+enum Stream {
+    Out(ChildStdout),
+    Err(ChildStderr),
+}
+
+/// Read `stream` to its end, keeping it or passing each piece on as `sink` says.
+fn pump(stream: Stream, sink: Sink) -> io::Result<Vec<u8>> {
+    let mut reader: Box<dyn Read> = match stream {
+        Stream::Out(pipe) => Box::new(pipe),
+        Stream::Err(pipe) => Box::new(pipe),
+    };
+    let mut kept = Vec::new();
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        let count = match reader.read(&mut buffer) {
+            Ok(0) => return Ok(kept),
+            Ok(count) => count,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        let piece = &buffer[..count];
+        // A closed stdout or stderr of relkit's is its reader's choice: keep draining.
+        match sink {
+            Sink::Capture => kept.extend_from_slice(piece),
+            Sink::Stdout => {
+                let mut out = io::stdout().lock();
+                let _ = out.write_all(piece).and_then(|()| out.flush());
+            }
+            Sink::Stderr => {
+                let mut out = io::stderr().lock();
+                let _ = out.write_all(piece).and_then(|()| out.flush());
+            }
+        }
+    }
+}
+
+enum Watched {
+    Exited,
+    TimedOut,
+    Interrupted,
+}
+
+/// Wait until the leader exits, the deadline passes or a stop is requested.
+fn watch(
+    child: &mut Box<dyn ChildWrapper>,
+    deadline: Instant,
+    cancel: &Cancel,
+) -> io::Result<Watched> {
+    // Short commands end within a millisecond or two; long ones are looked at every 20.
+    let mut pause = Duration::from_millis(1);
+    loop {
+        if leader(child).try_wait()?.is_some() {
+            return Ok(Watched::Exited);
+        }
+        if cancel.requested() {
+            return Ok(Watched::Interrupted);
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return Ok(Watched::TimedOut);
+        }
+        thread::sleep(pause.min(deadline - now));
+        pause = (pause * 2).min(Duration::from_millis(20));
+    }
+}
+
+/// The native process at the root of the tree.
+fn leader(child: &mut Box<dyn ChildWrapper>) -> &mut Child {
+    // SAFETY: only `Child`'s own wait and kill are called through this reference. Its
+    // wait caches the exit status inside `Child`, and every wrapper's wait reads it back
+    // from there, so no wrapper's state is bypassed.
+    unsafe { child.as_mut().try_inner_child_mut() }.expect("relkit spawns native processes only")
+}
+
+fn returncode(status: &ExitStatus) -> i64 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(signal) = status.signal() {
+            return -i64::from(signal);
+        }
+        i64::from(status.code().unwrap_or(-1))
+    }
+    #[cfg(windows)]
+    {
+        // Windows exit codes are unsigned: 0xC000013A, not a negative number.
+        i64::from(status.code().unwrap_or(-1) as u32)
+    }
+}
+
+#[cfg(windows)]
+mod platform {
+    use std::any::Any;
+    use std::os::windows::io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle};
+    use std::time::Instant;
+
+    use process_wrap::std::{
+        ChildWrapper, CommandWrap, CreationFlags, JobObject, JobObjectChild, JobObjectHandle,
+        KillOnDrop,
+    };
+    use windows::Win32::Foundation::{ERROR_INVALID_PARAMETER, HANDLE, WAIT_OBJECT_0};
+    use windows::Win32::System::JobObjects::{
+        IsProcessInJob, JobObjectBasicProcessIdList, QueryInformationJobObject,
+    };
+    use windows::Win32::System::Threading::{
+        CREATE_NO_WINDOW, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+        WaitForSingleObject,
+    };
+    use windows::core::BOOL;
+
+    use super::{CLEANUP_UNCONFIRMED, GRACE, RunError, leader};
+
+    pub fn contain(command: &mut CommandWrap) {
+        command.wrap(CreationFlags(CREATE_NO_WINDOW.0));
+        command.wrap(JobObject);
+        command.wrap(KillOnDrop);
+    }
+
+    fn unconfirmed(_: impl std::fmt::Debug) -> RunError {
+        RunError::CleanupUnconfirmed(CLEANUP_UNCONFIRMED.into())
+    }
+
+    /// Terminate the job and wait until every process that was in it is gone.
+    pub fn stop(child: &mut Box<dyn ChildWrapper>, _was_running: bool) -> Result<(), RunError> {
+        let deadline = Instant::now() + GRACE;
+        let job = job_of(child.as_ref()).ok_or_else(|| unconfirmed("no job"))?;
+        // The job's process count can reach zero before a process's teardown releases its
+        // working directory, so each member is held open and waited on itself. Handles
+        // are taken before termination removes the members from the job.
+        let members = members(&job).map_err(unconfirmed)?;
+        job.terminate(1).map_err(unconfirmed)?;
+        for member in &members {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let milliseconds = u32::try_from(remaining.as_millis()).unwrap_or(u32::MAX);
+            // SAFETY: the handle is open and owned by `member` for this call.
+            let waited =
+                unsafe { WaitForSingleObject(HANDLE(member.as_raw_handle()), milliseconds) };
+            if waited != WAIT_OBJECT_0 {
+                return Err(unconfirmed(waited));
+            }
+        }
+        let native = leader(child);
+        if native.try_wait().map_err(unconfirmed)?.is_none() {
+            native.kill().map_err(unconfirmed)?;
+        }
+        loop {
+            if native.try_wait().map_err(unconfirmed)?.is_some() {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                return Err(unconfirmed("leader"));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    fn job_of(child: &dyn ChildWrapper) -> Option<JobObjectHandle> {
+        let mut current = child;
+        loop {
+            if let Some(job) = (current as &dyn Any).downcast_ref::<JobObjectChild>() {
+                return Some(job.job_handle().clone());
+            }
+            let next = current.inner();
+            if std::ptr::addr_eq(current, next) {
+                return None;
+            }
+            current = next;
+        }
+    }
+
+    #[repr(C)]
+    struct ProcessIdList {
+        assigned: u32,
+        listed: u32,
+        ids: [usize; 1024],
+    }
+
+    /// A waitable handle to each process in `job` now.
+    fn members(job: &JobObjectHandle) -> windows::core::Result<Vec<OwnedHandle>> {
+        let mut list = Box::new(ProcessIdList {
+            assigned: 0,
+            listed: 0,
+            ids: [0; 1024],
+        });
+        let job_handle = HANDLE(job.as_handle().as_raw_handle());
+        // SAFETY: `list` is a writable buffer of the size given, laid out as the
+        // JOBOBJECT_BASIC_PROCESS_ID_LIST the call fills.
+        unsafe {
+            QueryInformationJobObject(
+                Some(job_handle),
+                JobObjectBasicProcessIdList,
+                std::ptr::from_mut(list.as_mut()).cast(),
+                std::mem::size_of::<ProcessIdList>() as u32,
+                None,
+            )?;
+        }
+        let mut handles = Vec::new();
+        for &id in &list.ids[..list.listed as usize] {
+            // SAFETY: plain call; a returned handle is owned below.
+            let opened = unsafe {
+                OpenProcess(
+                    PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+                    false,
+                    id as u32,
+                )
+            };
+            let handle = match opened {
+                Ok(handle) => handle,
+                // The process exited before its handle could be opened.
+                Err(error) if error.code() == ERROR_INVALID_PARAMETER.to_hresult() => continue,
+                Err(error) => return Err(error),
+            };
+            // SAFETY: `handle` was just opened and is owned by nothing else.
+            let owned = unsafe { OwnedHandle::from_raw_handle(handle.0) };
+            let mut member = BOOL(0);
+            // SAFETY: both handles are open; `member` is writable.
+            unsafe { IsProcessInJob(handle, Some(job_handle), &mut member)? };
+            // A reused process id must never make relkit wait on an unrelated process.
+            if member.as_bool() {
+                handles.push(owned);
+            }
+        }
+        Ok(handles)
+    }
+}
+
+#[cfg(unix)]
+mod platform {
+    use std::time::{Duration, Instant};
+
+    use process_wrap::std::{ChildWrapper, CommandWrap, ProcessGroup};
+
+    use super::{CLEANUP_UNCONFIRMED, GRACE, RunError, leader, returncode};
+
+    pub fn contain(command: &mut CommandWrap) {
+        command.wrap(ProcessGroup::leader());
+    }
+
+    fn signal(group: libc::pid_t, signal: libc::c_int) -> bool {
+        // SAFETY: killpg takes plain integers and touches no memory of ours.
+        unsafe { libc::killpg(group, signal) == 0 }
+    }
+
+    /// Whether the group may still have a member: only ESRCH confirms it is gone. EPERM,
+    /// which Darwin also answers for a group of zombies, stays unconfirmed.
+    fn alive(group: libc::pid_t) -> bool {
+        signal(group, 0) || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+    }
+
+    /// An exit that confirms a cooperative stop: success, relkit's interrupted code 3,
+    /// a developer tool's 130, or the SIGINT or SIGTERM it was sent.
+    fn cancellation_confirmed(code: i64) -> bool {
+        [
+            0,
+            3,
+            130,
+            -i64::from(libc::SIGINT),
+            -i64::from(libc::SIGTERM),
+        ]
+        .contains(&code)
+    }
+
+    fn unconfirmed(_: impl std::fmt::Debug) -> RunError {
+        RunError::CleanupUnconfirmed(CLEANUP_UNCONFIRMED.into())
+    }
+
+    /// End the group: SIGTERM, five seconds, SIGKILL, then confirm it is gone.
+    pub fn stop(child: &mut Box<dyn ChildWrapper>, was_running: bool) -> Result<(), RunError> {
+        let group = libc::pid_t::try_from(child.id()).map_err(unconfirmed)?;
+        let mut forced = false;
+        signal(group, libc::SIGTERM);
+        let deadline = Instant::now() + GRACE;
+        loop {
+            // Reap the leader, so its zombie is not mistaken for the rest of the group.
+            leader(child).try_wait().map_err(unconfirmed)?;
+            if !alive(group) {
+                break;
+            }
+            if Instant::now() >= deadline {
+                forced = true;
+                signal(group, libc::SIGKILL);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let native = leader(child);
+        if native.try_wait().map_err(unconfirmed)?.is_none() {
+            native.kill().map_err(unconfirmed)?;
+            forced = true;
+        }
+        let deadline = Instant::now() + GRACE;
+        let status = loop {
+            if let Some(status) = native.try_wait().map_err(unconfirmed)? {
+                break status;
+            }
+            if Instant::now() >= deadline {
+                return Err(unconfirmed("leader"));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        while alive(group) {
+            if Instant::now() >= deadline {
+                return Err(unconfirmed("group"));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // SIGKILL cannot acknowledge a nested runner's own cleanup, and an abnormal exit
+        // after being asked to stop cannot confirm it either.
+        if forced || (was_running && !cancellation_confirmed(returncode(&status))) {
+            return Err(RunError::CleanupUnconfirmed(
+                "owned command cleanup is unconfirmed after forced or abnormal termination; \
+                 retain its state lock"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! The children here are this test executable itself, started in a helper role:
+    //! that runs the same way on every platform and needs no shell.
+
+    use super::*;
+
+    const ROLE: &str = "RELKIT_PROCESS_TEST_ROLE";
+    const HELPER: &str = "process::tests::helper_role";
+
+    fn helper(role: &str) -> Command {
+        let mut command = Command::new(std::env::current_exe().expect("test executable"));
+        command
+            .args(["--exact", HELPER, "--nocapture", "--test-threads=1"])
+            .env(ROLE, role);
+        command
+    }
+
+    /// Not a test: the behaviour of a child the tests below start. Without the role
+    /// variable it does nothing.
+    #[test]
+    fn helper_role() {
+        let Ok(role) = std::env::var(ROLE) else {
+            return;
+        };
+        match role.as_str() {
+            "streams" => {
+                // More than a pipe buffer on each stream, error first.
+                let block = "e".repeat(1024);
+                for _ in 0..512 {
+                    eprintln!("{block}");
+                }
+                println!("out-marker");
+                eprintln!("err-marker");
+                std::process::exit(7);
+            }
+            "echo-input" => {
+                let mut input = Vec::new();
+                std::io::stdin().read_to_end(&mut input).expect("input");
+                println!("input={}", String::from_utf8_lossy(&input));
+                std::process::exit(0);
+            }
+            "sleep" => {
+                thread::sleep(Duration::from_secs(60));
+                std::process::exit(0);
+            }
+            "sleep-with-grandchild" => {
+                // The grandchild inherits the output pipes: only ending the whole tree
+                // closes them before it would exit by itself.
+                let _grandchild = helper("sleep").spawn().expect("grandchild");
+                thread::sleep(Duration::from_secs(60));
+                std::process::exit(0);
+            }
+            "exit-leaving-grandchild" => {
+                let _grandchild = helper("sleep").spawn().expect("grandchild");
+                std::process::exit(0);
+            }
+            #[cfg(unix)]
+            "ignore-term" => {
+                // SAFETY: setting a signal disposition before any thread of ours runs.
+                unsafe { libc::signal(libc::SIGTERM, libc::SIG_IGN) };
+                let _grandchild = helper("sleep").spawn().expect("grandchild");
+                thread::sleep(Duration::from_secs(60));
+                std::process::exit(0);
+            }
+            other => panic!("unknown role {other}"),
+        }
+    }
+
+    #[test]
+    fn both_streams_are_kept_apart_and_the_exit_code_is_returned() {
+        let cancel = Cancel::new();
+        let finished = run(
+            helper("streams"),
+            Options::capture(Duration::from_secs(60), &cancel),
+        )
+        .expect("finished");
+        assert_eq!(finished.returncode(), 7);
+        let stdout = String::from_utf8_lossy(&finished.stdout);
+        let stderr = String::from_utf8_lossy(&finished.stderr);
+        assert!(stdout.contains("out-marker"), "{stdout}");
+        assert!(!stdout.contains("err-marker"));
+        assert!(stderr.ends_with("err-marker\n") || stderr.ends_with("err-marker\r\n"));
+        assert!(stderr.len() > 512 * 1024, "{}", stderr.len());
+    }
+
+    #[test]
+    fn input_reaches_the_child_and_is_closed() {
+        let cancel = Cancel::new();
+        let mut options = Options::capture(Duration::from_secs(60), &cancel);
+        options.stdin = Some(b"abc".to_vec());
+        let finished = run(helper("echo-input"), options).expect("finished");
+        assert!(finished.success());
+        assert!(String::from_utf8_lossy(&finished.stdout).contains("input=abc"));
+    }
+
+    #[test]
+    fn a_timeout_ends_the_whole_tree() {
+        let cancel = Cancel::new();
+        let started = Instant::now();
+        let outcome = run(
+            helper("sleep-with-grandchild"),
+            Options::capture(Duration::from_millis(500), &cancel),
+        );
+        assert!(matches!(outcome, Err(RunError::TimedOut)), "{outcome:?}");
+        // A surviving grandchild would hold the output open for its 60 seconds.
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn a_cancel_ends_the_whole_tree() {
+        let cancel = std::sync::Arc::new(Cancel::new());
+        let requester = {
+            let cancel = cancel.clone();
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(300));
+                cancel.request();
+            })
+        };
+        let started = Instant::now();
+        let outcome = run(
+            helper("sleep-with-grandchild"),
+            Options::capture(Duration::from_secs(60), &cancel),
+        );
+        requester.join().expect("requester");
+        assert!(matches!(outcome, Err(RunError::Interrupted)), "{outcome:?}");
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn a_grandchild_left_behind_by_a_finished_leader_is_ended() {
+        let cancel = Cancel::new();
+        let started = Instant::now();
+        let finished = run(
+            helper("exit-leaving-grandchild"),
+            Options::capture(Duration::from_secs(60), &cancel),
+        )
+        .expect("finished");
+        assert!(finished.success());
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_group_that_ignores_sigterm_is_killed_and_reported_unconfirmed() {
+        let cancel = Cancel::new();
+        let started = Instant::now();
+        let outcome = run(
+            helper("ignore-term"),
+            Options::capture(Duration::from_millis(500), &cancel),
+        );
+        match outcome {
+            Err(RunError::CleanupUnconfirmed(message)) => {
+                assert!(
+                    message.contains("forced or abnormal termination"),
+                    "{message}"
+                );
+            }
+            other => panic!("expected an unconfirmed cleanup, got {other:?}"),
+        }
+        let elapsed = started.elapsed();
+        assert!(elapsed >= GRACE && elapsed < GRACE * 3, "{elapsed:?}");
+    }
+
+    #[test]
+    fn a_missing_program_is_a_spawn_error() {
+        let cancel = Cancel::new();
+        let outcome = run(
+            Command::new("relkit-no-such-program-anywhere"),
+            Options::capture(Duration::from_secs(5), &cancel),
+        );
+        assert!(matches!(outcome, Err(RunError::Spawn(_))), "{outcome:?}");
+    }
+}

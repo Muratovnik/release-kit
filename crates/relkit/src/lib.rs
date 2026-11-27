@@ -8,6 +8,7 @@ pub mod cli;
 pub mod config;
 pub mod engines;
 pub mod exposure;
+pub mod fault;
 pub mod git;
 pub mod guard;
 pub mod inventory;

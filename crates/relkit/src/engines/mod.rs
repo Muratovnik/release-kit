@@ -1,5 +1,9 @@
 //! Pinned external engines: provisioning, verification and their runs.
 
+pub mod provision;
+pub mod run;
+pub mod snapshot;
+
 /// An engine relkit runs at a pinned version.
 pub struct Pin {
     /// The name `--version --json` reports it under.
