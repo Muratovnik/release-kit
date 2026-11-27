@@ -171,16 +171,7 @@ impl<'p> ExposureScan<'p> {
             exposure,
             owner: &policy.rules,
             declarations: Declarations::new(exposure),
-            patterns: policy
-                .rules
-                .patterns
-                .iter()
-                .map(|pattern| PrivatePattern {
-                    name: pattern.name.clone(),
-                    kind: pattern.kind.as_str().to_owned(),
-                    regex: pattern.regex.clone(),
-                })
-                .collect(),
+            patterns: policy.rules.private_patterns(),
             providers: exposure
                 .providers
                 .iter()

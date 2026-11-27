@@ -18,6 +18,7 @@ use crate::config::{self, CONFIG_NAME, Config, ConfigError, parse_toml, read_utf
 use crate::fault::Fault;
 use crate::git;
 use crate::process::Cancel;
+use crate::rules;
 use crate::text::pystr;
 use crate::text::unicode::casefold;
 
@@ -133,6 +134,18 @@ impl OwnerRules {
         self.private_values.is_empty()
             && self.owner_workflows.is_empty()
             && self.patterns.is_empty()
+    }
+
+    /// The patterns in the form the text and path rules search with.
+    pub fn private_patterns(&self) -> Vec<rules::PrivatePattern> {
+        self.patterns
+            .iter()
+            .map(|pattern| rules::PrivatePattern {
+                name: pattern.name.clone(),
+                kind: pattern.kind.as_str().to_owned(),
+                regex: pattern.regex.clone(),
+            })
+            .collect()
     }
 }
 

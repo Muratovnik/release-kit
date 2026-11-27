@@ -95,15 +95,7 @@ impl<'a> OwnerChecks<'a> {
         OwnerChecks {
             names: &rules.private_values,
             owner_workflows: &rules.owner_workflows,
-            private_patterns: rules
-                .patterns
-                .iter()
-                .map(|pattern| PrivatePattern {
-                    name: pattern.name.clone(),
-                    kind: pattern.kind.as_str().to_owned(),
-                    regex: pattern.regex.clone(),
-                })
-                .collect(),
+            private_patterns: rules.private_patterns(),
         }
     }
 
