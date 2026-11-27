@@ -1,0 +1,20 @@
+description = """
+With no changelog profile configured, --strict refuses two entries for one version at
+the second heading."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"CHANGELOG.md" = """
+## [1.2.0]
+One.
+## [1.2.0]
+Two.
+"""
+
+[run]
+args = ["notes", "v1.2.0", "--strict"]
+
+[expect]
+exit = 1
+stderr = ["relkit notes: ${root}/CHANGELOG.md:3: duplicate entry for 1.2.0"]

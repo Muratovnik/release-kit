@@ -1,0 +1,44 @@
+description = """
+An entry the configured profile refuses fails with exit 1 and a diagnostic naming the
+changelog file and the line at fault: here a change in an ordinary section without its
+commit link. An existing --output file is left byte for byte as it was, and standard
+output carries no entry."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+"""
+"CHANGELOG.md" = """
+# Changelog
+
+## [Unreleased]
+
+## [1.2.0](https://example.invalid/compare/v1.1.0...v1.2.0) (2026-01-05)
+
+### Highlights
+
+Edited by hand: café.
+
+### Features
+
+- a change
+"""
+
+[fixture.worktree.files]
+"notes.md" = "previous release\r\n"
+
+[run]
+args = ["notes", "v1.2.0", "--output", "notes.md"]
+
+[expect]
+exit = 1
+stderr = [
+  "relkit notes: ${root}/CHANGELOG.md:13: ordinary change needs a commit link with a matching hash label on its top-level bullet line",
+]
+last_stdout_line = "relkit notes: fail (exit 1, "
+
+[expect.files]
+"notes.md" = "previous release\r\n"

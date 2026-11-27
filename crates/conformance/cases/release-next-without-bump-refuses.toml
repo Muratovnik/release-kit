@@ -1,0 +1,32 @@
+description = """
+release next accepts no implicit bump: without --bump it refuses with exit 2 and names
+the three choices."""
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[release]
+version_file = "VERSION"
+version_pattern = "^([0-9]+[.][0-9]+[.][0-9]+)$"
+assets = []
+checks = [["make", "check"]]
+smoke = [["make", "smoke"]]
+smoke_platforms = ["linux"]
+"""
+"VERSION" = "1.0.0\n"
+
+[run]
+args = ["release", "next", "--json"]
+
+[expect]
+exit = 2
+stderr = ["release next requires --bump patch|minor|major"]
+json = """
+{"command": ["release", "next"], "errors": [{"code": "release_error"}]}
+"""

@@ -1,0 +1,28 @@
+description = """
+An --output whose directory does not exist is an operational refusal, exit 2 naming the
+output; notes creates no directory."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+"""
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.2.0](https://example.invalid/compare/v1.1.0...v1.2.0) (2026-01-05)
+
+### Features
+
+- a change ([abc1234](https://example.invalid/commit/abc1234567))
+"""
+
+[run]
+args = ["notes", "v1.2.0", "--output", "absent/notes.md"]
+
+[expect]
+exit = 2
+stderr = ["relkit notes: ${root}/absent/notes.md: "]
+files_absent = ["absent"]

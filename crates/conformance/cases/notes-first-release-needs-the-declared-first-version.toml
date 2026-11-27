@@ -1,0 +1,27 @@
+description = """
+A heading without a compare link is accepted only for the declared first release:
+without changelog.first_version it fails at the heading's line."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+"""
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.2.0](https://example.invalid/releases/tag/v1.2.0) (2026-01-05)
+
+### Features
+
+- a change ([abc1234](https://example.invalid/commit/abc1234567))
+"""
+
+[run]
+args = ["notes", "v1.2.0"]
+
+[expect]
+exit = 1
+stderr = ["relkit notes: ${root}/CHANGELOG.md:3: a compare link is required unless this is the declared first_version"]

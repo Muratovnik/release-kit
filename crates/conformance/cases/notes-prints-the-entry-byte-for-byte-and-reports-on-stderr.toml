@@ -1,0 +1,53 @@
+description = """
+relkit notes VERSION prints the changelog's entry for that version, read and not
+regenerated: from its heading to the next version's heading, without the trailing blank
+lines, and one newline. A tag names the same entry as its heading without the v.
+Standard output is the entry and nothing else, so it can be redirected into a file; the
+summary line goes to standard error."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+"""
+"CHANGELOG.md" = """
+# Changelog
+
+## [Unreleased]
+
+## [1.2.0](https://example.invalid/compare/v1.1.0...v1.2.0) (2026-01-05)
+
+### Highlights
+
+Edited by hand: café.
+
+### Features
+
+- a change ([abc1234](https://example.invalid/commit/abc1234567))
+
+## [1.1.0](https://example.invalid/compare/v1.0.0...v1.1.0) (2025-12-01)
+
+### Bug Fixes
+
+- an older repair ([def5678](https://example.invalid/commit/def56789))
+"""
+
+[run]
+args = ["notes", "v1.2.0"]
+
+[expect]
+exit = 0
+stdout_exact = """
+## [1.2.0](https://example.invalid/compare/v1.1.0...v1.2.0) (2026-01-05)
+
+### Highlights
+
+Edited by hand: café.
+
+### Features
+
+- a change ([abc1234](https://example.invalid/commit/abc1234567))
+"""
+stderr = ["relkit notes: pass (exit 0, "]

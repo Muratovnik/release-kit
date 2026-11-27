@@ -1,0 +1,35 @@
+description = """
+--output naming relkit.toml is refused with exit 2, io_error naming it, and the policy
+is left as it was."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+"""
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.2.0](https://example.invalid/compare/v1.1.0...v1.2.0) (2026-01-05)
+
+### Features
+
+- a change ([abc1234](https://example.invalid/commit/abc1234567))
+"""
+
+[run]
+args = ["notes", "v1.2.0", "--json", "--output", "relkit.toml"]
+
+[expect]
+exit = 2
+json = """
+{"command": ["notes"], "errors": [{"code": "io_error", "path": "${root}/relkit.toml"}]}
+"""
+
+[expect.files]
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+"""

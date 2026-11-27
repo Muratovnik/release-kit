@@ -1,0 +1,21 @@
+description = """
+A changelog that is not UTF-8 cannot be read as text: notes refuses with exit 2 and a
+diagnostic naming the file, and standard output stays empty."""
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "strict"
+"""
+[fixture.commits.hex]
+"CHANGELOG.md" = "23 23 20 5b 31 2e 32 2e 30 5d 0a ff 0a"
+
+[run]
+args = ["notes", "v1.2.0"]
+
+[expect]
+exit = 2
+stdout_exact = ""
+stderr = ["relkit notes: ${root}/CHANGELOG.md: ", "relkit notes: refused (exit 2, "]

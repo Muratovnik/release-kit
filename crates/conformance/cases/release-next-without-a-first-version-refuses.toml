@@ -1,0 +1,31 @@
+description = """
+With nothing published, release next has no number to start from unless
+changelog.first_version declares one: it refuses with exit 2 and says so."""
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+
+[release]
+version_file = "VERSION"
+version_pattern = "^([0-9]+[.][0-9]+[.][0-9]+)$"
+assets = []
+checks = [["make", "check"]]
+smoke = [["make", "smoke"]]
+smoke_platforms = ["linux"]
+"""
+"VERSION" = "1.0.0\n"
+
+[run]
+args = ["release", "next", "--bump", "patch", "--json"]
+
+[expect]
+exit = 2
+stderr = ["no published stable release: declare changelog.first_version explicitly"]
+json = """
+{"command": ["release", "next"], "errors": [{"code": "release_error"}]}
+"""

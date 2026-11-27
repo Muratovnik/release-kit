@@ -1,0 +1,24 @@
+description = """
+A relkit.toml that does not parse refuses notes with exit 2 and a diagnostic naming the
+policy file; standard output carries no entry and --output creates no file."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"relkit.toml" = "[changelog"
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.2.0]
+
+Hand-written notes.
+"""
+
+[run]
+args = ["notes", "v1.2.0", "--output", "notes.md"]
+
+[expect]
+exit = 2
+stderr = ["relkit notes: ${root}/relkit.toml: "]
+last_stdout_line = "relkit notes: refused (exit 2, "
+files_absent = ["notes.md"]

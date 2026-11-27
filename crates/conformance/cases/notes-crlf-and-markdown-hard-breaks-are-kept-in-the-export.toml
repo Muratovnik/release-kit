@@ -1,0 +1,47 @@
+description = """
+The export is the changelog's own bytes: a changelog with CRLF line ends keeps them
+inside the entry, and the two trailing spaces of a Markdown hard break stay. Only the
+line ends after the entry's last line are dropped, and one LF closes it."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+"""
+"CHANGELOG.md" = """
+# Changelog\r\n\
+\r\n\
+## [1.2.0](https://example.invalid/compare/v1.1.0...v1.2.0) (2026-01-05)\r\n\
+\r\n\
+### Highlights\r\n\
+\r\n\
+Edited by hand: café.  \r\n\
+Second line.\r\n\
+\r\n\
+### Features\r\n\
+\r\n\
+- a change ([abc1234](https://example.invalid/commit/abc1234567))\r\n\
+\r\n\
+"""
+
+[run]
+args = ["notes", "v1.2.0", "--output", "notes.md"]
+
+[expect]
+exit = 0
+
+[expect.files]
+"notes.md" = """
+## [1.2.0](https://example.invalid/compare/v1.1.0...v1.2.0) (2026-01-05)\r\n\
+\r\n\
+### Highlights\r\n\
+\r\n\
+Edited by hand: café.  \r\n\
+Second line.\r\n\
+\r\n\
+### Features\r\n\
+\r\n\
+- a change ([abc1234](https://example.invalid/commit/abc1234567))\n\
+"""

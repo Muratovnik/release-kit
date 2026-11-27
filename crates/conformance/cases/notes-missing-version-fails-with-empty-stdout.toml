@@ -1,0 +1,33 @@
+description = """
+A version the changelog has no entry for fails with exit 1 and a diagnostic naming the
+changelog's first line. Standard output stays empty, so a redirect never captures a
+partial or wrong entry; the summary goes to standard error. A prefix of a version
+(1.2) is not that version."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+"""
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.2.0](https://example.invalid/compare/v1.1.0...v1.2.0) (2026-01-05)
+
+### Features
+
+- a change ([abc1234](https://example.invalid/commit/abc1234567))
+"""
+
+[run]
+args = ["notes", "1.2"]
+
+[expect]
+exit = 1
+stdout_exact = ""
+stderr = [
+  "relkit notes: ${root}/CHANGELOG.md:1: no entry for 1.2",
+  "relkit notes: fail (exit 1, ",
+]

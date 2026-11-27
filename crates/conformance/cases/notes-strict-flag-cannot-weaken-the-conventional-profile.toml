@@ -1,0 +1,23 @@
+description = """
+--strict asks for at least the strict checks; it does not replace a configured
+conventional-changelog profile, so hand-written prose under a bare heading still fails
+that profile."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+"""
+"CHANGELOG.md" = """
+## [1.2.0]
+Hand-written notes.
+"""
+
+[run]
+args = ["notes", "v1.2.0", "--strict"]
+
+[expect]
+exit = 1
+stderr = ["relkit notes: ${root}/CHANGELOG.md:1: expected ## [SemVer](compare URL) (YYYY-MM-DD)"]

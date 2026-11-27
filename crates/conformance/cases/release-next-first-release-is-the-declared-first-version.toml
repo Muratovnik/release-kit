@@ -1,0 +1,31 @@
+description = """
+With no release published yet and no version tag, release next proposes the version
+changelog.first_version declares, whatever the bump, names no previous publication and
+reports the tag free."""
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[release]
+version_file = "VERSION"
+version_pattern = "^([0-9]+[.][0-9]+[.][0-9]+)$"
+assets = []
+checks = [["make", "check"]]
+smoke = [["make", "smoke"]]
+smoke_platforms = ["linux"]
+"""
+"VERSION" = "1.0.0\n"
+
+[run]
+args = ["release", "next", "--bump", "minor"]
+
+[expect]
+exit = 0
+stdout = ["relkit release: next v1.0.0; previous publication: none; tag available"]
+last_stdout_line = "relkit release next: pass (exit 0, "

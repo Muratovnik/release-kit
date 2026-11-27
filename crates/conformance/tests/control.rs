@@ -40,6 +40,51 @@ fn a_relkit_that_passes_everything_fails_the_owner_audit_case() {
 }
 
 #[test]
+fn a_relkit_that_writes_nothing_misses_the_output_and_file_expectations() {
+    let stub = Path::new(env!("CARGO_BIN_EXE_relkit-stub"));
+
+    let printed = run_case(
+        &case("notes-prints-the-entry-byte-for-byte-and-reports-on-stderr"),
+        stub,
+        &tools(),
+    );
+    let Ok(Verdict::Misses(problem)) = printed else {
+        panic!("the stub's answer is not the entry: {printed:?}");
+    };
+    assert!(problem.contains("stdout: expected exactly"), "{problem}");
+
+    let written = run_case(
+        &case("notes-output-writes-the-entry-and-reports-on-stdout"),
+        stub,
+        &tools(),
+    );
+    let Ok(Verdict::Misses(problem)) = written else {
+        panic!("the stub writes no file: {written:?}");
+    };
+    assert!(
+        problem.contains("file notes.md: cannot be read"),
+        "{problem}"
+    );
+
+    // A file that is there when the case expects it gone: the fixture leaves it.
+    let directory = tempfile::tempdir().expect("a directory for the case");
+    let left = directory.path().join("left-file-is-reported.toml");
+    std::fs::write(
+        &left,
+        "description = \"a file the command must not leave\"\n\
+         [fixture.worktree.files]\n\"left.md\" = \"left\"\n\
+         [run]\nargs = [\"notes\", \"v1.2.0\"]\n\
+         [expect]\nexit = 0\nfiles_absent = [\"left.md\"]\n",
+    )
+    .expect("the case file");
+    let absent = run_case(&left, stub, &tools());
+    let Ok(Verdict::Misses(problem)) = absent else {
+        panic!("a file left in place must be reported: {absent:?}");
+    };
+    assert!(problem.contains("file left.md: exists"), "{problem}");
+}
+
+#[test]
 fn without_an_executable_under_test_the_suite_fails_with_a_reason() {
     for value in [None, Some(OsString::new())] {
         let problem = under_test(value).expect_err("an unset variable must fail");

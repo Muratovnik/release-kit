@@ -1,0 +1,20 @@
+description = """
+notes needs the version: without it the command is a usage error, exit 2, and under
+--json invalid_arguments."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"CHANGELOG.md" = """
+## [1.2.0]
+Hand-written notes.
+"""
+
+[run]
+args = ["notes", "--json"]
+
+[expect]
+exit = 2
+json = """
+{"errors": [{"code": "invalid_arguments"}]}
+"""

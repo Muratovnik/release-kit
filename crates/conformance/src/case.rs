@@ -232,6 +232,18 @@ pub struct Expect {
     /// Text the last line of the normalised standard output must contain: what a
     /// command promises to write after everything else it writes there.
     pub last_stdout_line: Option<String>,
+    /// The whole normalised standard output, exactly: for a command whose standard
+    /// output is its result, such as the notes it prints, where anything else written
+    /// there would corrupt that result.
+    pub stdout_exact: Option<String>,
+    /// Files the command must leave, byte for byte, by path relative to the repository
+    /// or starting with a path placeholder (`${scratch}/...`): such as a file written by
+    /// `--output`, or one the command must leave as it was.
+    #[serde(default)]
+    pub files: BTreeMap<String, String>,
+    /// Paths, named as in `files`, that must not exist once the command has run.
+    #[serde(default)]
+    pub files_absent: Vec<String>,
     /// Text each of which must occur in the normalised standard error.
     #[serde(default)]
     pub stderr: Vec<String>,

@@ -1,0 +1,53 @@
+description = """
+--root names the directory whose relkit.toml, changelog and relative --output notes
+uses, whatever the working directory; that directory need not be a Git repository.
+Under --json the envelope's root is that directory. The working directory's own policy
+and changelog are not read."""
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "typo"
+"""
+"CHANGELOG.md" = "Not the release history.\n"
+
+[fixture.outside]
+"project/relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+"""
+"project/CHANGELOG.md" = """
+# Changelog
+
+## [1.2.0](https://example.invalid/compare/v1.1.0...v1.2.0) (2026-01-05)
+
+### Features
+
+- a change ([abc1234](https://example.invalid/commit/abc1234567))
+"""
+
+[run]
+args = ["notes", "v1.2.0", "--root", "${scratch}/project", "--output", "notes.md", "--json"]
+
+[expect]
+exit = 0
+files_absent = ["notes.md"]
+json = """
+{
+  "command": ["notes"],
+  "root": "${scratch}/project",
+  "data": {"version": "v1.2.0", "output": "${scratch}/project/notes.md"},
+  "errors": []
+}
+"""
+
+[expect.files]
+"${scratch}/project/notes.md" = """
+## [1.2.0](https://example.invalid/compare/v1.1.0...v1.2.0) (2026-01-05)
+
+### Features
+
+- a change ([abc1234](https://example.invalid/commit/abc1234567))
+"""

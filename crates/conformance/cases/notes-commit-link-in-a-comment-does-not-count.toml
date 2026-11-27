@@ -1,0 +1,28 @@
+description = """
+Only a visible commit link is a change's provenance: one inside an HTML comment does not
+count, so the change fails at its line."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+"""
+"CHANGELOG.md" = """
+## [1.2.0](https://example.invalid/compare/v1.1.0...v1.2.0) (2026-01-05)
+
+### Features
+
+- a change ([abc1234](https://example.invalid/commit/abc1234567))
+- a hidden trace <!-- ([abc1234](https://example.invalid/commit/abc1234)) -->
+"""
+
+[run]
+args = ["notes", "v1.2.0", "--json"]
+
+[expect]
+exit = 1
+json = """
+{"errors": [{"code": "invalid_notes", "line": 6}]}
+"""

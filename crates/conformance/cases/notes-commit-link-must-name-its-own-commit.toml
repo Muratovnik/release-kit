@@ -1,0 +1,25 @@
+description = """
+A commit link's label is the start of the hash its URL names: a link whose label and
+commit differ is no provenance, and the change fails at its line."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+"""
+"CHANGELOG.md" = """
+## [1.2.0](https://example.invalid/compare/v1.1.0...v1.2.0) (2026-01-05)
+
+### Features
+
+- a change ([abc1234](https://example.invalid/commit/def5678))
+"""
+
+[run]
+args = ["notes", "v1.2.0"]
+
+[expect]
+exit = 1
+stderr = ["relkit notes: ${root}/CHANGELOG.md:5: ordinary change needs a commit link"]

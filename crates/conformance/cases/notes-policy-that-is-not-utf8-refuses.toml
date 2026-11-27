@@ -1,0 +1,24 @@
+description = """
+A relkit.toml that is not UTF-8 refuses notes with exit 2 and a diagnostic naming the
+policy file, as one that does not parse does."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.2.0]
+
+Hand-written notes.
+"""
+[fixture.commits.hex]
+"relkit.toml" = "ff"
+
+[run]
+args = ["notes", "v1.2.0", "--output", "notes.md"]
+
+[expect]
+exit = 2
+stderr = ["relkit notes: ${root}/relkit.toml: "]
+files_absent = ["notes.md"]

@@ -1,0 +1,59 @@
+description = """
+--bump minor raises the minor of the latest published release and resets its patch.
+Under --json data.next carries the version, its tag, the bump, whether the tag is free
+and the previous publication: its tag, the tag object and the commit it names."""
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[release]
+version_file = "VERSION"
+version_pattern = "^([0-9]+[.][0-9]+[.][0-9]+)$"
+assets = []
+checks = [["make", "check"]]
+smoke = [["make", "smoke"]]
+smoke_platforms = ["linux"]
+"""
+"VERSION" = "1.0.0\n"
+
+[[fixture.tags]]
+name = "v0.9.3"
+message = "v0.9.3"
+
+[fixture.worktree.files]
+".cache/releases/v0.9.3/relkit-release.json" = '''
+{"schema": 1, "tag": "v0.9.3", "version": "0.9.3", "notes": "## [0.9.3]\n"}
+'''
+
+[run]
+args = ["release", "next", "--bump", "minor", "--json"]
+
+[expect]
+exit = 0
+json = """
+{
+  "command": ["release", "next"],
+  "root": "${root}",
+  "data": {
+    "next": {
+      "version": "0.10.0",
+      "tag": "v0.10.0",
+      "bump": "minor",
+      "tag_state": "available",
+      "previous": {
+        "tag": "v0.9.3",
+        "oid": "${rev:refs/tags/v0.9.3}",
+        "sha": "${rev:HEAD}",
+        "release_id": "${any}"
+      }
+    }
+  },
+  "errors": []
+}
+"""

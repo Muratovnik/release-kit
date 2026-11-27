@@ -1,0 +1,33 @@
+description = """
+The strict profile is format-neutral: any heading form that names the version, and
+hand-written prose under it, is the entry."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "strict"
+"""
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.2.0] - 2026-01-05
+
+Human-curated notes.
+
+## 1.1.0
+
+Older notes.
+"""
+
+[run]
+args = ["notes", "v1.2.0"]
+
+[expect]
+exit = 0
+stdout_exact = """
+## [1.2.0] - 2026-01-05
+
+Human-curated notes.
+"""

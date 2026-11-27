@@ -1,0 +1,35 @@
+description = """
+Under --json a version without an entry is the error missing_notes, located at the
+changelog's first line, with exit 1; --output creates no file."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+"""
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.1.0](https://example.invalid/compare/v1.0.0...v1.1.0) (2025-12-01)
+
+### Bug Fixes
+
+- an older repair ([def5678](https://example.invalid/commit/def56789))
+"""
+
+[run]
+args = ["notes", "v1.2.0", "--json", "--output", "notes.md"]
+
+[expect]
+exit = 1
+files_absent = ["notes.md"]
+json = """
+{
+  "command": ["notes"],
+  "errors": [
+    {"code": "missing_notes", "message": "no entry for v1.2.0", "path": "${root}/CHANGELOG.md", "line": 1}
+  ]
+}
+"""

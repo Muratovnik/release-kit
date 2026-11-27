@@ -1,0 +1,28 @@
+description = """
+The conventional-changelog heading is ## [SemVer](compare URL) (YYYY-MM-DD); a date
+that does not exist fails at the heading's line."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+"""
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.2.0](https://example.invalid/compare/v1.1.0...v1.2.0) (2026-02-30)
+
+### Features
+
+- a change ([abc1234](https://example.invalid/commit/abc1234567))
+"""
+
+[run]
+args = ["notes", "v1.2.0"]
+
+[expect]
+exit = 1
+stdout_exact = ""
+stderr = ["relkit notes: ${root}/CHANGELOG.md:3: release date must be a valid YYYY-MM-DD date"]

@@ -1,0 +1,27 @@
+description = """
+Under the strict profile two entries for one version fail at the second heading, also
+when one heading carries a v."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "strict"
+"""
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.2.0]
+First.
+
+## [V1.2.0]
+Second.
+"""
+
+[run]
+args = ["notes", "v1.2.0"]
+
+[expect]
+exit = 1
+stderr = ["relkit notes: ${root}/CHANGELOG.md:6: duplicate entry for 1.2.0"]

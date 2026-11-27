@@ -1,0 +1,35 @@
+description = """
+This repository's own changelog was once rewritten so that every older heading had a
+compare link between two commit ids. It reads fine and resolves on the host, but it is
+not the layout, and notes for any of those versions failed while the newest passed. A
+compare link between commits fails at the heading's line, whichever entry it is."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+"""
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.2.0](https://example.invalid/compare/v1.1.0...v1.2.0) (2026-01-05)
+
+### Features
+
+- a change ([abc1234](https://example.invalid/commit/abc1234567))
+
+## [1.1.0](https://example.invalid/compare/0123456789ab...def567890123) (2025-12-01)
+
+### Bug Fixes
+
+- an older repair ([def5678](https://example.invalid/commit/def56789))
+"""
+
+[run]
+args = ["notes", "1.1.0"]
+
+[expect]
+exit = 1
+stderr = ["relkit notes: ${root}/CHANGELOG.md:9: compare link must join a different previous version to this version"]

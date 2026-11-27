@@ -1,0 +1,35 @@
+description = """
+A publication whose tag this checkout does not hold cannot be checked against the
+history: release next refuses with exit 2 and asks to fetch and review."""
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[release]
+version_file = "VERSION"
+version_pattern = "^([0-9]+[.][0-9]+[.][0-9]+)$"
+assets = []
+checks = [["make", "check"]]
+smoke = [["make", "smoke"]]
+smoke_platforms = ["linux"]
+"""
+"VERSION" = "1.0.0\n"
+
+[fixture.worktree.files]
+".cache/releases/v0.9.0/relkit-release.json" = '''
+{"schema": 1, "tag": "v0.9.0", "version": "0.9.0", "notes": "## [0.9.0]\n"}
+'''
+
+[run]
+args = ["release", "next", "--bump", "patch"]
+
+[expect]
+exit = 2
+stderr = ["published tag v0.9.0 is missing or differs locally/remotely; review and fetch explicitly"]
+last_stdout_line = "relkit release next: refused (exit 2, "

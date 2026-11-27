@@ -1,0 +1,30 @@
+description = """
+A changelog profile relkit does not know refuses notes with exit 2 and a
+configuration_error naming the setting, before the changelog is read; --output creates
+no file."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "typo"
+"""
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.2.0]
+
+Hand-written notes.
+"""
+
+[run]
+args = ["notes", "v1.2.0", "--json", "--output", "notes.md"]
+
+[expect]
+exit = 2
+stderr = ["changelog.profile must be one of: "]
+files_absent = ["notes.md"]
+json = """
+{"command": ["notes"], "errors": [{"code": "configuration_error"}]}
+"""

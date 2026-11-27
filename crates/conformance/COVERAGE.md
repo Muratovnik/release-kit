@@ -19,8 +19,9 @@ Status:
 
 This table covers `relkit audit` in the worktree scope (the default) with owner policy
 and engines; the index, commit, push and history scopes and published history have
-sections of their own. `protect`, `update`, `notes` and `release` are later slices;
-their rows appear only where a case of these scopes also touches them.
+sections of their own, and so do `notes` and `release next`. `protect`, `update` and
+the other `release` actions are later slices; their rows appear only where a case of
+these scopes also touches them.
 
 ## Commands and flags
 
@@ -68,7 +69,8 @@ their rows appear only where a case of these scopes also touches them.
 | `check_secrets`, `check_links` | withdrawn | — (no case sets them; cases run the engine stand-ins instead, see below) |
 | `forbidden_suffixes`, `allowed_identities`, `include_candidates`, `inspect_archives` | withdrawn | the Rust implementation refuses them by name ([D6](DIFFERENCES.md#d6)): `audit-withdrawn-policy-key-refuses`; the behaviour of the last two defaults stays: `audit-untracked-candidate-is-scanned`, archive cases |
 | `[changelog]` and `[release]` read and validated by every audit | port | `audit-invalid-changelog-settings-refuse`, `audit-invalid-release-settings-refuse` |
-| `[changelog]`, `[release]` keys, as the commands that use them read them | later slice | — |
+| `[changelog] profile`, `first_version` as `notes` reads them; `[release]` and `first_version` as `release next` reads them | port | the sections `notes` and `release next` below |
+| `[changelog]` and `[release]` keys, as the other commands that use them read them | later slice | — |
 | `[release] version_pattern` compiled with the owner pattern syntax ([D2](DIFFERENCES.md#d2)) | port | `audit-invalid-release-settings-refuse`; the refused constructs by the Rust unit tests in `crates/relkit/src/config/tests.rs` |
 | `[changelog] section_aliases`, `generator.command`, `[release] candidate_artifact`, renamed changelog profile `vue-like`, profile `legacy` | withdrawn | refused by name ([D6](DIFFERENCES.md#d6)); the Rust unit tests in `crates/relkit/src/config/tests.rs` |
 
@@ -306,3 +308,58 @@ or `[release] remote` for the history audit, the pushed-to remote for a push.
 | which URLs Git reaches on this machine (`file://`, a path, `C:/` only on Windows) | not black-box | the unit tests `test_urls_are_read_as_git_reads_them` in `tests/test_published_history.py` and `urls_are_read_as_git_reads_them` in `crates/relkit/src/exposure/published.rs` keep the table |
 | without an owner policy nothing is looked up: `already_published` is null | port | `published-nothing-is-looked-up-without-an-owner-policy` |
 | `release prepare` names the listing and where its log is | later slice (`release`) | — |
+
+## Release notes (`notes`)
+
+`relkit notes VERSION` prints the entry the changelog already carries for a version,
+checked against the `[changelog] profile`; it never regenerates it. Its standard output
+is that entry, so a case states it whole with `expect.stdout_exact`, and states the files
+`--output` leaves with `[expect.files]` and `expect.files_absent`. The profiles a
+consumer can select are `strict` and `conventional-changelog`; without a profile only
+`--strict` is specified, because the reference's default there, `legacy`, is withdrawn
+([D6](DIFFERENCES.md#d6)).
+
+| Behaviour | Status | Cases |
+| --- | --- | --- |
+| the entry from its heading to the next version's heading, without trailing blank lines and with one newline; a tag names the entry of its version without the v | port | `notes-prints-the-entry-byte-for-byte-and-reports-on-stderr`, `notes-the-last-entry-runs-to-the-end-of-the-changelog` |
+| standard output is the entry alone and the summary goes to standard error; on failure standard output stays empty | port | `notes-prints-the-entry-byte-for-byte-and-reports-on-stderr`, `notes-missing-version-fails-with-empty-stdout`, `notes-changelog-that-is-not-utf8-refuses` |
+| `--output`: the same bytes in the file, relative to the root, the summary on standard output; a changelog's CRLF and hard breaks kept | port | `notes-output-writes-the-entry-and-reports-on-stdout`, `notes-crlf-and-markdown-hard-breaks-are-kept-in-the-export` |
+| `--output` refused, exit 2, when it would replace the changelog or `relkit.toml`, or its directory is missing; the file left as it was | port | `notes-output-may-not-replace-the-changelog`, `notes-output-may-not-replace-the-policy`, `notes-output-into-a-missing-directory-refuses` |
+| `--output` naming a hard link to the changelog refused | not black-box | the fixture cannot make a hard link; `test_output_must_not_replace_source_policy_or_a_hardlink_to_source` in `tests/test_notes.py` keeps it |
+| a failed replacement keeps the previous file and leaves no temporary file | not black-box | needs a replacement that fails; `test_output_errors_preserve_existing_notes_and_remove_temporary_file` in `tests/test_notes.py` keeps it |
+| `--json`: `data.version`, `data.notes`, `data.output`; the summary on standard error | port | `notes-json-carries-the-entry-in-data`, `notes-json-output-names-the-written-file` |
+| `--changelog` | port | `notes-changelog-flag-reads-another-file` |
+| `--root`: the policy, the changelog and a relative `--output` there; no Git repository needed | port | `notes-root-names-the-policy-changelog-and-output-without-git` |
+| no entry for the version: exit 1, `missing_notes` at line 1; no `--output` file | port | `notes-missing-version-fails-with-empty-stdout`, `notes-missing-version-is-missing-notes-and-writes-no-output` |
+| an entry the profile refuses: exit 1, `invalid_notes` with the path and line; an existing `--output` kept | port | `notes-invalid-entry-fails-at-its-line-and-keeps-the-previous-output`, `notes-invalid-entry-is-invalid-notes-with-its-line` |
+| an unknown profile, a `relkit.toml` that does not parse or is not UTF-8: exit 2 naming the policy | port | `notes-unknown-profile-refuses`, `notes-policy-that-is-not-toml-refuses`, `notes-policy-that-is-not-utf8-refuses` |
+| a changelog that is missing or not UTF-8: exit 2, `io_error` | port | `notes-missing-changelog-refuses`, `notes-changelog-that-is-not-utf8-refuses` |
+| no version argument: a usage error | port | `notes-without-a-version-is-a-usage-error` |
+| headings inside comments and fenced code neither start nor end an entry | port | `notes-headings-inside-code-and-comments-are-not-entries`, `notes-comment-opened-inside-code-does-not-hide-the-next-release` |
+| `strict`: any heading form and prose; empty and duplicate entries refused | port | `notes-strict-profile-keeps-hand-written-prose`, `notes-strict-profile-refuses-an-empty-entry`, `notes-strict-profile-refuses-a-duplicate-entry-at-the-second-heading` |
+| `conventional-changelog` heading: `## [SemVer](compare URL) (YYYY-MM-DD)`, a real date, a compare link from a different previous version to this one | port | `notes-conventional-heading-needs-a-valid-date`, `notes-conventional-heading-needs-its-date`, `notes-compare-link-must-join-a-previous-version-to-this-one`, `notes-own-changelog-compare-link-between-commits-is-refused` |
+| `conventional-changelog` first release: a releases/tag link only for `first_version` | port | `notes-first-release-needs-the-declared-first-version`, `notes-declared-first-version-takes-a-release-link` |
+| `conventional-changelog` sections: the closed set, editorial `Highlights` and `BREAKING CHANGES`, a visible commit link naming its own commit on each change's top-level line | port | `notes-curated-entry-keeps-highlights-details-and-breaking-explanation`, `notes-unsupported-section-is-refused`, `notes-commit-link-on-a-continuation-line-is-refused`, `notes-commit-link-in-a-comment-does-not-count`, `notes-commit-link-in-a-code-span-does-not-count`, `notes-commit-link-must-name-its-own-commit` |
+| `--strict` does not weaken `conventional-changelog`; without a profile it applies the strict checks | port | `notes-strict-flag-cannot-weaken-the-conventional-profile`, `notes-strict-flag-without-a-profile-refuses-an-empty-entry`, `notes-strict-flag-without-a-profile-refuses-a-duplicate-entry`, `notes-strict-flag-without-a-profile-keeps-hand-written-prose` |
+| `notes` without a profile and without `--strict` (`legacy`), `[changelog] section_aliases` | withdrawn | — ([D6](DIFFERENCES.md#d6)) |
+| `--draft`, `--from-tag`, `--write` | later slice (`notes --draft`) | — |
+
+## Next release number (`release next`)
+
+`relkit release next --bump {patch,minor,major}` proposes the next version from the
+latest stable publication. The cases publish through the portable `directory`
+publisher: a publication is `.cache/releases/vX.Y.Z/relkit-release.json`, left in the
+worktree, and the annotated tag this checkout holds.
+
+| Behaviour | Status | Cases |
+| --- | --- | --- |
+| no publication: `changelog.first_version`, whatever the bump; refused without it | port | `release-next-first-release-is-the-declared-first-version`, `release-next-version-tags-without-a-publication-leave-the-first-version`, `release-next-without-a-first-version-refuses` |
+| `--bump patch`, `minor`, `major` from the highest publication, resetting the lower parts | port | `release-next-patch-follows-the-published-version`, `release-next-minor-resets-the-patch`, `release-next-major-resets-the-minor-and-the-patch` |
+| text lines and the summary; `--json` `data.next` with the previous publication | port | `release-next-patch-follows-the-published-version`, `release-next-minor-resets-the-patch` |
+| only a publication is a boundary: an unpublished higher tag is not; an occupied tag for the number is reported, not skipped | port | `release-next-an-unpublished-higher-tag-is-not-a-boundary`, `release-next-an-occupied-tag-is-reported-and-not-skipped` |
+| a publication whose tag is missing here, or outside this history, refused | port | `release-next-a-published-tag-missing-here-refuses`, `release-next-a-published-tag-outside-this-history-refuses` |
+| a publication directory without its manifest, or whose manifest names another version, refused | port | `release-next-a-publication-without-its-manifest-refuses`, `release-next-a-manifest-naming-another-version-refuses` |
+| without `--bump`, an unknown bump, a version argument, no `[release]` table, an invalid `version_pattern`: refused | port | `release-next-without-bump-refuses`, `release-next-unknown-bump-is-a-usage-error`, `release-next-takes-no-version`, `release-next-without-a-release-table-refuses`, `release-next-invalid-version-pattern-refuses` |
+| the `github` and `github-actions` publishers: releases listed by the hosting service, tags read from the remote | not black-box | needs the hosting service; `tests/test_release_versions.py` keeps it with a fake service |
+| a local publication receipt: one whose release disappeared refused, another destination's ignored | not black-box | a receipt carries a fingerprint of its plan that a fixture does not write; `tests/test_release_versions.py` keeps it |
+| `--prerelease` | withdrawn | — |

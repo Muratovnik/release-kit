@@ -1,0 +1,47 @@
+description = """
+With --output the entry goes into that file, byte for byte as notes would print it, and
+not to standard output, which then ends with the summary line like every other
+command's. A relative --output is relative to the repository root."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+"""
+"CHANGELOG.md" = """
+# Changelog
+
+## [Unreleased]
+
+## [1.2.0](https://example.invalid/compare/v1.1.0...v1.2.0) (2026-01-05)
+
+### Highlights
+
+Edited by hand: café.
+
+### Features
+
+- a change ([abc1234](https://example.invalid/commit/abc1234567))
+"""
+
+[run]
+args = ["notes", "v1.2.0", "--output", "notes.md"]
+
+[expect]
+exit = 0
+last_stdout_line = "relkit notes: pass (exit 0, "
+
+[expect.files]
+"notes.md" = """
+## [1.2.0](https://example.invalid/compare/v1.1.0...v1.2.0) (2026-01-05)
+
+### Highlights
+
+Edited by hand: café.
+
+### Features
+
+- a change ([abc1234](https://example.invalid/commit/abc1234567))
+"""

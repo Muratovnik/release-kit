@@ -1,0 +1,70 @@
+description = """
+The conventional-changelog profile accepts a curated entry: prose and unlinked bullets in
+Highlights, a scoped change with a continuation line and a nested detail, and BREAKING
+CHANGES with migration prose and a code block. The entry is printed as written."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+"""
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.2.0](https://example.invalid/compare/v1.1.0...v1.2.0) (2026-01-05)
+
+### Highlights
+
+A hand-edited introduction.
+
+- A summary without a commit link.
+
+### Features
+
+* **core:** a useful change ([abc1234](https://example.invalid/commit/abc1234567))
+  and a related fix ([def5678](https://example.invalid/commit/def56789)).
+  - a nested detail without a link
+
+### BREAKING CHANGES
+
+Migration instructions stay verbatim.
+
+- Replace the old setting.
+
+```toml
+new_setting = true
+```
+"""
+
+[run]
+args = ["notes", "v1.2.0"]
+
+[expect]
+exit = 0
+stdout_exact = """
+## [1.2.0](https://example.invalid/compare/v1.1.0...v1.2.0) (2026-01-05)
+
+### Highlights
+
+A hand-edited introduction.
+
+- A summary without a commit link.
+
+### Features
+
+* **core:** a useful change ([abc1234](https://example.invalid/commit/abc1234567))
+  and a related fix ([def5678](https://example.invalid/commit/def56789)).
+  - a nested detail without a link
+
+### BREAKING CHANGES
+
+Migration instructions stay verbatim.
+
+- Replace the old setting.
+
+```toml
+new_setting = true
+```
+"""

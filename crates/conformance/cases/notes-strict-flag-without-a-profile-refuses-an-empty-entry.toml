@@ -1,0 +1,18 @@
+description = """
+With no changelog profile configured, --strict holds the entry to the strict profile:
+a heading with nothing under it fails, under --json as invalid_notes at the heading's
+line."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"CHANGELOG.md" = "## [1.2.0]\n"
+
+[run]
+args = ["notes", "v1.2.0", "--strict", "--json"]
+
+[expect]
+exit = 1
+json = """
+{"command": ["notes"], "errors": [{"code": "invalid_notes", "path": "${root}/CHANGELOG.md", "line": 1}]}
+"""

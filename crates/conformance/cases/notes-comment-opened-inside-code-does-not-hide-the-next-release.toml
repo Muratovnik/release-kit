@@ -1,0 +1,39 @@
+description = """
+A comment marker inside a code block opens no comment, so the next version's heading
+after the block still ends the entry."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "strict"
+"""
+"CHANGELOG.md" = """
+## [1.2.0]
+
+Migration example:
+
+```html
+<!--
+```
+
+## [1.1.0]
+
+Older release.
+"""
+
+[run]
+args = ["notes", "v1.2.0"]
+
+[expect]
+exit = 0
+stdout_exact = """
+## [1.2.0]
+
+Migration example:
+
+```html
+<!--
+```
+"""

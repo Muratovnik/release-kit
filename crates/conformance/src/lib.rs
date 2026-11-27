@@ -1,7 +1,7 @@
 //! Black-box conformance suite for any executable `relkit`.
 //!
 //! Each case in `cases/` is a TOML file: the fixture repository, the command, its input
-//! and environment, and the expected exit code, JSON and standard-error text. The
+//! and environment, and the expected exit code, JSON, output text and files. The
 //! runner builds the fixture in a scratch directory, runs the executable named by
 //! `RELKIT_UNDER_TEST` (an absolute path) in an environment isolated from the machine,
 //! and compares. Without that variable every case fails; nothing is skipped.
@@ -179,6 +179,23 @@ pub fn run_case(path: &Path, relkit: &Path, tools: &Tools) -> Result<Verdict, St
     let stderr = normaliser.text(&output.stderr);
 
     let mut differences = Vec::new();
+    for (name, wanted) in &case.expect.files {
+        let path = scratch.root.join(matching::expand(name, &mut inputs)?);
+        match std::fs::read(&path) {
+            Ok(bytes) if bytes == wanted.as_bytes() => {}
+            Ok(bytes) => differences.push(format!(
+                "file {name}: expected {wanted:?}, got {:?}",
+                String::from_utf8_lossy(&bytes)
+            )),
+            Err(error) => differences.push(format!("file {name}: cannot be read: {error}")),
+        }
+    }
+    for name in &case.expect.files_absent {
+        let path = scratch.root.join(matching::expand(name, &mut inputs)?);
+        if path.symlink_metadata().is_ok() {
+            differences.push(format!("file {name}: exists"));
+        }
+    }
     if output.code != case.expect.exit {
         differences.push(format!(
             "exit code: expected {}, got {}",
@@ -209,6 +226,12 @@ pub fn run_case(path: &Path, relkit: &Path, tools: &Tools) -> Result<Verdict, St
             differences.push(format!(
                 "stdout: the last line {last:?} does not contain {wanted:?}"
             ));
+        }
+    }
+    if let Some(wanted) = &case.expect.stdout_exact {
+        let wanted = matching::expand(wanted, &mut revisions)?;
+        if stdout != wanted {
+            differences.push(format!("stdout: expected exactly {wanted:?}"));
         }
     }
     if let Some(pattern) = &case.expect.json {

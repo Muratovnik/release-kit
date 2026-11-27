@@ -1,0 +1,46 @@
+description = """
+Under --json with --output the entry is written to the file and data names the file by
+its absolute path; data.notes is still the entry, the same bytes as the file."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+"""
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.2.0](https://example.invalid/compare/v1.1.0...v1.2.0) (2026-01-05)
+
+### Features
+
+- a change ([abc1234](https://example.invalid/commit/abc1234567))
+"""
+
+[run]
+args = ["notes", "v1.2.0", "--json", "--output", "export.md"]
+
+[expect]
+exit = 0
+json = """
+{
+  "command": ["notes"],
+  "data": {
+    "version": "v1.2.0",
+    "notes": "## [1.2.0](https://example.invalid/compare/v1.1.0...v1.2.0) (2026-01-05)\\n\\n### Features\\n\\n- a change ([abc1234](https://example.invalid/commit/abc1234567))\\n",
+    "output": "${root}/export.md"
+  },
+  "errors": []
+}
+"""
+
+[expect.files]
+"export.md" = """
+## [1.2.0](https://example.invalid/compare/v1.1.0...v1.2.0) (2026-01-05)
+
+### Features
+
+- a change ([abc1234](https://example.invalid/commit/abc1234567))
+"""

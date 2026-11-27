@@ -1,0 +1,26 @@
+description = """
+A change's commit link belongs on its top-level bullet line: one wrapped to the
+continuation line does not count, and the change fails at its bullet's line."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+"""
+"CHANGELOG.md" = """
+## [1.2.0](https://example.invalid/compare/v1.1.0...v1.2.0) (2026-01-05)
+
+### Features
+
+- a useful change
+  ([abc1234](https://example.invalid/commit/abc1234567))
+"""
+
+[run]
+args = ["notes", "v1.2.0"]
+
+[expect]
+exit = 1
+stderr = ["relkit notes: ${root}/CHANGELOG.md:5: ordinary change needs a commit link with a matching hash label on its top-level bullet line"]

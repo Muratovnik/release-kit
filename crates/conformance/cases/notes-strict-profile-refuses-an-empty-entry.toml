@@ -1,0 +1,32 @@
+description = """
+Under the strict profile an entry with no content fails at its heading: a section
+heading or an HTML comment alone is not content."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "strict"
+"""
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.2.0]
+
+### Features
+
+<!-- pending -->
+
+## [1.1.0]
+
+Older notes.
+"""
+
+[run]
+args = ["notes", "v1.2.0"]
+
+[expect]
+exit = 1
+stdout_exact = ""
+stderr = ["relkit notes: ${root}/CHANGELOG.md:3: empty entry for 1.2.0"]

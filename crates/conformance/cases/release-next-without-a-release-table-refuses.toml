@@ -1,0 +1,21 @@
+description = """
+Releases are opt-in: without a [release] table release next refuses with exit 2 and
+says to configure it."""
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+"""
+"VERSION" = "1.0.0\n"
+
+[run]
+args = ["release", "next", "--bump", "patch"]
+
+[expect]
+exit = 2
+stderr = ["configure the opt-in [release] contract first"]

@@ -1,0 +1,51 @@
+description = """
+A publication whose tag is not an ancestor of HEAD belongs to another release line:
+release next refuses with exit 2 rather than number this line from it."""
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[release]
+version_file = "VERSION"
+version_pattern = "^([0-9]+[.][0-9]+[.][0-9]+)$"
+assets = []
+checks = [["make", "check"]]
+smoke = [["make", "smoke"]]
+smoke_platforms = ["linux"]
+"""
+"VERSION" = "1.0.0\n"
+
+[[fixture.commits]]
+message = "feat: a change on another line"
+branch = "other"
+[fixture.commits.files]
+"other.txt" = "other\n"
+
+[[fixture.commits]]
+message = "feat: a change on this line"
+branch = "main"
+[fixture.commits.files]
+"main.txt" = "main\n"
+
+[[fixture.tags]]
+name = "v0.9.0"
+message = "v0.9.0"
+target = "other"
+
+[fixture.worktree.files]
+".cache/releases/v0.9.0/relkit-release.json" = '''
+{"schema": 1, "tag": "v0.9.0", "version": "0.9.0", "notes": "## [0.9.0]\n"}
+'''
+
+[run]
+args = ["release", "next", "--bump", "patch"]
+
+[expect]
+exit = 2
+stderr = ["published tag v0.9.0 is outside this release ancestry; reconcile release lines explicitly"]

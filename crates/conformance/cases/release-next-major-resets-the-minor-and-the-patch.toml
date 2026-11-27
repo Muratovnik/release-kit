@@ -1,0 +1,51 @@
+description = """
+--bump major raises the major of the latest published release and resets its minor and
+patch; the latest is the highest published version, not the newest tag."""
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[release]
+version_file = "VERSION"
+version_pattern = "^([0-9]+[.][0-9]+[.][0-9]+)$"
+assets = []
+checks = [["make", "check"]]
+smoke = [["make", "smoke"]]
+smoke_platforms = ["linux"]
+"""
+"VERSION" = "1.0.0\n"
+
+[[fixture.tags]]
+name = "v1.3.9"
+message = "v1.3.9"
+
+[[fixture.tags]]
+name = "v1.4.2"
+message = "v1.4.2"
+
+[fixture.worktree.files]
+".cache/releases/v1.3.9/relkit-release.json" = '''
+{"schema": 1, "tag": "v1.3.9", "version": "1.3.9", "notes": "## [1.3.9]\n"}
+'''
+".cache/releases/v1.4.2/relkit-release.json" = '''
+{"schema": 1, "tag": "v1.4.2", "version": "1.4.2", "notes": "## [1.4.2]\n"}
+'''
+
+[run]
+args = ["release", "next", "--bump", "major", "--json"]
+
+[expect]
+exit = 0
+json = """
+{
+  "command": ["release", "next"],
+  "data": {"next": {"version": "2.0.0", "tag": "v2.0.0", "bump": "major", "previous": {"tag": "v1.4.2"}}},
+  "errors": []
+}
+"""

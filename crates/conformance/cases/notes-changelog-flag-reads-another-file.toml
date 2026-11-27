@@ -1,0 +1,38 @@
+description = """
+--changelog names the file the entry is read from, relative to the repository root;
+the default CHANGELOG.md is then not read."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+"""
+"CHANGELOG.md" = """
+# Changelog
+
+Not the release history.
+"""
+"docs/HISTORY.md" = """
+# History
+
+## [1.2.0](https://example.invalid/compare/v1.1.0...v1.2.0) (2026-01-05)
+
+### Features
+
+- a change ([abc1234](https://example.invalid/commit/abc1234567))
+"""
+
+[run]
+args = ["notes", "v1.2.0", "--changelog", "docs/HISTORY.md"]
+
+[expect]
+exit = 0
+stdout_exact = """
+## [1.2.0](https://example.invalid/compare/v1.1.0...v1.2.0) (2026-01-05)
+
+### Features
+
+- a change ([abc1234](https://example.invalid/commit/abc1234567))
+"""

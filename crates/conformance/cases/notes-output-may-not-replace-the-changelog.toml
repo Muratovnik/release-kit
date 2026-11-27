@@ -1,0 +1,38 @@
+description = """
+--output naming the changelog itself is refused with exit 2 before anything is written,
+so the source of the notes is never overwritten by one of its entries."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+"""
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.2.0](https://example.invalid/compare/v1.1.0...v1.2.0) (2026-01-05)
+
+### Features
+
+- a change ([abc1234](https://example.invalid/commit/abc1234567))
+"""
+
+[run]
+args = ["notes", "v1.2.0", "--output", "CHANGELOG.md"]
+
+[expect]
+exit = 2
+stderr = ["relkit notes: ${root}/CHANGELOG.md: output must not replace the changelog or its policy"]
+
+[expect.files]
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.2.0](https://example.invalid/compare/v1.1.0...v1.2.0) (2026-01-05)
+
+### Features
+
+- a change ([abc1234](https://example.invalid/commit/abc1234567))
+"""

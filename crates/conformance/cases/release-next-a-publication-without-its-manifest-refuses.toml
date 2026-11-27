@@ -1,0 +1,36 @@
+description = """
+A release directory entry without its publication manifest is not a publication release
+next can trust: it refuses with exit 2 and names the missing manifest."""
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[release]
+version_file = "VERSION"
+version_pattern = "^([0-9]+[.][0-9]+[.][0-9]+)$"
+assets = []
+checks = [["make", "check"]]
+smoke = [["make", "smoke"]]
+smoke_platforms = ["linux"]
+"""
+"VERSION" = "1.0.0\n"
+
+[[fixture.tags]]
+name = "v0.9.0"
+message = "v0.9.0"
+
+[fixture.worktree.files]
+".cache/releases/v0.9.0/notes.txt" = "not a manifest\n"
+
+[run]
+args = ["release", "next", "--bump", "patch"]
+
+[expect]
+exit = 2
+stderr = ["has no valid publication manifest (relkit-release.json); inspect it, a publication is never rewritten"]

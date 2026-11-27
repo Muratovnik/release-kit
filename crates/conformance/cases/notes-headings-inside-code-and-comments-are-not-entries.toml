@@ -1,0 +1,42 @@
+description = """
+A heading inside an HTML comment or a fenced code block neither starts nor ends an
+entry: the fake ones before the entry are ignored, and the example inside it stays part
+of it."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "strict"
+"""
+"CHANGELOG.md" = """
+<!--
+## [1.2.0]
+Fake.
+-->
+```md
+## [1.2.0]
+Fake.
+```
+## [1.2.0]
+Real.
+```md
+## [1.2.0]
+Example.
+```
+"""
+
+[run]
+args = ["notes", "v1.2.0"]
+
+[expect]
+exit = 0
+stdout_exact = """
+## [1.2.0]
+Real.
+```md
+## [1.2.0]
+Example.
+```
+"""

@@ -1,0 +1,25 @@
+description = """
+With no changelog profile configured, --strict is format-neutral: hand-written prose is
+the entry. A git-cliff configuration is not a changelog policy and changes nothing."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"cliff.toml" = """
+[changelog]
+body = "unused"
+"""
+"CHANGELOG.md" = """
+## [1.2.0]
+Hand-written notes.
+"""
+
+[run]
+args = ["notes", "v1.2.0", "--strict"]
+
+[expect]
+exit = 0
+stdout_exact = """
+## [1.2.0]
+Hand-written notes.
+"""

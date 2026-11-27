@@ -1,0 +1,34 @@
+description = """
+Under --json an entry the profile refuses is the error invalid_notes with the
+changelog's path and the line at fault, exit 1, and no file written by --output."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+"""
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.2.0](https://example.invalid/compare/v1.1.0...v1.2.0) (2026-01-05)
+
+### Features
+
+- a change ([abc1234](https://example.invalid/commit/abc1234567))
+- a second change without its link
+"""
+
+[run]
+args = ["notes", "v1.2.0", "--json", "--output", "notes.md"]
+
+[expect]
+exit = 1
+files_absent = ["notes.md"]
+json = """
+{
+  "command": ["notes"],
+  "errors": [{"code": "invalid_notes", "path": "${root}/CHANGELOG.md", "line": 8}]
+}
+"""

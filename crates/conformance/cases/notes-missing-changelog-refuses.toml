@@ -1,0 +1,21 @@
+description = """
+A changelog that cannot be read is an operational refusal, exit 2 with io_error naming
+the file, not a missing entry: here the file does not exist."""
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "strict"
+"""
+"README.md" = "# Example\n"
+
+[run]
+args = ["notes", "v1.2.0", "--json"]
+
+[expect]
+exit = 2
+json = """
+{"command": ["notes"], "errors": [{"code": "io_error", "path": "${root}/CHANGELOG.md"}]}
+"""
