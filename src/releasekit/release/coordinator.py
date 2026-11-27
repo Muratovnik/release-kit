@@ -686,7 +686,8 @@ def read_state(runner: Runner, path: Path, tag: str, *, same_version: bool) -> d
     value = saved["plan"]
     if (
         saved.get("plan_sha256") != fingerprint(value)
-        or value["root"] != str(runner.root)
+        or not isinstance(value["root"], str)
+        or storage.root_spelling(value["root"]) != storage.root_spelling(runner.root)
         or value["tag"] != tag
         or value["schema"] != 1
         or not isinstance(value["tool_version"], str)
@@ -1790,7 +1791,8 @@ def run(
     hold = candidates.Hold()
     held = None
     try:
-        root = storage.checked(root)
+        # Spelt once here: plan.root, the lock and the receipts all carry this spelling.
+        root = storage.checked(Path(storage.root_spelling(root)))
         runner = runner or Runner(root)
         if action == "status":
             runner.log = None

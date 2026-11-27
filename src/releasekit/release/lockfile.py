@@ -214,7 +214,9 @@ def unlock(root: Path, tag: str = "") -> dict:
             refused + f"its owner record is unreadable or malformed ({error}); release-kit "
             "cannot tell who holds it, so it will not decide that nobody does"
         ) from error
-    if recorded != str(root):
+    if not isinstance(recorded, str) or storage.root_spelling(recorded) != storage.root_spelling(
+        root
+    ):
         raise ReleaseError(refused + f"it was taken for {recorded}, not for {root}")
     if tag and held != tag:
         raise ReleaseError(

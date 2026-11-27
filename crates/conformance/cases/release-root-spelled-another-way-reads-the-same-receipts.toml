@@ -1,0 +1,79 @@
+description = """
+A release prepared and published with --root spelt one way is read with --root spelt
+another: release prepare and release run name the root with a lower-case drive letter and
+`/`, release next and release status with `\\`. The root is spelt once, absolute with an
+upper-case drive letter, wherever the release stores it, and a stored root is compared in
+that spelling, so next sees the published version and status reads the same receipt. On
+Windows a root compared as written refused the next release with "invalid local
+publication receipt"; elsewhere the three spellings are one."""
+
+[fixture]
+# The maintainer's identity, which the annotated tag is made with.
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[[fixture.commits]]
+message = "feat: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"VERSION" = "1.0.0\n"
+"relkit.toml" = """
+[exposure]
+check_secrets = false
+check_links = false
+
+[changelog]
+profile = "strict"
+first_version = "1.0.0"
+
+[release]
+publisher = "directory"
+version_file = "VERSION"
+version_pattern = "^([0-9]+[.][0-9]+[.][0-9]+)$"
+assets = []
+checks = [["relkit-case-command", "expect-file", "VERSION"]]
+smoke = [["relkit-case-command", "expect-file", "VERSION"]]
+smoke_platforms = ["linux", "darwin", "win32"]
+"""
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.0.0] - 2026-11-27
+
+### Added
+
+- The first release.
+"""
+
+[[steps]]
+args = ["release", "prepare", "v1.0.0", "--root", "${root_lower_drive}", "--json"]
+[steps.expect]
+exit = 0
+json = """
+{"data": {"candidate": {"status": "passed", "plan": {"tag": "v1.0.0", "root": "${root}"}}}}
+"""
+
+[[steps]]
+args = ["release", "run", "v1.0.0", "--publish", "--root", "${root_lower_drive}", "--json"]
+[steps.expect]
+exit = 0
+json = """
+{"data": {"release": {"tag": "v1.0.0", "publication": "published", "verification": "passed"}}}
+"""
+[steps.expect.files]
+".git/relkit/releases/v1.0.0/state.json" = { json = """
+{"plan": {"tag": "v1.0.0", "root": "${root}"}, "publication": "published"}
+""" }
+
+[[steps]]
+args = ["release", "next", "--bump", "patch", "--root", "${root_backslashes}"]
+[steps.expect]
+exit = 0
+stdout = ["relkit release: next v1.0.1; previous publication: v1.0.0; tag available"]
+
+[[steps]]
+args = ["release", "status", "v1.0.0", "--root", "${root_backslashes}", "--json"]
+[steps.expect]
+exit = 0
+json = """
+{"data": {"release": {"observation": "local-receipt", "tag": "v1.0.0", "publication": "published", "plan": {"root": "${root}"}}}}
+"""

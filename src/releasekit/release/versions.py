@@ -21,9 +21,11 @@ def _records(runner, github):
                 raise ReleaseError("saved release state exceeds the read limit")
             state = json.loads(path.read_text(encoding="utf-8"))
             plan = state.get("plan", {})
-            if plan.get("root") != str(runner.root) or state.get(
-                "plan_sha256"
-            ) != canonical.fingerprint(plan):
+            recorded = plan.get("root")
+            if (
+                not isinstance(recorded, str)
+                or storage.root_spelling(recorded) != storage.root_spelling(runner.root)
+            ) or state.get("plan_sha256") != canonical.fingerprint(plan):
                 raise ReleaseError("invalid local publication receipt; reconcile it explicitly")
             if "repository_id" in plan and plan["repository_id"] != current["id"]:
                 continue

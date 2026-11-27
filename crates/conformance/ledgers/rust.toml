@@ -68,7 +68,7 @@
 "release-verify-refuses-a-receipt-that-adds-a-force-push" = "the release coordinator's verify action (release verify)"
 
 # One invocation, stage lines and failures
-# (cases of this surface follow)
+"release-root-spelled-another-way-reads-the-same-receipts" = "the release coordinator's one spelling of --root across prepare, run, next and status (release --root)"
 
 # Local publishers and the release lock
 "release-actions-adapter-refuses-to-prepare-inside-run" = "the release coordinator's run --prepare with the Actions adapter (release run)"

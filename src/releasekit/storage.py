@@ -58,6 +58,20 @@ def checked(path: Path) -> Path:
     return path
 
 
+def root_spelling(path: Path | str) -> str:
+    """The one spelling of a repository root that release state stores and compares.
+
+    `os.path.abspath`, then on Windows an upper-case drive letter: `c:/x` and `C:\\x`
+    name one directory, and a root compared as written refused a receipt the same
+    checkout wrote under the other spelling. Links are not resolved; `checked` refuses
+    them where it matters. Elsewhere the absolute path is unchanged.
+    """
+    text = os.path.abspath(path)
+    if sys.platform == "win32" and text[1:2] == ":":
+        text = text[0].upper() + text[1:]
+    return text
+
+
 def inside(root: Path, path: Path) -> Path:
     root, path = checked(root), checked(path)
     if not path.is_relative_to(root) or path == root:
