@@ -8,6 +8,8 @@
 //! gives the same result, which the tests hold to tables Python 3.15.2 produced.
 
 mod patterns;
+#[cfg(test)]
+mod tests;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;

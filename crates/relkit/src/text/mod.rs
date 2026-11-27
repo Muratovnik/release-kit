@@ -11,4 +11,6 @@ pub mod paths;
 pub mod pystr;
 #[rustfmt::skip]
 mod python_classes;
+#[cfg(test)]
+pub(crate) mod tests;
 pub mod unicode;
