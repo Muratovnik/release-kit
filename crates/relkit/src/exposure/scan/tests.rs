@@ -275,6 +275,76 @@ fn the_baseline_accepts_its_findings_and_a_record_without_one_is_stale() {
 }
 
 #[test]
+fn a_path_that_is_not_utf8_matches_no_baseline_record_by_its_lossy_name() {
+    // The reported name is lossy; a record written with U+FFFD names a UTF-8 path.
+    let lossy = "a\u{FFFD}.txt";
+    let judged = |named: bool, excluded: bool| Judged {
+        path: lossy.into(),
+        named,
+        found: if excluded {
+            Vec::new()
+        } else {
+            vec![("home-directory".into(), String::new())]
+        },
+        unreadable: false,
+        excluded,
+        owner_policy_file: false,
+    };
+    let baseline = vec![(lossy.to_owned(), vec!["home-directory".to_owned()])];
+    let stale = format!("{lossy}: no longer carries 'home-directory'; remove it from the baseline");
+    let reported = |file: Judged| report(vec![file], &baseline, Vec::new(), false);
+
+    // A UTF-8 path of that name is what the record accepts, and an excluded one keeps
+    // its record from going stale.
+    assert_eq!(reported(judged(true, false)).baselined.len(), 1);
+    assert!(reported(judged(true, false)).failures().is_empty());
+    assert!(reported(judged(true, true)).failures().is_empty());
+
+    let unnamed = reported(judged(false, false));
+    assert!(unnamed.baselined.is_empty());
+    assert_eq!(
+        unnamed.failures(),
+        [format!("{lossy}: home-directory"), stale.clone()]
+    );
+    assert_eq!(reported(judged(false, true)).failures(), [stale]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_whose_name_is_not_utf8_meets_no_record_and_no_exclusion_by_its_lossy_name() {
+    use std::os::unix::ffi::OsStrExt;
+    let directory = tempfile::tempdir().expect("scratch");
+    let mut inventory = Inventory::default();
+    // The second name's two undecodable bytes are one U+FFFD in its lossy name.
+    for name in [&b"a\xff.txt"[..], b"b\xe2\x82.txt", b"c\xfe.txt"] {
+        let path = directory.path().join(std::ffi::OsStr::from_bytes(name));
+        std::fs::write(path, HOME).expect("write");
+        inventory.worktree.push(GitPath::new(name));
+    }
+    let policy = policy(
+        directory.path(),
+        "exclude = [\"b?.txt\", \"c*\"]\n\
+         [exposure.baseline]\n\
+         \"a\u{FFFD}.txt\" = [\"home-directory\"]\n",
+        OwnerRules::default(),
+    );
+
+    let outcome = scan(&ExposureScan::new(&policy), directory.path(), &inventory);
+
+    // A wildcard still covers an undecodable byte, as it covers any character.
+    assert_eq!(outcome.exposure["excluded"], json!(["c\u{FFFD}.txt"]));
+    assert!(outcome.baselined.is_empty(), "{:?}", outcome.baselined);
+    assert_eq!(
+        outcome.failures,
+        [
+            "a\u{FFFD}.txt: home-directory",
+            "b\u{FFFD}.txt: home-directory",
+            "a\u{FFFD}.txt: no longer carries 'home-directory'; remove it from the baseline",
+        ]
+    );
+}
+
+#[test]
 fn a_submodule_is_an_external_repository_and_is_not_read() {
     let (directory, mut inventory) = worktree(&[("README.md", b"# Example\n")]);
     for (path, content) in [("vendor/library", HOME), ("tests/library", HOME)] {

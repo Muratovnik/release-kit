@@ -143,6 +143,10 @@ struct Plan<'i> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Judged {
     path: String,
+    /// Whether a baseline record can name the path. A path that is not UTF-8 is
+    /// reported by its lossy name, which no record may match: a TOML key cannot hold
+    /// its bytes, and one lossy name stands for many paths.
+    named: bool,
     /// Each kind found with its detail, sorted by kind as the reference records them.
     found: Vec<(String, String)>,
     /// Whether the payload could not be read; the kinds of the path alone still count.
@@ -257,7 +261,9 @@ impl<'p> ExposureScan<'p> {
                 } else {
                     Source::Worktree
                 };
-                let excluded = self.declarations.excluded(&path);
+                let excluded = self
+                    .declarations
+                    .excluded(&declarations::glob_name(relative.as_bytes()));
                 Plan {
                     relative,
                     path,
@@ -301,7 +307,10 @@ impl<'p> ExposureScan<'p> {
             for kind in rules::kinds_in_path(path, &self.path_options()) {
                 found.entry(kind.to_owned()).or_default();
             }
-            found.extend(self.declarations.provenance(path));
+            found.extend(
+                self.declarations
+                    .provenance(&declarations::glob_name(plan.relative.as_bytes())),
+            );
             if gitlink {
                 found.insert(EXTERNAL_REPOSITORY.into(), SUBMODULE_DETAIL.into());
             } else {
@@ -334,6 +343,7 @@ impl<'p> ExposureScan<'p> {
         }
         Judged {
             path: path.clone(),
+            named: std::str::from_utf8(plan.relative.as_bytes()).is_ok(),
             found: found.into_iter().collect(),
             unreadable,
             excluded: plan.excluded,
@@ -513,7 +523,9 @@ fn report(
     for file in judged {
         if file.excluded {
             report.excluded.push(file.path.clone());
-            ledger.forget(&file.path);
+            if file.named {
+                ledger.forget(&file.path);
+            }
         }
         if file.unreadable {
             report.unreadable.push(file.path.clone());
@@ -525,7 +537,11 @@ fn report(
                 kind,
                 detail,
             };
-            ledger.record(finding, unsuppressible, &mut report);
+            if file.named {
+                ledger.record(finding, unsuppressible, &mut report);
+            } else {
+                ledger.record_unnamed(finding, &mut report);
+            }
         }
     }
     for path in unignored {

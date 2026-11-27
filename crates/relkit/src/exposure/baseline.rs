@@ -69,6 +69,13 @@ impl<'b> Ledger<'b> {
         }
     }
 
+    /// Put a finding on a path no record can name into the report: new, and matching no
+    /// record. Its path is not UTF-8, so it is reported by a lossy name that a TOML key
+    /// could hold but that stands for every path with the same replaced bytes.
+    pub fn record_unnamed(&mut self, finding: Finding, report: &mut Report) {
+        report.new.push(finding);
+    }
+
     /// The failure line of each record no finding matched, by path in the baseline's
     /// order and by kind. A recorded private value is not stale while no values are
     /// declared: a clone without the owner's list cannot evaluate it, and must still be
