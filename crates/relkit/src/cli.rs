@@ -13,9 +13,13 @@ use clap::error::ErrorKind;
 use clap::{ArgGroup, Args, CommandFactory, Parser, Subcommand};
 use serde_json::{Map, Value};
 
+use crate::audit::{Console, NoRules, Verdict};
 use crate::engines;
+use crate::engines::provision::Overrides;
+use crate::fault::Fault;
 use crate::output::{Report, VERSION, dumps};
 use crate::owner;
+use crate::process;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -244,24 +248,52 @@ fn version(json: bool) -> u8 {
 
 fn run_audit(audit: &Audit, json: bool) -> u8 {
     let mut report = Report::default();
-    let (code, message) = if worktree_scope(audit) {
-        report.data.insert("scope".into(), "worktree".into());
-        // Both policies load before anything is judged: an invalid one refuses the audit.
-        match owner::load_policy(&audit.root, audit.owner) {
-            Err(error) => ("configuration_error", error.to_string()),
-            Ok(_policy) => refusal(audit),
+    let exit_code = match judge(audit, json, &mut report) {
+        Ok(code) => code,
+        Err((code, message)) => {
+            let _ = writeln!(std::io::stderr(), "relkit audit: {message}");
+            report.error(code, message);
+            2
         }
-    } else {
-        refusal(audit)
     };
-    let _ = writeln!(std::io::stderr(), "relkit audit: {message}");
-    report.error(code, message);
-    let exit_code = 2;
     if json {
         let root = absolute(&audit.root);
         print_envelope(report.envelope(&["audit"], Some(&root.to_string_lossy()), exit_code));
     }
     exit_code
+}
+
+/// Run the audit these arguments ask for and return its exit code, or the error code
+/// and message of a refusal before it runs.
+fn judge(audit: &Audit, json: bool, report: &mut Report) -> Result<u8, (&'static str, String)> {
+    if !worktree_scope(audit) {
+        return Err(refusal(audit).expect("a scope other than the worktree is not carried yet"));
+    }
+    report.data.insert("scope".into(), "worktree".into());
+    // Both policies load before anything is judged: an invalid one refuses the audit.
+    let policy = owner::load_policy(&audit.root, audit.owner)
+        .map_err(|error| ("configuration_error", error.to_string()))?;
+    if let Some(refused) = refusal(audit) {
+        return Err(refused);
+    }
+    let worktree = crate::audit::Worktree {
+        root: &policy.config.root,
+        betterleaks_config: &policy.config.exposure.betterleaks_config,
+        owner_policy: policy.owner.is_some(),
+        engines: &Overrides::from_env(),
+        console: Console { json },
+        cancel: process::interrupts(),
+    };
+    // The content rules are not carried yet: the scan beside the engines finds nothing.
+    Ok(match crate::audit::run(&worktree, &NoRules, report) {
+        Verdict::Exit(code) => code,
+        Verdict::Interrupted => {
+            let message = Fault::Interrupted.to_string();
+            let _ = writeln!(std::io::stderr(), "relkit audit: {message}");
+            report.error("interrupted", message);
+            if json { 3 } else { 130 }
+        }
+    })
 }
 
 /// Whether these arguments ask for the audit of the worktree, which reads relkit.toml
@@ -272,15 +304,16 @@ fn worktree_scope(audit: &Audit) -> bool {
         && audit.remote.is_empty()
 }
 
-/// Why this implementation does not run the audit these arguments ask for: the error
-/// code and a message. A withdrawn flag is refused for good; a mode is refused until
-/// this implementation carries it, and never falls through to another mode.
-fn refusal(audit: &Audit) -> (&'static str, String) {
+/// Why this implementation does not run the audit these arguments ask for, if it does
+/// not: the error code and a message. A withdrawn flag is refused for good; a mode is
+/// refused until this implementation carries it, and never falls through to another
+/// mode.
+fn refusal(audit: &Audit) -> Option<(&'static str, String)> {
     if audit.require_overlay {
-        return (
+        return Some((
             "invalid_arguments",
             "--require-overlay is withdrawn: this implementation has no overlay check".into(),
-        );
+        ));
     }
     let modes = [
         (audit.staged, "--staged", "the index audit"),
@@ -292,15 +325,12 @@ fn refusal(audit: &Audit) -> (&'static str, String) {
         (audit.owner, "--owner", "the owner audit"),
         (audit.sandbox, "--sandbox", "the owner audit"),
         (audit.strict, "--strict", "the baseline check"),
-        (audit.no_download, "--no-download", "engine provisioning"),
     ];
-    let message = match modes.iter().find(|(given, _, _)| *given) {
-        Some((_, flag, mode)) => {
-            format!("{flag}: {mode} is not available in this implementation yet")
-        }
-        None => "the worktree audit is not available in this implementation yet".into(),
-    };
-    ("not_implemented", message)
+    let (_, flag, mode) = modes.iter().find(|(given, _, _)| *given)?;
+    Some((
+        "not_implemented",
+        format!("{flag}: {mode} is not available in this implementation yet"),
+    ))
 }
 
 /// `root` made absolute against the working directory as Python's `Path.absolute`
@@ -433,16 +463,19 @@ mod tests {
             ("--sandbox", None, "the owner audit"),
         ] {
             let arguments: Vec<&str> = std::iter::once(flag).chain(value).collect();
-            let (code, message) = refusal(&audit(&arguments));
+            let (code, message) = refusal(&audit(&arguments)).expect("refused");
             assert_eq!(code, "not_implemented", "{flag}");
             assert_eq!(
                 message,
                 format!("{flag}: {mode} is not available in this implementation yet")
             );
         }
-        let (code, message) = refusal(&audit(&["--require-overlay", "--staged"]));
+        let (code, message) = refusal(&audit(&["--require-overlay", "--staged"])).expect("refused");
         assert_eq!(code, "invalid_arguments");
         assert!(message.contains("withdrawn"), "{message}");
+        // The worktree audit runs, and --no-download only governs provisioning.
+        assert_eq!(refusal(&audit(&[])), None);
+        assert_eq!(refusal(&audit(&["--no-download"])), None);
     }
 
     #[test]

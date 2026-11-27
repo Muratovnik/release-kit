@@ -6,14 +6,8 @@
 
 [pending]
 
-# The worktree audit's run: engines, stages and timing
-"audit-worktree-clean" = "the worktree audit's run: engines, stages and timing"
-"audit-summary-and-stage-lines-without-json" = "the worktree audit's run: engines, stages and timing"
-"audit-timing-in-json" = "the worktree audit's run: engines, stages and timing"
-"engine-stand-in-finding" = "the worktree audit's run: engines, stages and timing"
-"audit-engine-operational-exit-refuses" = "the worktree audit's run: engines, stages and timing"
-
 # The worktree scan and its rules
+"audit-engine-operational-exit-refuses" = "the worktree scan and its rules"
 "audit-worktree-private-value" = "the worktree scan and its rules"
 "audit-findings-in-text-output" = "the worktree scan and its rules"
 "audit-root-flag-names-the-repository" = "the worktree scan and its rules"
@@ -35,8 +29,6 @@
 "audit-worktree-reads-the-worktree-not-the-index" = "the worktree scan and its rules"
 "audit-relative-environment-root-resolves-from-the-parent" = "the worktree scan and its rules"
 "audit-environment-override-precedes-the-local-setting" = "the worktree scan and its rules"
-"audit-unconfigured-sibling-is-ignored" = "the worktree scan and its rules"
-"audit-configured-policy-applies-without-the-guard-requirement" = "the worktree scan and its rules"
 
 # The baseline, exclusions and file content checks
 "audit-excluded-path-is-not-scanned" = "the baseline, exclusions and file content checks"
@@ -70,7 +62,6 @@
 "engine-local-archive" = "engine provisioning and the engines' own policies"
 "engine-tampered-archive" = "engine provisioning and the engines' own policies"
 "engine-default-rules-find-a-credential" = "engine provisioning and the engines' own policies"
-"audit-no-download-without-a-cached-engine-refuses" = "engine provisioning and the engines' own policies"
 "audit-project-secret-policy-is-used" = "engine provisioning and the engines' own policies"
 "audit-missing-secret-policy-falls-back-to-the-default" = "engine provisioning and the engines' own policies"
 "audit-broken-local-link" = "engine provisioning and the engines' own policies"

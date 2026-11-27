@@ -103,10 +103,6 @@ pub struct Worktree<'a> {
     pub root: &'a Path,
     /// The project's Betterleaks policy, relative to the root.
     pub betterleaks_config: &'a str,
-    /// Whether Betterleaks scans for secrets.
-    pub check_secrets: bool,
-    /// Whether Lychee checks the Markdown files' local links.
-    pub check_links: bool,
     /// Whether an owner policy applies, which the passing line names.
     pub owner_policy: bool,
     pub engines: &'a Overrides,
@@ -274,10 +270,8 @@ fn sorted_unique(mut lines: Vec<String>) -> Vec<String> {
     lines
 }
 
-/// Provision the engines that are on, build the snapshot when one of them reads it, and
-/// run Betterleaks, then Lychee, over it. The workspace the snapshot lives in is made
-/// only then, so an audit whose engines read no file needs no service storage; it is
-/// left in `workspace` for the caller to end.
+/// Provision both engines, build the snapshot and run Betterleaks, then Lychee, over it.
+/// The workspace the snapshot lives in is left in `workspace` for the caller to end.
 fn run_engines(
     audit: &Worktree,
     inventory: &Inventory,
@@ -286,73 +280,46 @@ fn run_engines(
     workspace: &mut Option<Workspace>,
 ) -> Result<(), Fault> {
     let (root, cancel) = (audit.root, audit.cancel);
-    if !audit.check_secrets && !audit.check_links {
-        return Ok(());
-    }
-    let executables = log.stage("provision", |_| {
-        provision::prepare(
-            audit.check_secrets,
-            audit.check_links,
-            audit.engines,
-            cancel,
-        )
-    })?;
-    let markdown = if audit.check_links {
-        snapshot::markdown_paths(inventory)
-    } else {
-        Vec::new()
-    };
+    let executables = log.stage("provision", |_| provision::prepare(audit.engines, cancel))?;
     let snapshot = log.stage("snapshot", |_| {
-        if !audit.check_secrets && markdown.is_empty() {
-            return Ok(None);
-        }
         let workspace = workspace.insert(Workspace::create(root, "worktree-", cancel)?);
         let snapshot = workspace.child("source")?;
         std::fs::create_dir(&snapshot)
             .map_err(|error| Fault::Failed(format!("{}: {error}", snapshot.display())))?;
         snapshot::materialize_worktree(root, &snapshot, inventory, cancel)?;
         workspace.remember_written(&snapshot)?;
-        Ok::<_, Fault>(Some(snapshot))
+        Ok::<_, Fault>(snapshot)
     })?;
-    let mut context = match (snapshot.as_deref(), workspace.as_mut()) {
-        (Some(snapshot), Some(workspace)) => Some(Context {
-            root,
-            workspace,
-            snapshot,
-            stdout: audit.console.engine_output(),
-            cancel,
-        }),
-        _ => None,
+    let mut context = Context {
+        root,
+        workspace: workspace.as_mut().expect("the snapshot made the workspace"),
+        snapshot: &snapshot,
+        stdout: audit.console.engine_output(),
+        cancel,
     };
-    if let Some(executable) = &executables.betterleaks {
-        let code = log.stage("betterleaks", |stage| {
-            let context = context
-                .as_mut()
-                .expect("a secrets scan builds the snapshot");
-            let code = run::betterleaks(executable, audit.betterleaks_config, context)?;
-            if code != 0 && code != BETTERLEAKS_FINDINGS_EXIT {
-                stage.fail();
-            }
-            Ok::<_, Fault>(code)
-        })?;
-        outcomes.betterleaks = Some(code);
-        outcomes.record("Betterleaks", code, BETTERLEAKS_FINDINGS_EXIT);
-    }
-    if let Some(executable) = &executables.lychee {
-        let code = log.stage("lychee", |stage| {
-            let Some(context) = context.as_mut() else {
-                // No Markdown file: nothing for Lychee to check.
-                return Ok(0);
-            };
-            let code = run::lychee(executable, &markdown, context)?;
-            if code != 0 && code != LYCHEE_FINDINGS_EXIT {
-                stage.fail();
-            }
-            Ok::<_, Fault>(code)
-        })?;
-        outcomes.lychee = Some(code);
-        outcomes.record("Lychee", code, LYCHEE_FINDINGS_EXIT);
-    }
+    let code = log.stage("betterleaks", |stage| {
+        let code = run::betterleaks(
+            &executables.betterleaks,
+            audit.betterleaks_config,
+            &mut context,
+        )?;
+        if code != 0 && code != BETTERLEAKS_FINDINGS_EXIT {
+            stage.fail();
+        }
+        Ok::<_, Fault>(code)
+    })?;
+    outcomes.betterleaks = Some(code);
+    outcomes.record("Betterleaks", code, BETTERLEAKS_FINDINGS_EXIT);
+    let markdown = snapshot::markdown_paths(inventory);
+    let code = log.stage("lychee", |stage| {
+        let code = run::lychee(&executables.lychee, &markdown, &mut context)?;
+        if code != 0 && code != LYCHEE_FINDINGS_EXIT {
+            stage.fail();
+        }
+        Ok::<_, Fault>(code)
+    })?;
+    outcomes.lychee = Some(code);
+    outcomes.record("Lychee", code, LYCHEE_FINDINGS_EXIT);
     Ok(())
 }
 
@@ -434,21 +401,10 @@ mod tests {
     }
 
     fn audit(fixture: &Fixture, scan: &dyn PolicyScan) -> (Verdict, Report) {
-        audit_with(fixture, scan, true, true)
-    }
-
-    fn audit_with(
-        fixture: &Fixture,
-        scan: &dyn PolicyScan,
-        check_secrets: bool,
-        check_links: bool,
-    ) -> (Verdict, Report) {
         let cancel = Cancel::new();
         let worktree = Worktree {
             root: &fixture.root,
             betterleaks_config: ".betterleaks.toml",
-            check_secrets,
-            check_links,
             owner_policy: false,
             engines: &fixture.engines,
             console: Console { json: true },
@@ -576,45 +532,5 @@ mod tests {
             found[0].starts_with("not_implemented: lychee 0.24.2: "),
             "{found:?}"
         );
-    }
-
-    #[test]
-    fn engines_that_read_no_file_need_no_service_storage() {
-        let fixture = fixture(0, 0);
-        std::fs::remove_file(fixture.root.join("README.md")).expect("remove");
-        let (verdict, report) = audit_with(&fixture, &NoRules, false, true);
-        assert_eq!(verdict, Verdict::Exit(0), "{:?}", errors(&report));
-        assert_eq!(
-            report.data["engines"],
-            json!({"betterleaks": null, "lychee": 0})
-        );
-        assert!(!fixture.root.join(".git").join("relkit").exists());
-        let stages: Vec<&str> = report.data["timing"]["stages"]
-            .as_array()
-            .expect("stages")
-            .iter()
-            .filter_map(|stage| stage["name"].as_str())
-            .filter(|name| *name != "policy-rules")
-            .collect();
-        assert_eq!(stages, ["provision", "snapshot", "lychee"]);
-    }
-
-    #[test]
-    fn with_both_engines_off_nothing_is_provisioned() {
-        let mut fixture = fixture(0, 0);
-        fixture.engines = Overrides::default();
-        let (verdict, report) = audit_with(&fixture, &NoRules, false, false);
-        assert_eq!(verdict, Verdict::Exit(0), "{:?}", errors(&report));
-        assert_eq!(
-            report.data["engines"],
-            json!({"betterleaks": null, "lychee": null})
-        );
-        let stages: Vec<&str> = report.data["timing"]["stages"]
-            .as_array()
-            .expect("stages")
-            .iter()
-            .filter_map(|stage| stage["name"].as_str())
-            .collect();
-        assert_eq!(stages, ["policy-rules"]);
     }
 }

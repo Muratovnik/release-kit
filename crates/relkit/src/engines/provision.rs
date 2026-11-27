@@ -43,34 +43,27 @@ impl Overrides {
     }
 }
 
-/// The verified executables of the engines an audit runs; an engine it does not run has
-/// none.
+/// The verified executables of the two engines an audit runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Engines {
-    pub betterleaks: Option<PathBuf>,
-    pub lychee: Option<PathBuf>,
+    pub betterleaks: PathBuf,
+    pub lychee: PathBuf,
 }
 
-/// Resolve the engines asked for at once: each verification is mostly waiting on its
-/// own process, so they overlap. The first engine's failure is reported first.
-pub fn prepare(
-    betterleaks: bool,
-    lychee: bool,
-    overrides: &Overrides,
-    cancel: &Cancel,
-) -> Result<Engines, Fault> {
-    let wanted = |wanted: bool, pin: &Pin| wanted.then(|| resolve(pin, overrides, cancel));
+/// Resolve both engines at once: each verification is mostly waiting on its own
+/// process, so they overlap. The first engine's failure is reported first.
+pub fn prepare(overrides: &Overrides, cancel: &Cancel) -> Result<Engines, Fault> {
     let (betterleaks, lychee) = std::thread::scope(|scope| {
-        let lychee = scope.spawn(|| wanted(lychee, &LYCHEE));
-        let betterleaks = wanted(betterleaks, &BETTERLEAKS);
+        let lychee = scope.spawn(|| resolve(&LYCHEE, overrides, cancel));
+        let betterleaks = resolve(&BETTERLEAKS, overrides, cancel);
         (
             betterleaks,
             lychee.join().expect("the resolving thread does not panic"),
         )
     });
     Ok(Engines {
-        betterleaks: betterleaks.transpose()?,
-        lychee: lychee.transpose()?,
+        betterleaks: betterleaks?,
+        lychee: lychee?,
     })
 }
 
