@@ -15,7 +15,32 @@ pub struct Case {
     pub description: String,
     #[serde(default)]
     pub fixture: Fixture,
-    pub run: Run,
+    /// The command of a case of one command, with `expect`; [`Case::read`] makes it the
+    /// only step.
+    pub run: Option<Run>,
+    pub expect: Option<Expect>,
+    /// The commands of a case of several, run in order on the one fixture; a case has
+    /// either these or `run` and `expect`.
+    #[serde(default)]
+    pub steps: Vec<Step>,
+}
+
+/// One command of a case and what it must give. `capture` names values of its JSON
+/// envelope, by JSON Pointer, that later steps and expectations use as
+/// `${captured:NAME}`: such as a plan's fingerprint, which includes the scratch path and
+/// so differs from run to run.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Step {
+    /// What runs, as in [`Run::program`].
+    #[serde(default)]
+    pub program: Program,
+    pub args: Vec<String>,
+    pub stdin: Option<String>,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    #[serde(default)]
+    pub capture: BTreeMap<String, String>,
     pub expect: Expect,
 }
 
@@ -74,7 +99,12 @@ pub struct Fixture {
     pub refs: Vec<(String, String)>,
     /// The URL `origin` is named by once the fixture is built, as a hosted remote is
     /// named: what the pushes left under `refs/remotes/origin/` stays, and nothing the
-    /// command does can reach it. Needs `remote`.
+    /// command does can reach it. Needs `remote`. An SSH URL such as
+    /// `git@github.com:example/project.git` is the exception: `stand-in-ssh` carries it
+    /// to `${remote}`, selected by `core.sshCommand`, `GIT_SSH_COMMAND` and `ssh` first
+    /// on `PATH` at once. On Windows, Git for Windows puts its own `/usr/bin` before
+    /// `PATH`, so there `core.sshCommand` and `GIT_SSH_COMMAND` select the stand-in and
+    /// `ssh` on `PATH` does not.
     pub remote_url: Option<String>,
     /// Pack the relkit under test as its release archive for this host and serve it, with
     /// its `sha256.sum`, from a local mirror for the case's lifetime. In the run and
@@ -83,10 +113,20 @@ pub struct Fixture {
     /// pin does.
     #[serde(default)]
     pub mirror: bool,
-    /// Run the command with a `PATH` on which no Python can be found, which the suite
-    /// asserts first: Git and the system's tools only.
+    /// Run every step with a `PATH` on which no Python can be found, which the suite
+    /// asserts before each step: Git, the system's tools and the case's stand-ins only.
     #[serde(default)]
     pub without_python: bool,
+    /// Refspecs pushed to `origin` after the tags and refs, such as `refs/tags/v1.1.0`
+    /// for a release already published. Needs `remote`.
+    #[serde(default)]
+    pub pushes: Vec<String>,
+    /// GitHub as `stand-in-gh` serves it; without it every `gh` call fails the case.
+    pub github: Option<crate::github::Fixture>,
+    /// Release receipts by tag, written as the reference writes them; see
+    /// [`crate::receipts`].
+    #[serde(default)]
+    pub receipts: BTreeMap<String, crate::receipts::Seed>,
 }
 
 /// One file of [`Fixture::git_dir`]: exactly one of `text`, `guard` and `hex`.
@@ -262,10 +302,14 @@ pub struct Expect {
     pub stdout_exact: Option<String>,
     /// Files the command must leave, byte for byte, by path relative to the repository
     /// or starting with a path placeholder (`${scratch}/...`): such as a file written by
-    /// `--output`, or one the command must leave as it was.
+    /// `--output`, or one the command must leave as it was. `{ json = "PATTERN" }`
+    /// matches the file's JSON, normalised as the output is, against a pattern instead.
+    /// A `*` in the path matches any part of one name, such as an attempt's UUID: at
+    /// least one path must match and every one that does must meet the expectation.
     #[serde(default)]
-    pub files: BTreeMap<String, String>,
-    /// Paths, named as in `files`, that must not exist once the command has run.
+    pub files: BTreeMap<String, FileExpectation>,
+    /// Paths, named as in `files` and with the same patterns, that must not exist once
+    /// the command has run.
     #[serde(default)]
     pub files_absent: Vec<String>,
     /// Text each of which must occur in the normalised standard error.
@@ -286,13 +330,64 @@ pub struct Expect {
     /// which has no such bits, only that each is a regular file.
     #[serde(default)]
     pub modes: BTreeMap<String, String>,
+    /// What the command changed on GitHub, as `stand-in-gh` recorded it.
+    pub github: Option<crate::github::Expect>,
+    /// The refs `${remote}` must hold once the command has run.
+    pub remote: Option<ExpectRemote>,
+}
+
+/// One file of [`Expect::files`]: its exact text, or a JSON pattern.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub enum FileExpectation {
+    Text(String),
+    Json(JsonFile),
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JsonFile {
+    pub json: String,
+}
+
+/// `[expect.remote]`: refs of the bare `origin`, as `git ls-remote` names them: a ref,
+/// or `REF^{}` for the commit an annotated tag peels to.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExpectRemote {
+    /// Each ref and the object it must name; revision placeholders are expanded in the
+    /// fixture repository.
+    #[serde(default)]
+    pub refs: BTreeMap<String, String>,
+    /// Refs that must not exist.
+    #[serde(default)]
+    pub absent: Vec<String>,
 }
 
 impl Case {
+    /// Read a case; a case of one command becomes a case of that one step.
     pub fn read(path: &Path) -> Result<Case, String> {
         let text = std::fs::read_to_string(path)
             .map_err(|error| format!("cannot read case {}: {error}", path.display()))?;
-        toml::from_str(&text)
-            .map_err(|error| format!("case {} is invalid: {error}", path.display()))
+        let mut case: Case = toml::from_str(&text)
+            .map_err(|error| format!("case {} is invalid: {error}", path.display()))?;
+        match (case.run.take(), case.expect.take(), case.steps.is_empty()) {
+            (Some(run), Some(expect), true) => case.steps.push(Step {
+                program: run.program,
+                args: run.args,
+                stdin: run.stdin,
+                env: run.env,
+                capture: BTreeMap::new(),
+                expect,
+            }),
+            (None, None, false) => {}
+            _ => {
+                return Err(format!(
+                    "case {} is invalid: it has either [run] and [expect] or [[steps]]",
+                    path.display()
+                ));
+            }
+        }
+        Ok(case)
     }
 }

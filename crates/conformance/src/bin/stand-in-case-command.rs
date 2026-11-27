@@ -1,0 +1,103 @@
+//! A project command for cases, installed as `${scratch}/bin/relkit-case-command`, so a
+//! fixture's `relkit.toml` can name `checks`, `build` and `smoke` commands that behave
+//! the same on every platform and need no interpreter:
+//!
+//! - `write PATH TEXT`: write TEXT to PATH, creating its directories;
+//! - `copy FROM TO`: copy a file, creating the directories of TO;
+//! - `fail CODE LINE...`: print each LINE on standard error and exit with CODE;
+//! - `sleep SECONDS`: wait, then exit 0;
+//! - `expect-file PATH [TEXT]`: exit 1 unless PATH is a file, holding exactly TEXT when
+//!   given;
+//! - `print-env NAME...`: print `NAME=VALUE` for each variable, `NAME` alone when unset.
+//!
+//! Relative paths are relative to the working directory relkit gives the command. Any
+//! other invocation is refused.
+//!
+//! The crate builds it under another name, so no program called `relkit-case-command`
+//! lies beside a relkit built in the same target directory, where Windows would find it
+//! before `PATH`.
+
+use std::path::Path;
+use std::process::ExitCode;
+
+use conformance::stand_in::refuse;
+
+const NAME: &str = "relkit-case-command";
+
+fn main() -> ExitCode {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let outcome = match words.as_slice() {
+        ["write", path, text] => write(Path::new(path), text.as_bytes()),
+        ["copy", from, to] => std::fs::read(from)
+            .map_err(|error| format!("cannot read {from}: {error}"))
+            .and_then(|bytes| write(Path::new(to), &bytes)),
+        ["fail", code, lines @ ..] => {
+            let Ok(code) = code.parse::<u8>() else {
+                return refuse(NAME, "fail needs an exit code from 0 to 255");
+            };
+            for line in lines {
+                eprintln!("{line}");
+            }
+            return ExitCode::from(code);
+        }
+        ["sleep", seconds] => {
+            let Ok(seconds) = seconds.parse::<f64>() else {
+                return refuse(NAME, "sleep needs a number of seconds");
+            };
+            std::thread::sleep(std::time::Duration::from_secs_f64(seconds));
+            Ok(())
+        }
+        ["expect-file", path] => expect(Path::new(path), None),
+        ["expect-file", path, text] => expect(Path::new(path), Some(text)),
+        ["print-env", names @ ..] if !names.is_empty() => {
+            for name in names {
+                match std::env::var(name) {
+                    Ok(value) => println!("{name}={value}"),
+                    Err(_) => println!("{name}"),
+                }
+            }
+            Ok(())
+        }
+        _ => {
+            return refuse(
+                NAME,
+                "not a modelled command: write, copy, fail, sleep, expect-file or print-env",
+            );
+        }
+    };
+    match outcome {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(problem) => {
+            eprintln!("relkit-case-command: {problem}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+    }
+    std::fs::write(path, bytes).map_err(|error| format!("cannot write {}: {error}", path.display()))
+}
+
+fn expect(path: &Path, text: Option<&str>) -> Result<(), String> {
+    match (std::fs::read(path), text) {
+        (Ok(_), None) => Ok(()),
+        (Ok(bytes), Some(text)) if bytes == text.as_bytes() => Ok(()),
+        (Ok(bytes), Some(text)) => Err(format!(
+            "{} holds {:?}, not {text:?}",
+            path.display(),
+            String::from_utf8_lossy(&bytes)
+        )),
+        (Err(error), _) => Err(format!(
+            "{} is not a readable file: {error}",
+            path.display()
+        )),
+    }
+}

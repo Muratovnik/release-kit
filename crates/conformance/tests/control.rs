@@ -1,5 +1,7 @@
 //! The suite's own controls: it must fail a wrong relkit, refuse to run without one,
-//! and accept only ledgers that name real cases and real records.
+//! accept only ledgers that name real cases and real records, and fail a case whose
+//! command reaches a stand-in the case does not configure or asks it for a call it does
+//! not model.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -11,6 +13,10 @@ fn tools() -> Tools {
     Tools {
         stand_in_betterleaks: PathBuf::from(env!("CARGO_BIN_EXE_stand-in-betterleaks")),
         stand_in_lychee: PathBuf::from(env!("CARGO_BIN_EXE_stand-in-lychee")),
+        stand_in_gh: PathBuf::from(env!("CARGO_BIN_EXE_stand-in-gh")),
+        stand_in_ssh: PathBuf::from(env!("CARGO_BIN_EXE_stand-in-ssh")),
+        case_command: PathBuf::from(env!("CARGO_BIN_EXE_stand-in-case-command")),
+        stand_in_git_cliff: PathBuf::from(env!("CARGO_BIN_EXE_stand-in-git-cliff")),
     }
 }
 
@@ -126,4 +132,218 @@ fn every_checked_in_ledger_names_only_cases_and_records_that_exist() {
     }
     loaded.sort();
     assert_eq!(loaded, ["reference", "rust"]);
+}
+
+/// Run a case written here with `relkit-calls`, a relkit that runs its arguments as one
+/// command, so a case can reach each stand-in directly.
+fn run_calls(text: &str) -> Result<Verdict, String> {
+    let directory = tempfile::tempdir().expect("a directory for the case");
+    let path = directory.path().join("stand-in-control.toml");
+    std::fs::write(&path, text).expect("the case file");
+    let calls = Path::new(env!("CARGO_BIN_EXE_relkit-calls"));
+    run_case(&path, calls, &tools())
+}
+
+/// A draft release `v1.0.0` on GitHub, and a fixture repository with no commit.
+const DRAFT: &str = r#"
+[fixture.github]
+repository = "example/project"
+repository_id = 7
+
+[[fixture.github.releases]]
+tag_name = "v1.0.0"
+name = "v1.0.0 draft"
+draft = true
+target_commitish = "main"
+"#;
+
+const PUBLISH: &str = r#"
+[run]
+args = ["gh", "release", "edit", "v1.0.0", "--repo", "example/project", "--draft=false", "--title", "v1.0.0"]
+"#;
+
+#[test]
+fn a_stand_in_the_case_does_not_configure_fails_it_as_a_harness_error() {
+    let cases = [
+        (
+            r#"args = ["gh", "--version"]"#,
+            "stand-in gh: this case has no [fixture.github]",
+        ),
+        (
+            r#"args = ["ssh", "git@github.com", "git-upload-pack 'example/project.git'"]"#,
+            "stand-in ssh: this case names no SSH remote",
+        ),
+        (
+            r#"args = ["relkit-case-command", "compile"]"#,
+            "stand-in relkit-case-command: not a modelled command",
+        ),
+        (
+            r#"args = ["${stand_in_git_cliff}", "--version"]"#,
+            "stand-in git-cliff: STAND_IN_GIT_CLIFF_VERSION is not set",
+        ),
+    ];
+    for (arguments, refusal) in cases {
+        let text = format!(
+            "description = \"a stand-in the case does not configure\"\n[run]\n{arguments}\n\
+             [expect]\nexit = 0\n"
+        );
+
+        let outcome = run_calls(&text);
+
+        // An error, not a verdict, so no ledger entry can turn it into a pass.
+        let problem = outcome.expect_err(refusal);
+        assert!(problem.contains(refusal), "{problem}");
+        assert!(problem.contains("harness error"), "{problem}");
+    }
+}
+
+#[test]
+fn each_stand_in_answers_once_the_case_configures_it() {
+    let ssh_remote = r#"
+[fixture]
+remote = true
+remote_url = "git@github.com:example/project.git"
+
+[[fixture.commits]]
+message = "chore: start"
+push = true
+[fixture.commits.files]
+"README.md" = "example\n"
+"#;
+    let mut cases = vec![
+        format!(
+            "description = \"gh\"\n{DRAFT}\n[run]\nargs = [\"gh\", \"--version\"]\n\
+             [expect]\nexit = 0\nstdout = [\"gh version 2.98.0\"]\n"
+        ),
+        // The transport through GIT_SSH_COMMAND, then core.sshCommand alone: an
+        // implementation that drops one still reaches the stand-in, never a real host.
+        format!(
+            "description = \"ssh\"\n{ssh_remote}\n[run]\nargs = [\"git\", \"ls-remote\", \"origin\"]\n\
+             [expect]\nexit = 0\nstdout = [\"refs/heads/main\"]\n"
+        ),
+        format!(
+            "description = \"ssh\"\n{ssh_remote}\n[run]\n\
+             args = [\"--unset\", \"GIT_SSH_COMMAND\", \"git\", \"ls-remote\", \"origin\"]\n\
+             [expect]\nexit = 0\nstdout = [\"refs/heads/main\"]\n"
+        ),
+        "description = \"project command\"\n[run]\n\
+         args = [\"relkit-case-command\", \"write\", \"out/file.txt\", \"written\"]\n\
+         [expect]\nexit = 0\n[expect.files]\n\"out/file.txt\" = \"written\"\n"
+            .to_owned(),
+        "description = \"git-cliff\"\n[run]\nargs = [\"${stand_in_git_cliff}\", \"--version\"]\n\
+         [run.env]\nSTAND_IN_GIT_CLIFF_VERSION = \"2.14.1\"\n\
+         [expect]\nexit = 0\nstdout = [\"git-cliff 2.14.1\"]\n"
+            .to_owned(),
+    ];
+    // `ssh` on PATH alone. Git for Windows puts its own `usr/bin`, with its OpenSSH,
+    // before PATH when it runs `ssh`, so there only the two settings above select the
+    // stand-in.
+    if !cfg!(windows) {
+        cases.push(format!(
+            "description = \"ssh\"\n{ssh_remote}\n[run]\n\
+             args = [\"--unset\", \"GIT_SSH_COMMAND\", \"git\", \"-c\", \"core.sshCommand=ssh\", \"ls-remote\", \"origin\"]\n\
+             [expect]\nexit = 0\nstdout = [\"refs/heads/main\"]\n"
+        ));
+    }
+    for text in cases {
+        let outcome = run_calls(&text);
+
+        assert_eq!(outcome, Ok(Verdict::Meets), "{text}");
+    }
+}
+
+#[test]
+fn a_gh_call_the_stand_in_does_not_model_fails_the_case_as_a_harness_error() {
+    let text = format!(
+        "description = \"an unmodelled call\"\n{DRAFT}\n[run]\nargs = [\"gh\", \"auth\", \"status\"]\n\
+         [expect]\nexit = 0\n"
+    );
+
+    let problem = run_calls(&text).expect_err("an unmodelled call has no result");
+
+    assert!(
+        problem.contains("stand-in gh: unmodelled call: not a modelled gh command"),
+        "{problem}"
+    );
+}
+
+#[test]
+fn a_github_change_the_case_does_not_expect_fails_it() {
+    let wrong = format!(
+        "description = \"publishing is not creating\"\n{DRAFT}\n{PUBLISH}\n[expect]\nexit = 0\n\
+         [expect.github]\nmutations = [\"create-draft v1.0.0\"]\n"
+    );
+
+    let outcome = run_calls(&wrong);
+
+    let Ok(Verdict::Misses(problem)) = outcome else {
+        panic!("a change the case does not expect must miss it: {outcome:?}");
+    };
+    assert!(
+        problem.contains(
+            "github: expected the changes [\"create-draft v1.0.0\"], the calls made [\"publish v1.0.0\"]"
+        ),
+        "{problem}"
+    );
+
+    // The same call meets the case that expects what it changed.
+    let right = format!(
+        "description = \"publishing\"\n{DRAFT}\n{PUBLISH}\n[expect]\nexit = 0\n\
+         [expect.github]\nmutations = [\"publish v1.0.0\"]\n\
+         releases = '[{{\"tag_name\": \"v1.0.0\", \"name\": \"v1.0.0\", \"draft\": false, \"immutable\": true}}]'\n"
+    );
+    assert_eq!(run_calls(&right), Ok(Verdict::Meets));
+}
+
+#[test]
+fn a_release_ci_publishes_on_the_tag_push_is_seen_only_once_the_tag_is_pushed() {
+    let release = r#"
+[fixture]
+remote = true
+
+[[fixture.commits]]
+message = "chore: start"
+[fixture.commits.files]
+"README.md" = "example\n"
+
+[[fixture.tags]]
+name = "v1.0.0"
+message = "Release 1.0.0"
+
+[fixture.github]
+repository = "example/project"
+repository_id = 7
+
+[[fixture.github.releases]]
+tag_name = "v1.0.0"
+on_tag_push = true
+
+[run]
+args = ["gh", "api", "repos/example/project/releases/tags/v1.0.0"]
+"#;
+    let unpushed = format!(
+        "description = \"not pushed\"\n{release}\n[expect]\nexit = 1\nstdout = [\"Not Found\"]\n"
+    );
+    let pushed = format!(
+        "description = \"pushed\"\n{}\n[expect]\nexit = 0\nstdout = [\"\\\"tag_name\\\":\\\"v1.0.0\\\"\"]\n",
+        release.replace(
+            "remote = true\n",
+            "remote = true\npushes = [\"refs/tags/v1.0.0\"]\n"
+        )
+    );
+
+    assert_eq!(run_calls(&unpushed), Ok(Verdict::Meets));
+    assert_eq!(run_calls(&pushed), Ok(Verdict::Meets));
+}
+
+#[test]
+fn a_lost_response_still_applies_the_change() {
+    let text = format!(
+        "description = \"a lost answer\"\n{DRAFT}\n\
+         [[fixture.github.faults]]\ncall = \"publish\"\neffect = \"lose-response\"\n\
+         {PUBLISH}\n[expect]\nexit = 1\n\
+         [expect.github]\nmutations = [\"publish v1.0.0\"]\n"
+    );
+
+    assert_eq!(run_calls(&text), Ok(Verdict::Meets));
 }

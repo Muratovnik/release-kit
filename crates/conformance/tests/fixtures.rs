@@ -12,6 +12,10 @@ fn tools() -> Tools {
     Tools {
         stand_in_betterleaks: PathBuf::from(env!("CARGO_BIN_EXE_stand-in-betterleaks")),
         stand_in_lychee: PathBuf::from(env!("CARGO_BIN_EXE_stand-in-lychee")),
+        stand_in_gh: PathBuf::from(env!("CARGO_BIN_EXE_stand-in-gh")),
+        stand_in_ssh: PathBuf::from(env!("CARGO_BIN_EXE_stand-in-ssh")),
+        case_command: PathBuf::from(env!("CARGO_BIN_EXE_stand-in-case-command")),
+        stand_in_git_cliff: PathBuf::from(env!("CARGO_BIN_EXE_stand-in-git-cliff")),
     }
 }
 

@@ -4,7 +4,10 @@
 //! and environment, and the expected exit code, JSON, output text and files. The
 //! runner builds the fixture in a scratch directory, runs the executable named by
 //! `RELKIT_UNDER_TEST` (an absolute path) in an environment isolated from the machine,
-//! and compares. Without that variable every case fails; nothing is skipped.
+//! and compares. Without that variable every case fails; nothing is skipped. A case of
+//! several commands lists them as `[[steps]]`, run in order on the one fixture, each
+//! with its own expectations; a step's `capture` names values of its JSON envelope for
+//! the steps after it.
 //!
 //! For the Python reference, `relkit-reference` (a binary of this crate) runs
 //! `python -B -m releasekit.cli` from this source tree, or a built zipapp named by
@@ -12,25 +15,42 @@
 //! starting with `RELKIT_UNDER_TEST_` are the only ones passed through to the command
 //! besides those a process needs to start.
 //!
+//! Every case has the stand-ins of [`stand_in`] first on `PATH`: `gh` serves GitHub as
+//! `[fixture.github]` seeds it ([`github`]), `ssh` carries an SSH `origin` to the bare
+//! `${remote}`, and `relkit-case-command` is a project command a fixture's
+//! `relkit.toml` can name. A stand-in reached without its configuration, or asked for a
+//! call it does not model, fails the case as a harness error.
+//!
 //! Placeholders in a case: `${scratch}`, `${root}` (the repository and working
 //! directory), `${private}` (the owner-policy directory), `${remote}` (the bare
 //! `origin`), `${engine_cache}`, `${home}`, `${stand_in_betterleaks}` and
 //! `${stand_in_lychee}` (the engine stand-ins, for `RELKIT_BETTERLEAKS` and
-//! `RELKIT_LYCHEE`), `${bin_cache}` (the case's cache of pinned relkit builds), with
+//! `RELKIT_LYCHEE`), `${stand_in_git_cliff}` (for `RELKIT_GIT_CLIFF` and
+//! `RELKIT_GIT-CLIFF`), `${bin_cache}` (the case's cache of pinned relkit builds), with
 //! `fixture.mirror` `${mirror}`, `${archive}`, `${archive_size}` and `${archive_sha256}`
 //! (the release mirror serving the relkit under test; see [`mirror::Served`]), `${zero}`
-//! (the null object name), `${rev:SPEC}` and `${short:SPEC}`
-//! (a full and a 12-character object name in the repository). Paths are expanded in the
-//! run section and written back as placeholders in the output; revisions are expanded on
-//! both sides. Fixture values that say so expand both as the fixture is built. A
-//! fixture's Git directory files (`fixture.git_dir`) also expand `${sha256:PATH}`, the
-//! digest of a repository file, which an installed guard pins; `guards/` holds the
-//! hooks they copy, as the Python reference writes them.
+//! (the null object name), `${rev:SPEC}` and `${short:SPEC}` (a full and a 12-character
+//! object name in the repository), `${captured:NAME}` (a value an earlier step
+//! captured) and `${dead_pid}` (a process that has ended). Paths are expanded in the
+//! run section and written back as placeholders in the output; revisions are expanded
+//! on both sides. In the input, `${root_lower_drive}` and `${root_backslashes}` spell
+//! the root as a caller may on Windows (see [`fixture::root_spellings`]). Fixture values
+//! that say so expand both as the fixture is built. A fixture's Git directory files
+//! (`fixture.git_dir`) and receipts also expand `${sha256:PATH}`, the digest of a
+//! repository file, which an installed guard pins; `guards/` holds the hooks they copy,
+//! as the Python reference writes them.
+//!
+//! The release mirror (`fixture.mirror`) and the Python-free `PATH`
+//! (`fixture.without_python`) belong to the case: the mirror serves every step, and
+//! every step runs with that `PATH`, the stand-ins still first on it. What runs
+//! (`program`) and what it must leave (`index`, `staged`, `modes`) belong to each step.
 //!
 //! What an implementation is known not to meet is listed in a ledger; see [`ledger`].
 
 pub mod case;
+pub mod checks;
 pub mod fixture;
+pub mod github;
 pub mod inspect;
 pub mod isolation;
 pub mod ledger;
@@ -39,24 +59,36 @@ pub mod mirror;
 pub mod pack;
 pub mod parity;
 pub mod process;
+pub mod pyjson;
+pub mod receipts;
 pub mod sha256;
+pub mod stand_in;
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use case::{Case, Program};
+use case::{Case, Fixture, Program, Step};
 use fixture::Scratch;
 use matching::Normaliser;
 
 /// The variable naming the executable under test.
 pub const UNDER_TEST: &str = "RELKIT_UNDER_TEST";
 
-/// Executables of this crate that cases refer to by placeholder.
+/// Executables of this crate that cases refer to by placeholder or reach by name.
 pub struct Tools {
     pub stand_in_betterleaks: PathBuf,
     pub stand_in_lychee: PathBuf,
+    /// Installed in every case as `gh`.
+    pub stand_in_gh: PathBuf,
+    /// Installed in every case as `ssh`.
+    pub stand_in_ssh: PathBuf,
+    /// Installed in every case under its own name.
+    pub case_command: PathBuf,
+    /// Installed in every case under its own name, for `${stand_in_git_cliff}`.
+    pub stand_in_git_cliff: PathBuf,
 }
 
 /// The executable under test, from the value of `RELKIT_UNDER_TEST`.
@@ -117,7 +149,8 @@ pub enum Verdict {
 
 /// Run one case file against `relkit` and describe every way the result differs. An
 /// error is a failure of the harness, not a result: the case could not be read, its
-/// fixture could not be built or the command could not be run to its end.
+/// fixture could not be built, the command could not be run to its end, or it reached
+/// a stand-in the case does not configure.
 pub fn run_case(path: &Path, relkit: &Path, tools: &Tools) -> Result<Verdict, String> {
     let case = Case::read(path)?;
     let scratch = Scratch::new()?;
@@ -127,180 +160,355 @@ pub fn run_case(path: &Path, relkit: &Path, tools: &Tools) -> Result<Verdict, St
     } else {
         None
     };
-    let bin_cache = isolation::binary_cache(&scratch.home);
-
-    let paths: [(&str, &Path); 9] = [
-        ("scratch", &scratch.base),
-        ("root", &scratch.root),
-        ("private", &scratch.private),
-        ("remote", &scratch.remote),
-        ("engine_cache", &scratch.engine_cache),
-        ("home", &scratch.home),
-        ("stand_in_betterleaks", &tools.stand_in_betterleaks),
-        ("stand_in_lychee", &tools.stand_in_lychee),
-        ("bin_cache", &bin_cache),
-    ];
-    let mut revisions = |name: &str, argument: Option<&str>| -> Result<Option<String>, String> {
-        match (name, argument) {
-            ("zero", None) => Ok(Some("0".repeat(40))),
-            ("rev" | "short", Some(spec)) => {
-                let full = scratch.git(&scratch.root, &["rev-parse", "--verify", spec], None)?;
-                Ok(Some(if name == "short" {
-                    full[..12].to_owned()
-                } else {
-                    full
-                }))
-            }
-            _ if argument.is_none() && paths.iter().any(|(known, _)| *known == name) => Ok(None),
-            _ if argument.is_none() && mirror::PLACEHOLDERS.contains(&name) => served
-                .as_ref()
-                .and_then(|served| served.placeholder(name))
-                .map(Some)
-                .ok_or_else(|| format!("${{{name}}} needs fixture.mirror = true")),
-            _ if name == "any" => Ok(None),
-            _ => Err(format!("unknown placeholder ${{{name}}}")),
-        }
+    let python_free = if case.fixture.without_python {
+        Some(isolation::python_free_path(&scratch.base)?)
+    } else {
+        None
     };
-    let mut inputs = |name: &str, argument: Option<&str>| -> Result<Option<String>, String> {
-        if argument.is_none()
-            && let Some((_, path)) = paths.iter().find(|(known, _)| *known == name)
-        {
-            return Ok(Some(path.to_string_lossy().into_owned()));
-        }
-        revisions(name, argument)
-    };
-    let arguments = case
-        .run
-        .args
-        .iter()
-        .map(|argument| matching::expand(argument, &mut inputs))
-        .collect::<Result<Vec<_>, _>>()?;
-    let stdin = case
-        .run
-        .stdin
-        .as_deref()
-        .map(|text| matching::expand(text, &mut inputs))
-        .transpose()?;
-    let mut environment = scratch.environment().to_vec();
-    if case.fixture.without_python {
-        isolation::with_path(
-            &mut environment,
-            isolation::python_free_path(&scratch.base)?,
-        );
-        isolation::assert_without_python(&environment)?;
-    }
-    for (name, value) in &case.run.env {
-        environment.push((name.into(), matching::expand(value, &mut inputs)?.into()));
-    }
-    let program = match case.run.program {
-        Program::Relkit => relkit.to_path_buf(),
-        Program::Git => {
-            let path = environment
-                .iter()
-                .find(|(name, _)| name.eq_ignore_ascii_case("PATH"))
-                .map(|(_, value)| value.clone())
-                .unwrap_or_default();
-            isolation::find("git", &path).ok_or("no git on the case's PATH")?
-        }
-    };
-
-    let output = process::run(
-        &program,
-        &arguments,
-        &scratch.root,
-        &environment,
-        stdin.as_deref(),
+    let installed = stand_in::install(
+        &scratch.base,
+        [
+            (&tools.stand_in_gh, "gh"),
+            (&tools.stand_in_ssh, "ssh"),
+            (&tools.case_command, "relkit-case-command"),
+            (&tools.stand_in_git_cliff, "stand-in-git-cliff"),
+        ],
     )?;
-    let normaliser = Normaliser::new(&paths);
-    let stdout = normaliser.text(&output.stdout);
-    let stderr = normaliser.text(&output.stderr);
+    surroundings(&scratch, &case.fixture, &installed)?;
 
-    let mut differences = Vec::new();
-    for (name, wanted) in &case.expect.files {
-        let path = scratch.root.join(matching::expand(name, &mut inputs)?);
-        match std::fs::read(&path) {
-            Ok(bytes) if bytes == wanted.as_bytes() => {}
-            Ok(bytes) => differences.push(format!(
-                "file {name}: expected {wanted:?}, got {:?}",
-                String::from_utf8_lossy(&bytes)
-            )),
-            Err(error) => differences.push(format!("file {name}: cannot be read: {error}")),
+    let world = World {
+        scratch: &scratch,
+        relkit,
+        paths: vec![
+            ("scratch", scratch.base.clone()),
+            ("root", scratch.root.clone()),
+            ("private", scratch.private.clone()),
+            ("remote", scratch.remote.clone()),
+            ("engine_cache", scratch.engine_cache.clone()),
+            ("home", scratch.home.clone()),
+            ("stand_in_betterleaks", tools.stand_in_betterleaks.clone()),
+            ("stand_in_lychee", tools.stand_in_lychee.clone()),
+            ("stand_in_git_cliff", installed.git_cliff.clone()),
+            ("bin_cache", isolation::binary_cache(&scratch.home)),
+        ],
+        installed: &installed,
+        served: served.as_ref(),
+        python_free,
+    };
+    let mut captured = BTreeMap::new();
+    let count = case.steps.len();
+    for (index, step) in case.steps.iter().enumerate() {
+        let outcome = world.step(step, &captured)?;
+        if !outcome.differences.is_empty() {
+            let heading = if count > 1 {
+                format!("step {} of {count}\n", index + 1)
+            } else {
+                String::new()
+            };
+            return Ok(Verdict::Misses(format!(
+                "{}\n{heading}{}\n\nrelkit: {}\nargs: {:?}\n--- stdout (normalised) ---\n{}\n--- stderr (normalised) ---\n{}",
+                case.description.trim(),
+                outcome.differences.join("\n"),
+                relkit.display(),
+                outcome.arguments,
+                clip(&outcome.stdout),
+                clip(&outcome.stderr),
+            )));
         }
+        captured.extend(outcome.captured);
     }
-    for name in &case.expect.files_absent {
-        let path = scratch.root.join(matching::expand(name, &mut inputs)?);
-        if path.symlink_metadata().is_ok() {
-            differences.push(format!("file {name}: exists"));
+    Ok(Verdict::Meets)
+}
+
+/// What surrounds the repository once it is built: the SSH transport for an SSH
+/// `origin`, GitHub and the seeded receipts.
+fn surroundings(
+    scratch: &Scratch,
+    fixture: &Fixture,
+    installed: &stand_in::Installed,
+) -> Result<(), String> {
+    if let Some(url) = fixture
+        .remote_url
+        .as_deref()
+        .filter(|url| stand_in::is_ssh_url(url))
+    {
+        let marker = scratch.base.join(stand_in::SSH_REMOTE);
+        if let Some(parent) = marker.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
+        std::fs::write(&marker, scratch.remote.to_string_lossy().as_bytes())
+            .map_err(|error| format!("cannot write {}: {error}", marker.display()))?;
+        scratch.git(
+            &scratch.root,
+            &[
+                "config",
+                "--local",
+                "core.sshCommand",
+                &stand_in::ssh_command(&installed.ssh),
+            ],
+            None,
+        )?;
+        // The transport is proven before the command runs: a fixture that cannot reach
+        // its remote is a harness error, not the command's result.
+        scratch
+            .git(&scratch.root, &["ls-remote", "origin"], None)
+            .map_err(|problem| format!("the SSH remote {url} is not reachable: {problem}"))?;
     }
-    inspect::index(&scratch, &case.expect.index, &mut differences)?;
-    if let Some(staged) = &case.expect.staged {
-        inspect::staged(&scratch, staged, &mut differences)?;
+    if let Some(seeded) = &fixture.github {
+        let paths = github::Paths::new(&scratch.base);
+        github::seed(
+            seeded,
+            &paths,
+            &mut |text| scratch.expand_with_digests(text),
+            &mut |tag| {
+                let commit = format!("refs/tags/{tag}^{{commit}}");
+                scratch.git(&scratch.root, &["rev-parse", "--verify", &commit], None)
+            },
+        )?;
     }
-    inspect::modes(&scratch.root, &case.expect.modes, &mut differences);
-    if output.code != case.expect.exit {
-        differences.push(format!(
-            "exit code: expected {}, got {}",
-            case.expect.exit, output.code
-        ));
-    }
-    for (stream, wanted, text) in [
-        ("stdout", &case.expect.stdout, &stdout),
-        ("stderr", &case.expect.stderr, &stderr),
-    ] {
-        for line in wanted {
-            let line = matching::expand(line, &mut revisions)?;
-            if !text.contains(&line) {
-                differences.push(format!("{stream}: does not contain {line:?}"));
+    receipts::seed(scratch, &fixture.receipts)
+}
+
+/// The case's world, shared by its steps.
+struct World<'a> {
+    scratch: &'a Scratch,
+    relkit: &'a Path,
+    /// Path placeholders and what they name.
+    paths: Vec<(&'static str, PathBuf)>,
+    installed: &'a stand_in::Installed,
+    /// The release mirror of `fixture.mirror`, serving every step.
+    served: Option<&'a mirror::Served>,
+    /// The `PATH` of `fixture.without_python`, made once for every step.
+    python_free: Option<OsString>,
+}
+
+/// What one step gave.
+struct Outcome {
+    differences: Vec<String>,
+    arguments: Vec<String>,
+    stdout: String,
+    stderr: String,
+    captured: BTreeMap<String, String>,
+}
+
+impl World<'_> {
+    fn step(&self, step: &Step, captured: &BTreeMap<String, String>) -> Result<Outcome, String> {
+        let scratch = self.scratch;
+        let paths: Vec<(&str, &Path)> = self
+            .paths
+            .iter()
+            .map(|(name, path)| (*name, path.as_path()))
+            .collect();
+        let (lower_drive, backslashes) = fixture::root_spellings(&scratch.root);
+        let unresolved = std::cell::RefCell::new(std::collections::BTreeSet::new());
+        // Revisions, captured values and the like, on both sides; paths are left for the
+        // output side, which writes them as placeholders.
+        let resolve = |name: &str, argument: Option<&str>| -> Result<Option<String>, String> {
+            match (name, argument) {
+                ("zero", None) => Ok(Some("0".repeat(40))),
+                ("dead_pid", None) => scratch.dead_pid().map(|pid| Some(pid.to_string())),
+                ("captured", Some(key)) => {
+                    captured.get(key).cloned().map(Some).ok_or_else(|| {
+                        format!("${{captured:{key}}}: no earlier step captured {key}")
+                    })
+                }
+                ("rev" | "short", Some(spec)) => {
+                    // A step may name what the command was to create, such as its tag; a
+                    // command that did not create it misses the case, which is a result.
+                    let Ok(full) =
+                        scratch.git(&scratch.root, &["rev-parse", "--verify", spec], None)
+                    else {
+                        unresolved.borrow_mut().insert(spec.to_owned());
+                        return Ok(Some(format!("<no revision {spec}>")));
+                    };
+                    Ok(Some(if name == "short" {
+                        full[..12].to_owned()
+                    } else {
+                        full
+                    }))
+                }
+                _ if argument.is_none() && paths.iter().any(|(known, _)| *known == name) => {
+                    Ok(None)
+                }
+                _ if argument.is_none() && mirror::PLACEHOLDERS.contains(&name) => self
+                    .served
+                    .and_then(|served| served.placeholder(name))
+                    .map(Some)
+                    .ok_or_else(|| format!("${{{name}}} needs fixture.mirror = true")),
+                _ if name == "any" => Ok(None),
+                _ => Err(format!("unknown placeholder ${{{name}}}")),
             }
+        };
+        let mut revisions = |name: &str, argument: Option<&str>| resolve(name, argument);
+        let mut inputs = |name: &str, argument: Option<&str>| -> Result<Option<String>, String> {
+            match (name, argument) {
+                ("root_lower_drive", None) => return Ok(Some(lower_drive.clone())),
+                ("root_backslashes", None) => return Ok(Some(backslashes.clone())),
+                _ => {}
+            }
+            if argument.is_none()
+                && let Some((_, path)) = paths.iter().find(|(known, _)| *known == name)
+            {
+                return Ok(Some(path.to_string_lossy().into_owned()));
+            }
+            resolve(name, argument)
+        };
+        let arguments = step
+            .args
+            .iter()
+            .map(|argument| matching::expand(argument, &mut inputs))
+            .collect::<Result<Vec<_>, _>>()?;
+        let stdin = step
+            .stdin
+            .as_deref()
+            .map(|text| matching::expand(text, &mut inputs))
+            .transpose()?;
+        let mut environment = scratch.environment().to_vec();
+        if let Some(path) = &self.python_free {
+            isolation::with_path(&mut environment, path.clone());
         }
-    }
-    for line in &case.expect.stderr_absent {
-        let line = matching::expand(line, &mut revisions)?;
-        if stderr.contains(&line) {
-            differences.push(format!("stderr: contains {line:?}"));
+        stand_in::environment(&mut environment, self.installed);
+        if self.python_free.is_some() {
+            // Asserted with the stand-ins on it, as the command will see it.
+            isolation::assert_without_python(&environment)?;
         }
-    }
-    if let Some(wanted) = &case.expect.last_stdout_line {
-        let wanted = matching::expand(wanted, &mut revisions)?;
-        let last = stdout.lines().last().unwrap_or_default();
-        if !last.contains(&wanted) {
+        for (name, value) in &step.env {
+            environment.push((name.into(), matching::expand(value, &mut inputs)?.into()));
+        }
+        let program = match step.program {
+            Program::Relkit => self.relkit.to_path_buf(),
+            Program::Git => {
+                let path = environment
+                    .iter()
+                    .find(|(name, _)| name.eq_ignore_ascii_case("PATH"))
+                    .map(|(_, value)| value.clone())
+                    .unwrap_or_default();
+                isolation::find("git", &path).ok_or("no git on the case's PATH")?
+            }
+        };
+        let journal = github::Paths::new(&scratch.base);
+        let before = github::journal(&journal)?.len();
+
+        let output = process::run(
+            &program,
+            &arguments,
+            &scratch.root,
+            &environment,
+            stdin.as_deref(),
+        )?;
+        stand_in::refusals(&scratch.base)?;
+        let normaliser = Normaliser::new(&paths);
+        let stdout = normaliser.text(&output.stdout);
+        let stderr = normaliser.text(&output.stderr);
+
+        let expect = &step.expect;
+        let mut differences = Vec::new();
+        checks::files(
+            &scratch.root,
+            &expect.files,
+            &expect.files_absent,
+            &normaliser,
+            &mut inputs,
+            &mut revisions,
+            &mut differences,
+        )?;
+        inspect::index(scratch, &expect.index, &mut differences)?;
+        if let Some(staged) = &expect.staged {
+            inspect::staged(scratch, staged, &mut differences)?;
+        }
+        inspect::modes(&scratch.root, &expect.modes, &mut differences);
+        if output.code != expect.exit {
             differences.push(format!(
-                "stdout: the last line {last:?} does not contain {wanted:?}"
+                "exit code: expected {}, got {}",
+                expect.exit, output.code
             ));
         }
-    }
-    if let Some(wanted) = &case.expect.stdout_exact {
-        let wanted = matching::expand(wanted, &mut revisions)?;
-        if stdout != wanted {
-            differences.push(format!("stdout: expected exactly {wanted:?}"));
+        for (stream, wanted, text) in [
+            ("stdout", &expect.stdout, &stdout),
+            ("stderr", &expect.stderr, &stderr),
+        ] {
+            for line in wanted {
+                let line = matching::expand(line, &mut revisions)?;
+                if !text.contains(&line) {
+                    differences.push(format!("{stream}: does not contain {line:?}"));
+                }
+            }
         }
+        for line in &expect.stderr_absent {
+            let line = matching::expand(line, &mut revisions)?;
+            if stderr.contains(&line) {
+                differences.push(format!("stderr: contains {line:?}"));
+            }
+        }
+        if let Some(wanted) = &expect.last_stdout_line {
+            let wanted = matching::expand(wanted, &mut revisions)?;
+            let last = stdout.lines().last().unwrap_or_default();
+            if !last.contains(&wanted) {
+                differences.push(format!(
+                    "stdout: the last line {last:?} does not contain {wanted:?}"
+                ));
+            }
+        }
+        if let Some(wanted) = &expect.stdout_exact {
+            let wanted = matching::expand(wanted, &mut revisions)?;
+            if stdout != wanted {
+                differences.push(format!("stdout: expected exactly {wanted:?}"));
+            }
+        }
+        if let Some(pattern) = &expect.json {
+            let mut expected: Value = serde_json::from_str(pattern)
+                .map_err(|error| format!("expect.json is not JSON: {error}"))?;
+            checks::expand_json(&mut expected, &mut revisions)?;
+            envelope(
+                &output.stdout,
+                output.code,
+                &normaliser,
+                &expected,
+                &mut differences,
+            );
+        }
+        if let Some(wanted) = &expect.github {
+            checks::github(
+                &scratch.base,
+                wanted,
+                before,
+                &mut revisions,
+                &mut differences,
+            )?;
+        }
+        if let Some(wanted) = &expect.remote {
+            checks::remote(scratch, wanted, &mut revisions, &mut differences)?;
+        }
+        for spec in unresolved.borrow().iter() {
+            differences.push(format!(
+                "revision {spec}: names nothing in the repository once the step has run"
+            ));
+        }
+        let mut values = BTreeMap::new();
+        if !step.capture.is_empty() {
+            let envelope: Option<Value> = serde_json::from_str(&output.stdout).ok();
+            for (name, pointer) in &step.capture {
+                match envelope.as_ref().and_then(|value| value.pointer(pointer)) {
+                    Some(Value::String(text)) => {
+                        values.insert(name.clone(), text.clone());
+                    }
+                    Some(value) => {
+                        values.insert(name.clone(), value.to_string());
+                    }
+                    None => differences.push(format!(
+                        "capture {name}: the output has no JSON value at {pointer}"
+                    )),
+                }
+            }
+        }
+        Ok(Outcome {
+            differences,
+            arguments,
+            stdout,
+            stderr,
+            captured: values,
+        })
     }
-    if let Some(pattern) = &case.expect.json {
-        let mut expected: Value = serde_json::from_str(pattern).map_err(|error| {
-            format!("case {}: expect.json is not JSON: {error}", path.display())
-        })?;
-        expand_json(&mut expected, &mut revisions)?;
-        envelope(
-            &output.stdout,
-            output.code,
-            &normaliser,
-            &expected,
-            &mut differences,
-        );
-    }
-
-    if differences.is_empty() {
-        return Ok(Verdict::Meets);
-    }
-    Ok(Verdict::Misses(format!(
-        "{}\n{}\n\nrelkit: {}\nargs: {arguments:?}\n--- stdout (normalised) ---\n{}\n--- stderr (normalised) ---\n{}",
-        case.description.trim(),
-        differences.join("\n"),
-        relkit.display(),
-        clip(&stdout),
-        clip(&stderr),
-    )))
 }
 
 /// Check the process boundary `docs/cli-json.md` states, then the case's pattern.
@@ -330,24 +538,6 @@ fn envelope(
     matching::json(&invariant, &actual, "$", differences);
     normaliser.json(&mut actual);
     matching::json(expected, &actual, "$", differences);
-}
-
-fn expand_json(value: &mut Value, resolve: &mut matching::Resolve) -> Result<(), String> {
-    match value {
-        Value::String(text) => *text = matching::expand(text, resolve)?,
-        Value::Array(items) => {
-            for item in items {
-                expand_json(item, resolve)?;
-            }
-        }
-        Value::Object(fields) => {
-            for field in fields.values_mut() {
-                expand_json(field, resolve)?;
-            }
-        }
-        _ => {}
-    }
-    Ok(())
 }
 
 fn clip(text: &str) -> &str {

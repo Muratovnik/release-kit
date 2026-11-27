@@ -45,6 +45,7 @@ pub struct Scratch {
     pub remote: PathBuf,
     pub engine_cache: PathBuf,
     environment: Vec<(OsString, OsString)>,
+    dead_pid: std::sync::OnceLock<Result<u32, String>>,
 }
 
 impl Scratch {
@@ -103,7 +104,27 @@ impl Scratch {
             home,
             tmp,
             environment,
+            dead_pid: std::sync::OnceLock::new(),
         })
+    }
+
+    /// `${dead_pid}`: the identity of a process this case started and waited for, so it
+    /// names no running process, as a stale lock's owner does.
+    pub fn dead_pid(&self) -> Result<u32, String> {
+        self.dead_pid
+            .get_or_init(|| {
+                let mut child = std::process::Command::new("git")
+                    .arg("--version")
+                    .stdout(std::process::Stdio::null())
+                    .spawn()
+                    .map_err(|error| format!("cannot start a process for a dead pid: {error}"))?;
+                let pid = child.id();
+                child
+                    .wait()
+                    .map_err(|error| format!("cannot wait for a process: {error}"))?;
+                Ok(pid)
+            })
+            .clone()
     }
 
     /// The isolated environment every process of the case starts from.
@@ -232,6 +253,16 @@ impl Scratch {
             } else {
                 self.git(&self.root, &["update-ref", &name, &value], None)?;
             }
+        }
+        if !fixture.pushes.is_empty() && !fixture.remote {
+            return Err("pushes go to origin, which needs remote = true".into());
+        }
+        for refspec in &fixture.pushes {
+            self.git(
+                &self.root,
+                &["push", "-q", "--no-verify", "origin", refspec],
+                None,
+            )?;
         }
         let staged = &fixture.staged;
         self.change(&staged.files, &staged.hex, &staged.remove)?;
@@ -380,6 +411,12 @@ impl Scratch {
             (None, None, Some(digits)) => return decode_hex(digits),
             _ => return Err("name exactly one of text, guard and hex".to_owned()),
         };
+        self.expand_with_digests(&text).map(String::into_bytes)
+    }
+
+    /// Expand a fixture value as [`Scratch::expand`] does, and `${sha256:PATH}`, the
+    /// digest of the repository file PATH as it is now, in lowercase hexadecimal.
+    pub fn expand_with_digests(&self, text: &str) -> Result<String, String> {
         let mut resolve = |name: &str, argument: Option<&str>| match (name, argument) {
             ("sha256", Some(relative)) => {
                 let path = self.root.join(relative);
@@ -394,10 +431,10 @@ impl Scratch {
                 };
                 self.expand(&placeholder)
                     .map(Some)
-                    .map_err(|error| format!("{placeholder} in a Git directory file: {error}"))
+                    .map_err(|error| format!("{placeholder} in a fixture file: {error}"))
             }
         };
-        matching::expand(&text, &mut resolve).map(String::into_bytes)
+        matching::expand(text, &mut resolve)
     }
 
     /// Write text and hexadecimal files and remove others, below the repository.
@@ -424,9 +461,11 @@ impl Scratch {
     }
 
     /// Expand the path and revision placeholders of a fixture value (`${rev:SPEC}`,
-    /// `${short:SPEC}`, `${zero}`); any other is refused. A revision names what the
-    /// fixture has built when the value is used.
-    fn expand(&self, value: &str) -> Result<String, String> {
+    /// `${short:SPEC}`, `${zero}`), the spellings of the root ([`root_spellings`]) and
+    /// `${dead_pid}`; any other is refused. A revision names what the fixture has built
+    /// when the value is used.
+    pub fn expand(&self, value: &str) -> Result<String, String> {
+        let (lower_drive, backslashes) = root_spellings(&self.root);
         let paths: [(&str, &Path); 4] = [
             ("scratch", &self.base),
             ("root", &self.root),
@@ -435,6 +474,9 @@ impl Scratch {
         ];
         let mut resolve = |name: &str, argument: Option<&str>| match (name, argument) {
             ("zero", None) => Ok(Some("0".repeat(40))),
+            ("root_lower_drive", None) => Ok(Some(lower_drive.clone())),
+            ("root_backslashes", None) => Ok(Some(backslashes.clone())),
+            ("dead_pid", None) => self.dead_pid().map(|pid| Some(pid.to_string())),
             ("rev" | "short", Some(spec)) => {
                 let full = self.git(&self.root, &["rev-parse", "--verify", spec], None)?;
                 Ok(Some(if name == "short" {
@@ -518,6 +560,21 @@ impl Scratch {
         }
         Ok(())
     }
+}
+
+/// `${root_lower_drive}` and `${root_backslashes}`: the repository root with its drive
+/// letter in lowercase and `/` between names, and with `\` between names, as a caller
+/// may spell `--root` on Windows. Elsewhere both are the root as it is.
+pub fn root_spellings(root: &Path) -> (String, String) {
+    let native = root.to_string_lossy().into_owned();
+    if !cfg!(windows) {
+        return (native.clone(), native);
+    }
+    let mut lower = native.replace('\\', "/");
+    if lower.as_bytes().get(1) == Some(&b':') {
+        lower[..1].make_ascii_lowercase();
+    }
+    (lower, native.replace('/', "\\"))
 }
 
 /// Where cases copy engine archives from: `RELKIT_CONFORMANCE_ENGINES`, else the cache
