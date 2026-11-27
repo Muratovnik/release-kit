@@ -16,6 +16,7 @@ use serde_json::{Map, Value};
 use crate::audit::{Console, Verdict};
 use crate::engines;
 use crate::engines::provision::Provisioning;
+use crate::exposure::commit::{self, CommitAudit};
 use crate::exposure::scan::ExposureScan;
 use crate::fault::Fault;
 use crate::output::{Report, VERSION, dumps};
@@ -267,6 +268,9 @@ fn run_audit(audit: &Audit, json: bool) -> u8 {
 /// Run the audit these arguments ask for and return its exit code, or the error code
 /// and message of a refusal before it runs.
 fn judge(audit: &Audit, json: bool, report: &mut Report) -> Result<u8, (&'static str, String)> {
+    if let Some(outcome) = commit_scope(audit, json, report) {
+        return outcome;
+    }
     if !worktree_scope(audit) {
         return Err(refusal(audit).expect("a scope other than the worktree is not carried yet"));
     }
@@ -286,7 +290,16 @@ fn judge(audit: &Audit, json: bool, report: &mut Report) -> Result<u8, (&'static
         cancel: process::interrupts(),
     };
     let scan = ExposureScan::new(&policy);
-    Ok(match crate::audit::run(&worktree, &scan, report) {
+    Ok(exit_code(
+        crate::audit::run(&worktree, &scan, report),
+        json,
+        report,
+    ))
+}
+
+/// The exit code of an audit that ran; an interrupted one is reported here.
+fn exit_code(verdict: Verdict, json: bool, report: &mut Report) -> u8 {
+    match verdict {
         Verdict::Exit(code) => code,
         Verdict::Interrupted => {
             let message = Fault::Interrupted.to_string();
@@ -294,7 +307,46 @@ fn judge(audit: &Audit, json: bool, report: &mut Report) -> Result<u8, (&'static
             report.error("interrupted", message);
             if json { 3 } else { 130 }
         }
-    })
+    }
+}
+
+/// The commit audit, when these arguments ask for it (`cli._audit_commit`): its exit
+/// code, or the refusal of what it does not take. `--message` without `--commit` is
+/// refused here too; beside `--push`, the push audit words the refusal.
+fn commit_scope(
+    audit: &Audit,
+    json: bool,
+    report: &mut Report,
+) -> Option<Result<u8, (&'static str, String)>> {
+    if !audit.commit {
+        return (!audit.message.is_empty() && !audit.push).then(|| {
+            Err((
+                "invalid_arguments",
+                "--message is only valid with --commit".to_owned(),
+            ))
+        });
+    }
+    let refused = if audit.sandbox {
+        Some("--sandbox is for a full audit of a disposable clone; --commit checks no guard")
+    } else if audit.strict || audit.require_overlay {
+        Some(concat!(
+            "--commit judges what the commit adds against the owner policy only; ",
+            "it does not take --strict or --require-overlay"
+        ))
+    } else {
+        None
+    };
+    if let Some(message) = refused {
+        return Some(Err(("invalid_arguments", message.to_owned())));
+    }
+    let run = CommitAudit {
+        root: &audit.root,
+        message: (!audit.message.is_empty()).then(|| Path::new(&audit.message)),
+        owner_required: audit.owner,
+        console: Console { json },
+        cancel: process::interrupts(),
+    };
+    Some(Ok(exit_code(commit::run(&run, report), json, report)))
 }
 
 /// Whether these arguments ask for the audit of the worktree, which reads relkit.toml
@@ -318,8 +370,6 @@ fn refusal(audit: &Audit) -> Option<(&'static str, String)> {
     }
     let modes = [
         (audit.staged, "--staged", "the index audit"),
-        (audit.commit, "--commit", "the commit audit"),
-        (!audit.message.is_empty(), "--message", "the commit audit"),
         (audit.push, "--push", "the push audit"),
         (!audit.remote.is_empty(), "--remote", "the push audit"),
         (audit.history, "--history", "the history audit"),
@@ -455,8 +505,6 @@ mod tests {
     fn a_mode_not_carried_yet_is_refused_and_never_runs_another_mode() {
         for (flag, value, mode) in [
             ("--staged", None, "the index audit"),
-            ("--commit", None, "the commit audit"),
-            ("--message", Some("message.txt"), "the commit audit"),
             ("--push", None, "the push audit"),
             ("--remote", Some("origin"), "the push audit"),
             ("--history", None, "the history audit"),
