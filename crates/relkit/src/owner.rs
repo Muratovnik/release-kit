@@ -8,15 +8,16 @@
 
 use std::ffi::OsString;
 use std::fmt;
-use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use regex::Regex;
 use toml::Value;
 
 use crate::config::{self, CONFIG_NAME, Config, ConfigError, parse_toml, read_utf8};
+use crate::fault::Fault;
+use crate::git;
+use crate::process::Cancel;
 use crate::text::pystr;
 use crate::text::unicode::casefold;
 
@@ -452,8 +453,8 @@ fn configured_private_root(public_root: &Path) -> Result<Option<String>> {
         || OwnerPolicyError::new("repository-local owner policy configuration could not be read");
     let (code, stdout) = git_config_values(public_root).map_err(|_| unreadable())?;
     match code {
-        Some(0) => {}
-        Some(1) => return Ok(None),
+        0 => {}
+        1 => return Ok(None),
         _ => return Err(unreadable()),
     }
     let stdout = String::from_utf8(stdout).map_err(|_| unreadable())?;
@@ -490,49 +491,27 @@ fn several_values() -> OwnerPolicyError {
 }
 
 /// Run `git config --local --no-includes --null --get-all releasekit.privateRoot` in
-/// `root` with a deadline: its exit code and standard output.
-// The process module's runner will replace this one; this one only has to read one
-// short setting.
-fn git_config_values(root: &Path) -> std::io::Result<(Option<i32>, Vec<u8>)> {
-    let mut command = Command::new("git");
-    command
-        .args([
+/// `root` with a deadline, with Git pointed at the checkout: its exit code and standard
+/// output. A run that did not end is an error; the caller words it.
+fn git_config_values(root: &Path) -> std::result::Result<(i64, Vec<u8>), Fault> {
+    let mut command = git::command(
+        root,
+        &[
             "config",
             "--local",
             "--no-includes",
             "--null",
             "--get-all",
             PRIVATE_ROOT_CONFIG,
-        ])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        ],
+    );
     for name in GIT_LOCATION_OVERRIDES {
         command.env_remove(name);
     }
-    let mut child = command.spawn()?;
-    let mut stdout = child.stdout.take().ok_or(std::io::ErrorKind::BrokenPipe)?;
-    let reader = std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        stdout.read_to_end(&mut bytes).map(|_| bytes)
-    });
-    let started = Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
-        }
-        if started.elapsed() > GIT_CONFIG_TIMEOUT {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(std::io::ErrorKind::TimedOut.into());
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    };
-    let bytes = reader
-        .join()
-        .map_err(|_| std::io::Error::from(std::io::ErrorKind::BrokenPipe))??;
-    Ok((status.code(), bytes))
+    let output = git::run_bounded(command, None, GIT_CONFIG_TIMEOUT, &Cancel::new(), |_| {
+        String::new()
+    })?;
+    Ok((output.code, output.stdout))
 }
 
 /// Both policies an audit applies, loaded and checked against each other.
