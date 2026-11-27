@@ -1,18 +1,23 @@
 //! Which executable runs each engine.
 //!
 //! An operator may name one by `RELKIT_BETTERLEAKS` or `RELKIT_LYCHEE`; it is used when
-//! it reports the pinned version. Provisioning the pinned release itself, from the cache
-//! or a verified download, is not carried by this implementation yet and is refused.
+//! it reports the pinned version. Otherwise the pinned release is provisioned into the
+//! engine cache: its official archive, from the cache or downloaded from the release
+//! host, is checked against the pinned digest, only the executable is unpacked, and the
+//! executable's own pinned digest and reported version are checked before it is used.
 
 use std::ffi::{OsStr, OsString};
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use super::{BETTERLEAKS, LYCHEE, Pin};
+use super::download::Network;
+use super::unpack::{self, Hashing};
+use super::{Asset, BETTERLEAKS, LYCHEE, Pin};
 use crate::fault::Fault;
 use crate::process::{self, Cancel, Options, RunError};
-use crate::storage;
+use crate::storage::{self, CacheSettings};
 
 /// How long an engine may take to report its version.
 pub const VERIFY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -43,6 +48,28 @@ impl Overrides {
     }
 }
 
+/// Where an audit's engines come from.
+#[derive(Debug, Clone)]
+pub struct Provisioning {
+    pub overrides: Overrides,
+    pub cache: CacheSettings,
+    /// Whether a pinned archive missing from the cache may be downloaded.
+    pub allow_download: bool,
+    pub network: Network,
+}
+
+impl Provisioning {
+    /// The operator's overrides, cache and proxy from the environment.
+    pub fn from_env(allow_download: bool) -> Provisioning {
+        Provisioning {
+            overrides: Overrides::from_env(),
+            cache: CacheSettings::from_env(),
+            allow_download,
+            network: Network::from_env(),
+        }
+    }
+}
+
 /// The verified executables of the two engines an audit runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Engines {
@@ -50,12 +77,17 @@ pub struct Engines {
     pub lychee: PathBuf,
 }
 
-/// Resolve both engines at once: each verification is mostly waiting on its own
-/// process, so they overlap. The first engine's failure is reported first.
-pub fn prepare(overrides: &Overrides, cancel: &Cancel) -> Result<Engines, Fault> {
+/// Resolve both engines at once: each verification is mostly hashing and waiting on its
+/// own process or download, so they overlap. The first engine's failure is reported
+/// first.
+pub fn prepare(
+    root: &Path,
+    provisioning: &Provisioning,
+    cancel: &Cancel,
+) -> Result<Engines, Fault> {
     let (betterleaks, lychee) = std::thread::scope(|scope| {
-        let lychee = scope.spawn(|| resolve(&LYCHEE, overrides, cancel));
-        let betterleaks = resolve(&BETTERLEAKS, overrides, cancel);
+        let lychee = scope.spawn(|| resolve(&LYCHEE, root, provisioning, cancel));
+        let betterleaks = resolve(&BETTERLEAKS, root, provisioning, cancel);
         (
             betterleaks,
             lychee.join().expect("the resolving thread does not panic"),
@@ -67,20 +99,178 @@ pub fn prepare(overrides: &Overrides, cancel: &Cancel) -> Result<Engines, Fault>
     })
 }
 
-/// The verified executable of `pin`.
-pub fn resolve(pin: &Pin, overrides: &Overrides, cancel: &Cancel) -> Result<PathBuf, Fault> {
-    let Some(value) = overrides.of(pin) else {
-        return Err(Fault::NotImplemented(format!(
-            "{} {}: provisioning the pinned engine is not available in this implementation \
-             yet; set RELKIT_{} to an executable of that version",
-            pin.name,
-            pin.version,
-            pin.name.to_uppercase()
+/// The verified executable of `pin` for the project at `root`.
+pub fn resolve(
+    pin: &Pin,
+    root: &Path,
+    provisioning: &Provisioning,
+    cancel: &Cancel,
+) -> Result<PathBuf, Fault> {
+    let root = storage::checked(root)?;
+    if let Some(value) = provisioning.overrides.of(pin) {
+        let executable = located(value);
+        verify(pin, &executable, cancel)?;
+        return Ok(executable);
+    }
+    let platform = super::platform();
+    let Some(asset) = pin.asset(platform) else {
+        return Err(Fault::Failed(format!(
+            "{} {} has no pinned asset for ('{}', '{}')",
+            pin.name, pin.version, platform.0, platform.1
         )));
     };
-    let executable = located(value);
-    verify(pin, &executable, cancel)?;
-    Ok(executable)
+    provision(pin, asset, &pin.executable(), &root, provisioning, cancel)
+}
+
+/// The cached executable of `pin`, unpacked from its verified archive, which is
+/// downloaded first when the cache lacks it and downloads are allowed.
+fn provision(
+    pin: &Pin,
+    asset: &Asset,
+    executable: &str,
+    root: &Path,
+    provisioning: &Provisioning,
+    cancel: &Cancel,
+) -> Result<PathBuf, Fault> {
+    let cache = provisioning.cache.cache_root(root);
+    storage::checked(&cache)?;
+    let directory = cache.join(pin.name).join(pin.version);
+    let destination = directory.join(executable);
+    let archive = directory.join(asset.filename);
+    // A downloaded archive is hashed as it arrives, so it is not read again.
+    let mut verified_archive = false;
+    if !archive.is_file() {
+        if !provisioning.allow_download {
+            return Err(Fault::Failed(format!(
+                "verified archive for {} {} is not cached at {}",
+                pin.name,
+                pin.version,
+                archive.display()
+            )));
+        }
+        download(pin, asset, root, &directory, &archive, provisioning, cancel)?;
+        verified_archive = true;
+    }
+    // What every run must establish is that this executable is the pinned one, and the
+    // pin states that directly; the archive matters only when the executable has to be
+    // produced from it.
+    if destination.is_file() {
+        if unpack::file_sha256(&destination)? != asset.executable_sha256 {
+            return Err(Fault::Failed(format!(
+                "SHA-256 mismatch for cached executable at {}",
+                destination.display()
+            )));
+        }
+    } else {
+        if !verified_archive {
+            let observed = unpack::file_sha256(&archive)?;
+            if observed != asset.sha256 {
+                return Err(Fault::Failed(format!(
+                    "SHA-256 mismatch for cached {}: expected {}, got {observed}",
+                    asset.filename, asset.sha256
+                )));
+            }
+        }
+        storage::cache_write_path(root, &destination, &provisioning.cache, cancel)?;
+        extract(&archive, executable, &destination, asset.executable_sha256)?;
+    }
+    verify(pin, &destination, cancel)?;
+    Ok(destination)
+}
+
+/// Download `asset` into the cache as `archive`, refusing one that does not match its
+/// pin. Nothing but a verified archive takes the archive's name.
+fn download(
+    pin: &Pin,
+    asset: &Asset,
+    root: &Path,
+    directory: &Path,
+    archive: &Path,
+    provisioning: &Provisioning,
+    cancel: &Cancel,
+) -> Result<(), Fault> {
+    storage::cache_write_path(root, directory, &provisioning.cache, cancel)?;
+    std::fs::create_dir_all(directory)
+        .map_err(|error| Fault::Failed(format!("{}: {error}", directory.display())))?;
+    storage::checked(archive)?;
+    let suffix = Path::new(asset.filename)
+        .extension()
+        .map(|extension| format!(".{}", extension.to_string_lossy()))
+        .unwrap_or_default();
+    let (temporary, file) = temporary_file(directory, &format!("{}-", pin.name), &suffix)?;
+    let url = provisioning.network.url(&pin.asset_path(asset));
+    let stored = (|| {
+        let mut hashing = Hashing::new(file);
+        provisioning.network.fetch(&url, &mut hashing, cancel)?;
+        let (file, observed) = hashing
+            .finish()
+            .map_err(|error| Fault::Failed(format!("{}: {error}", temporary.display())))?;
+        drop(file);
+        if observed != asset.sha256 {
+            return Err(Fault::Failed(format!(
+                "SHA-256 mismatch for {}: expected {}, got {observed}",
+                asset.filename, asset.sha256
+            )));
+        }
+        std::fs::rename(&temporary, archive)
+            .map_err(|error| Fault::Failed(format!("{}: {error}", archive.display())))
+    })();
+    if stored.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    stored
+}
+
+/// Unpack the executable of `archive` as `destination`, refusing one whose digest is
+/// not `expected` before it takes the cached name.
+fn extract(
+    archive: &Path,
+    executable: &str,
+    destination: &Path,
+    expected: &str,
+) -> Result<(), Fault> {
+    let directory = destination
+        .parent()
+        .expect("the cached executable has a directory");
+    let (temporary, mut file) = temporary_file(directory, &format!(".{executable}-"), ".partial")?;
+    let unpacked = (|| {
+        let digest = unpack::executable(archive, executable, &mut file)?;
+        drop(file);
+        if digest != expected {
+            return Err(Fault::Failed(format!(
+                "SHA-256 mismatch for extracted executable at {}",
+                destination.display()
+            )));
+        }
+        make_executable(&temporary)?;
+        std::fs::rename(&temporary, destination)
+            .map_err(|error| Fault::Failed(format!("{}: {error}", destination.display())))
+    })();
+    if unpacked.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    unpacked
+}
+
+fn temporary_file(directory: &Path, prefix: &str, suffix: &str) -> Result<(PathBuf, File), Fault> {
+    storage::make_unique_file(directory, prefix, suffix)
+        .map_err(|error| Fault::Failed(format!("{}: {error}", directory.display())))
+}
+
+#[cfg(unix)]
+fn make_executable(path: &Path) -> Result<(), Fault> {
+    use std::os::unix::fs::PermissionsExt;
+    let failed = |error: std::io::Error| Fault::Failed(format!("{}: {error}", path.display()));
+    let mode = std::fs::metadata(path)
+        .map_err(failed)?
+        .permissions()
+        .mode();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode | 0o111)).map_err(failed)
+}
+
+#[cfg(not(unix))]
+fn make_executable(_path: &Path) -> Result<(), Fault> {
+    Ok(())
 }
 
 /// The operator's path with `~` expanded, made absolute and resolved where it exists.
@@ -179,62 +369,4 @@ fn names_version(output: &str, version: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_version_must_stand_on_its_own() {
-        assert!(names_version("betterleaks version 1.8.1", "1.8.1"));
-        assert!(names_version("lychee 0.24.2\n", "0.24.2"));
-        assert!(names_version("v1.8.1-rc", "1.8.1"));
-        assert!(!names_version("betterleaks version 1.8.10", "1.8.1"));
-        assert!(!names_version("betterleaks version 11.8.1", "1.8.1"));
-        assert!(!names_version("1.8.1.2", "1.8.1"));
-        assert!(names_version("1.8.10 and 1.8.1", "1.8.1"));
-        assert!(!names_version("", "1.8.1"));
-    }
-
-    #[test]
-    fn a_missing_override_is_refused_as_not_carried_yet() {
-        let refused =
-            resolve(&BETTERLEAKS, &Overrides::default(), &Cancel::new()).expect_err("no override");
-        match refused {
-            Fault::NotImplemented(message) => {
-                assert!(message.contains("RELKIT_BETTERLEAKS"), "{message}");
-            }
-            other => panic!("expected a refusal, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn an_override_that_cannot_run_names_the_executable() {
-        let overrides = Overrides {
-            betterleaks: Some("relkit-no-such-engine-anywhere".into()),
-            lychee: None,
-        };
-        let refused = resolve(&BETTERLEAKS, &overrides, &Cancel::new()).expect_err("missing");
-        let message = refused.to_string();
-        assert!(message.starts_with("could not run "), "{message}");
-        assert!(
-            message.contains("relkit-no-such-engine-anywhere"),
-            "{message}"
-        );
-    }
-
-    #[test]
-    fn a_tilde_is_the_home_directory() {
-        let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-        let Some(home) = std::env::var_os(home) else {
-            return;
-        };
-        assert_eq!(expand_user(Path::new("~")), PathBuf::from(&home));
-        assert_eq!(
-            expand_user(Path::new("~/bin/engine")),
-            PathBuf::from(&home).join("bin/engine")
-        );
-        assert_eq!(
-            expand_user(Path::new("~other/x")),
-            PathBuf::from("~other/x")
-        );
-    }
-}
+mod tests;

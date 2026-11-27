@@ -15,7 +15,7 @@ use serde_json::{Map, Value};
 
 use crate::audit::{Console, Verdict};
 use crate::engines;
-use crate::engines::provision::Overrides;
+use crate::engines::provision::Provisioning;
 use crate::exposure::scan::ExposureScan;
 use crate::fault::Fault;
 use crate::output::{Report, VERSION, dumps};
@@ -281,7 +281,7 @@ fn judge(audit: &Audit, json: bool, report: &mut Report) -> Result<u8, (&'static
         root: &policy.config.root,
         betterleaks_config: &policy.config.exposure.betterleaks_config,
         owner_policy: policy.owner.is_some(),
-        engines: &Overrides::from_env(),
+        engines: &Provisioning::from_env(!audit.no_download),
         console: Console { json },
         cancel: process::interrupts(),
     };

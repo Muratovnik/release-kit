@@ -31,15 +31,6 @@
 "audit-owner-flag-requires-the-guard" = "the owner's guard checks (--owner, --sandbox)"
 "audit-owner-flag-follows-the-sibling-policy" = "the owner's guard checks (--owner, --sandbox)"
 
-# Engine provisioning and the engines' own policies
-"engine-local-archive" = "engine provisioning and the engines' own policies"
-"engine-tampered-archive" = "engine provisioning and the engines' own policies"
-"audit-no-download-without-a-cached-engine-refuses" = "engine provisioning and the engines' own policies"
-"engine-default-rules-find-a-credential" = "engine provisioning and the engines' own policies"
-"audit-project-secret-policy-is-used" = "engine provisioning and the engines' own policies"
-"audit-missing-secret-policy-falls-back-to-the-default" = "engine provisioning and the engines' own policies"
-"audit-broken-local-link" = "engine provisioning and the engines' own policies"
-
 # The push audit
 "push-stdin-judges-only-the-pushed-range" = "the push audit (--push)"
 "push-stdin-private-value" = "the push audit (--push)"

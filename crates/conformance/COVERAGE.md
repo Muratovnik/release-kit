@@ -124,7 +124,7 @@ case that exercises a real engine sets only the other engine's stand-in.
 | overlay kinds | withdrawn | — |
 | Betterleaks findings (engine exit `10`) | port | `engine-stand-in-finding`, `audit-project-secret-policy-is-used`, `engine-default-rules-find-a-credential` |
 | Lychee link findings (engine exit `2`) | port | `audit-broken-local-link` |
-| engine operational failure (`engine_error`, exit `2`) | port | `audit-engine-operational-exit-refuses`, `engine-tampered-archive` |
+| engine operational failure (`engine_error`, exit `2`) | port | `audit-engine-operational-exit-refuses`, `engine-tampered-archive`, `audit-no-download-without-a-cached-engine-refuses` |
 
 ## Scope boundary of the worktree
 
@@ -135,6 +135,7 @@ case that exercises a real engine sets only the other engine's stand-in.
 | symlinks, junctions and reparse points in the worktree | not black-box | portable fixtures cannot make them on every host; the Python scope tests keep them |
 | engine scratch cleanup, `engine_cleanup_unconfirmed` | not black-box | needs an engine that cannot be stopped; the Python engine tests keep it |
 | engine provisioning from a verified local archive | port | `engine-local-archive`, `engine-tampered-archive`, `audit-no-download-without-a-cached-engine-refuses` |
+| engine download from the pinned release address over HTTPS, the proxy from the environment only ([D1](DIFFERENCES.md#d1)) | not black-box | a case cannot reach the release host; the Rust unit tests in `crates/relkit/src/engines/provision/tests.rs` download from a local HTTPS server under a test certificate authority, directly and through a proxy |
 | operator-provisioned engines (`RELKIT_BETTERLEAKS`, `RELKIT_LYCHEE`), only their version checked | port | `engine-stand-in-finding`, `audit-engine-operational-exit-refuses`, and every case run with the stand-ins |
 
 ## Cases of later slices

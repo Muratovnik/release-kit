@@ -13,7 +13,7 @@ use std::time::Instant;
 
 use serde_json::{Map, Value, json};
 
-use crate::engines::provision::{self, Overrides};
+use crate::engines::provision::{self, Provisioning};
 use crate::engines::run::{self, BETTERLEAKS_FINDINGS_EXIT, Context, LYCHEE_FINDINGS_EXIT};
 use crate::engines::snapshot;
 use crate::fault::Fault;
@@ -106,7 +106,8 @@ pub struct Worktree<'a> {
     pub betterleaks_config: &'a str,
     /// Whether an owner policy applies, which the passing line names.
     pub owner_policy: bool,
-    pub engines: &'a Overrides,
+    /// Where the engines come from.
+    pub engines: &'a Provisioning,
     pub console: Console,
     pub cancel: &'a Cancel,
 }
@@ -281,7 +282,9 @@ fn run_engines(
     workspace: &mut Option<Workspace>,
 ) -> Result<(), Fault> {
     let (root, cancel) = (audit.root, audit.cancel);
-    let executables = log.stage("provision", |_| provision::prepare(audit.engines, cancel))?;
+    let executables = log.stage("provision", |_| {
+        provision::prepare(root, audit.engines, cancel)
+    })?;
     let snapshot = log.stage("snapshot", |_| {
         let workspace = workspace.insert(Workspace::create(root, "worktree-", cancel)?);
         let snapshot = workspace.child("source")?;
@@ -359,7 +362,7 @@ mod tests {
     struct Fixture {
         _directory: tempfile::TempDir,
         root: PathBuf,
-        engines: Overrides,
+        engines: Provisioning,
     }
 
     fn fixture(betterleaks_exit: u8, lychee_exit: u8) -> Fixture {
@@ -373,7 +376,10 @@ mod tests {
         std::fs::write(root.join("notes.txt"), "text\n").expect("write");
         let tools = base.join("tools");
         std::fs::create_dir(&tools).expect("tools");
-        let engines = Overrides {
+        // The engines are stand-ins; nothing is downloaded.
+        let mut engines = Provisioning::from_env(false);
+        engines.cache = crate::storage::CacheSettings::default();
+        engines.overrides = provision::Overrides {
             betterleaks: Some(engine(&tools, "betterleaks", "1.8.1", betterleaks_exit).into()),
             lychee: Some(engine(&tools, "lychee", "0.24.2", lychee_exit).into()),
         };
@@ -522,16 +528,21 @@ mod tests {
     }
 
     #[test]
-    fn an_engine_that_cannot_be_provisioned_refuses_as_not_carried_yet() {
+    fn an_engine_that_cannot_be_provisioned_is_an_engine_error() {
         let mut fixture = fixture(0, 0);
-        fixture.engines.lychee = None;
+        fixture.engines.overrides.lychee = None;
         let (verdict, report) = audit(&fixture, &NoRules);
         assert_eq!(verdict, Verdict::Exit(2));
         let found = errors(&report);
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(
-            found[0].starts_with("not_implemented: lychee 0.24.2: "),
+            found[0]
+                .starts_with("engine_error: verified archive for lychee 0.24.2 is not cached at "),
             "{found:?}"
+        );
+        assert_eq!(
+            report.data["engines"],
+            json!({"betterleaks": null, "lychee": null})
         );
     }
 }

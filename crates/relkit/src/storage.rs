@@ -195,6 +195,16 @@ impl CacheSettings {
                 .map(PathBuf::from),
         }
     }
+
+    /// The engine cache of the project at `root`: `RELKIT_CACHE_DIR`, relative to the
+    /// project when not absolute, else the project's `.cache/release-kit`.
+    pub fn cache_root(&self, root: &Path) -> PathBuf {
+        match &self.cache_dir {
+            Some(configured) if configured.is_absolute() => configured.clone(),
+            Some(configured) => root.join(configured),
+            None => root.join(".cache").join("release-kit"),
+        }
+    }
 }
 
 /// `path`, when relkit may write it as part of the engine cache: inside the configured
@@ -209,15 +219,7 @@ pub fn cache_write_path(
 ) -> Result<PathBuf, Fault> {
     let root = checked(root)?;
     let path = checked(path)?;
-    let configured = settings
-        .cache_dir
-        .clone()
-        .unwrap_or_else(|| root.join(".cache").join("release-kit"));
-    let cache = checked(&if configured.is_absolute() {
-        configured
-    } else {
-        root.join(configured)
-    })?;
+    let cache = checked(&settings.cache_root(&root))?;
     if !path.starts_with(&cache) {
         return Err(Fault::failed("write escaped the configured cache"));
     }
@@ -510,6 +512,39 @@ fn is_empty(path: &Path) -> io::Result<bool> {
 /// A new directory below `parent` named `prefix` and eight random characters, readable
 /// by its owner only.
 fn make_unique_directory(parent: &Path, prefix: &str) -> io::Result<PathBuf> {
+    unique(parent, prefix, "", |path| {
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.create(path)
+    })
+    .map(|(path, ())| path)
+}
+
+/// A new file below `parent` named `prefix`, eight random characters and `suffix`,
+/// readable and writable by its owner only, open for writing.
+pub fn make_unique_file(
+    parent: &Path,
+    prefix: &str,
+    suffix: &str,
+) -> io::Result<(PathBuf, std::fs::File)> {
+    unique(parent, prefix, suffix, |path| {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        options.open(path)
+    })
+}
+
+/// Create an entry with `create` under the first unused random name.
+fn unique<T>(
+    parent: &Path,
+    prefix: &str,
+    suffix: &str,
+    mut create: impl FnMut(&Path) -> io::Result<T>,
+) -> io::Result<(PathBuf, T)> {
     const LETTERS: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789_";
     let state = std::collections::hash_map::RandomState::new();
     for attempt in 0u32..100 {
@@ -522,20 +557,17 @@ fn make_unique_directory(parent: &Path, prefix: &str) -> io::Result<PathBuf> {
             name.push(char::from(LETTERS[(value % LETTERS.len() as u64) as usize]));
             value /= LETTERS.len() as u64;
         }
+        name.push_str(suffix);
         let path = parent.join(name);
-        #[cfg_attr(not(unix), allow(unused_mut))]
-        let mut builder = std::fs::DirBuilder::new();
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        match builder.create(&path) {
-            Ok(()) => return Ok(path),
+        match create(&path) {
+            Ok(created) => return Ok((path, created)),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(error),
         }
     }
     Err(io::Error::new(
         io::ErrorKind::AlreadyExists,
-        "no unused temporary directory name",
+        "no unused temporary name",
     ))
 }
 
