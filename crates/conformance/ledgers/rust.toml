@@ -24,3 +24,7 @@
 "audit-private-value-behind-a-byte-order-mark-that-does-not-decode" = "text that is not clean UTF-8"
 "audit-private-value-in-utf8-beside-control-characters-that-look-like-utf16" = "text that is not clean UTF-8"
 "audit-private-value-in-utf8-with-an-invalid-byte" = "text that is not clean UTF-8"
+
+# An owner policy file that is not a regular file, as the reference refuses it now
+"audit-owner-private-values-that-are-a-directory-refuse" = "an owner policy file that is not a regular file"
+"audit-owner-semantic-policy-that-is-a-directory-refuses" = "an owner policy file that is not a regular file"

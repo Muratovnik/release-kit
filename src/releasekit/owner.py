@@ -62,12 +62,12 @@ class OwnerPolicy:
 
     def load(self) -> OwnerRules:
         values: tuple[str, ...] = ()
-        if self.values_path.is_file():
+        if _present(self.values_path, "owner private-value policy is unavailable"):
             values = self._values(require_nonempty=False)
 
         workflows: tuple[str, ...] = ()
         patterns: tuple[rules.PrivatePattern, ...] = ()
-        if self.semantic_path.is_file():
+        if _present(self.semantic_path, "owner semantic policy could not be read"):
             try:
                 raw = tomllib.loads(self.semantic_path.read_text(encoding="utf-8"))
             except (OSError, UnicodeError, tomllib.TOMLDecodeError) as error:
@@ -125,6 +125,19 @@ class OwnerPolicy:
                 "owner policy is empty; add private values or a semantic owner policy"
             )
         return answer
+
+
+def _present(path: Path, refusal: str) -> bool:
+    """Whether a policy file is there to read; one that is not a regular file is refused.
+
+    A missing file contributes nothing, but a directory or a broken symbolic link under
+    the name is a policy that cannot be read, not an empty one.
+    """
+    if path.is_file():
+        return True
+    if os.path.lexists(path):
+        raise OwnerPolicyError(f"{refusal}: {path} (not a regular file)")
+    return False
 
 
 def _configured_private_root(public_root: Path) -> str | None:

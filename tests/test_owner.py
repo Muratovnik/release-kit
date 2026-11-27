@@ -442,6 +442,46 @@ class OwnerPolicyTests(unittest.TestCase):
                 self.assertIn(name, str(raised.exception))
                 self.assertNotIn("Someservice", str(raised.exception))
 
+    def test_a_policy_file_that_is_not_a_regular_file_is_refused_not_read_as_empty(self) -> None:
+        cases = (
+            (owner.PRIVATE_VALUES_FILE, owner.SEMANTIC_POLICY_FILE, "unavailable"),
+            (owner.SEMANTIC_POLICY_FILE, owner.PRIVATE_VALUES_FILE, "could not be read"),
+        )
+        policies = {
+            owner.PRIVATE_VALUES_FILE: "Someservice\n",
+            owner.SEMANTIC_POLICY_FILE: 'version = 1\nowner_workflows = ["Someflow"]\n',
+        }
+        for broken, usable, message in cases:
+            for shape in ("directory", "broken link", "link to a directory"):
+                with self.subTest(broken, shape=shape), tempfile.TemporaryDirectory() as temporary:
+                    parent = Path(temporary)
+                    public = parent / "example"
+                    private = parent / "example-private"
+                    public.mkdir()
+                    private.mkdir()
+                    (private / usable).write_text(policies[usable], encoding="utf-8")
+                    # The usable file alone is a policy that loads.
+                    self.assertFalse(owner.discover(public).load().empty)
+                    if shape == "directory":
+                        (private / broken).mkdir()
+                    else:
+                        target = private / "target"
+                        if shape == "link to a directory":
+                            target.mkdir()
+                        try:
+                            (private / broken).symlink_to(
+                                target, target_is_directory=target.is_dir()
+                            )
+                        except OSError as error:
+                            self.skipTest(f"symbolic links unavailable: {error}")
+
+                    with self.assertRaises(owner.OwnerPolicyError) as raised:
+                        owner.discover(public).load()
+
+                    self.assertIn(message, str(raised.exception))
+                    self.assertIn(broken, str(raised.exception))
+                    self.assertIn("not a regular file", str(raised.exception))
+
 
 class ProtectionTests(unittest.TestCase):
     @staticmethod

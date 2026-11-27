@@ -1,0 +1,38 @@
+description = """
+A semantic owner policy that exists but is a directory, not a regular file, refuses the
+audit with exit 2 and a configuration error naming it, even when the private values
+beside it have values to apply: it is not read as empty."""
+
+# A file below the name makes .publication-owner.toml a directory.
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+".publication-owner.toml/policy.toml" = """
+version = 1
+owner_workflows = ["Someflow"]
+"""
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[run]
+args = ["audit", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 2
+stderr = ["owner semantic policy could not be read", ".publication-owner.toml"]
+json = """
+{"command": ["audit"], "errors": [{"code": "configuration_error"}]}
+"""

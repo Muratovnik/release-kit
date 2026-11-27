@@ -90,6 +90,7 @@ case that exercises a real engine sets only the other engine's stand-in.
 | `.publication-owner.toml` `[[patterns]]` (`personal-data`, `machine-observation`), searched in a file's whole text | port | `audit-owner-workflow-and-patterns`, `audit-configured-owner-pattern-in-file-content`, `audit-owner-pattern-dollar-before-a-final-newline` |
 | invalid pattern refused | port | `audit-invalid-owner-pattern-is-refused` |
 | an owner policy file that is not UTF-8 refused | port | `audit-owner-private-values-not-utf8-refuses`, `audit-owner-semantic-policy-not-utf8-refuses` |
+| an owner policy file that exists but is not a regular file refused | port | `audit-owner-private-values-that-are-a-directory-refuse`, `audit-owner-semantic-policy-that-is-a-directory-refuses`; broken links and links to a directory by the unit tests in `tests/test_owner.py` and `crates/relkit/src/owner/tests.rs` |
 | pattern syntax: look-around, backreferences and `(?a)` refused at load, `$` only at the end of the text ([D2](DIFFERENCES.md#d2)) | port, simplified | `audit-owner-pattern-with-look-around-is-refused`, `audit-owner-pattern-with-ascii-flag-is-refused`, `audit-owner-pattern-dollar-before-a-final-newline`; backreferences, atomic groups and conditionals by the Rust unit tests in `crates/relkit/src/owner/tests.rs` |
 | a provider also declared as an owner workflow is refused | port | `audit-provider-cannot-be-an-owner-workflow` |
 | empty or missing policy is no owner pass | port | `audit-owner-without-policy-refuses` |
