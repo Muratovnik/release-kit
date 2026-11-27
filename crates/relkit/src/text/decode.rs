@@ -75,55 +75,69 @@ fn repetitive(lane: &[u8]) -> bool {
     most as f64 / lane.len() as f64 >= 0.30
 }
 
-/// A file's text as the rules read it (`audit._decode_text`); empty when an encoding its
-/// byte order mark declares does not decode.
-pub fn decode_text(payload: &[u8]) -> String {
+/// Text with at most one invalid UTF-8 sequence per this many bytes is also read with
+/// each sequence replaced. Binary in real repositories (archives, fonts, icons, zip
+/// applications) measures one invalid sequence per 1.3 to 4 bytes.
+const NEARLY_UTF8_BYTES_PER_INVALID: usize = 16;
+
+/// The UTF-8 text with each maximal invalid sequence replaced by U+FFFD, as Python's
+/// `errors="replace"` does, or empty for binary.
+fn nearly_utf8(payload: &[u8]) -> String {
+    let invalid = payload
+        .utf8_chunks()
+        .filter(|chunk| !chunk.invalid().is_empty())
+        .count();
+    let allowed = payload.len().max(NEARLY_UTF8_BYTES_PER_INVALID) / NEARLY_UTF8_BYTES_PER_INVALID;
+    if invalid <= allowed {
+        String::from_utf8_lossy(payload).into_owned()
+    } else {
+        String::new()
+    }
+}
+
+/// The text a byte order mark declares, or `None` without a mark or when its encoding
+/// does not decode.
+fn marked(payload: &[u8]) -> Option<String> {
     if let Some(rest) = payload.strip_prefix(b"\xef\xbb\xbf") {
-        return String::from_utf8(rest.to_vec()).unwrap_or_default();
+        return String::from_utf8(rest.to_vec()).ok();
     }
     if payload.starts_with(b"\xff\xfe\x00\x00") || payload.starts_with(b"\x00\x00\xfe\xff") {
-        let big_endian = payload[0] == 0;
-        return utf32(&payload[4..], big_endian).unwrap_or_default();
+        return utf32(&payload[4..], payload[0] == 0);
     }
     if payload.starts_with(b"\xff\xfe") || payload.starts_with(b"\xfe\xff") {
-        let big_endian = payload[0] == 0xfe;
-        return utf16(&payload[2..], big_endian).unwrap_or_default();
+        return utf16(&payload[2..], payload[0] == 0xfe);
     }
-    let utf8 = std::str::from_utf8(payload).unwrap_or("");
-    if !utf8.is_empty() && !utf8.chars().any(suspicious_control) {
-        return utf8.to_owned();
+    None
+}
+
+/// A file's text as the rules read it (`audit._decode_text`). A byte order mark whose
+/// encoding then fails to decode is read as if it were absent: an input that cannot be
+/// read as declared is never read as empty.
+pub fn decode_text(payload: &[u8]) -> String {
+    if let Some(text) = marked(payload) {
+        return text;
     }
-    let ascii = ascii_runs(payload);
-    let either = |utf8: &str, ascii: String| {
-        if utf8.is_empty() {
-            ascii
-        } else {
-            utf8.to_owned()
-        }
+    // Binary is read as its runs of printable ASCII; text with a few invalid bytes is
+    // also read with them replaced, so its non-ASCII words are not lost.
+    let texts = match std::str::from_utf8(payload) {
+        Ok(utf8) if !utf8.chars().any(suspicious_control) => return utf8.to_owned(),
+        Ok(utf8) => vec![utf8.to_owned()],
+        Err(_) => vec![nearly_utf8(payload), ascii_runs(payload)],
     };
-    if payload.len() < 4 || !payload.len().is_multiple_of(2) {
-        return either(utf8, ascii);
-    }
-    let even: Vec<u8> = payload.iter().step_by(2).copied().collect();
-    let odd: Vec<u8> = payload.iter().skip(1).step_by(2).copied().collect();
-    if !repetitive(&even) && !repetitive(&odd) {
-        return either(utf8, ascii);
-    }
     let mut candidates: Vec<String> = Vec::new();
-    if payload.len().is_multiple_of(4) {
-        candidates.extend(utf32(payload, false));
-        candidates.extend(utf32(payload, true));
+    if payload.len() >= 4 && payload.len().is_multiple_of(2) {
+        let even: Vec<u8> = payload.iter().step_by(2).copied().collect();
+        let odd: Vec<u8> = payload.iter().skip(1).step_by(2).copied().collect();
+        if repetitive(&even) || repetitive(&odd) {
+            if payload.len().is_multiple_of(4) {
+                candidates.extend(utf32(payload, false));
+                candidates.extend(utf32(payload, true));
+            }
+            candidates.extend(utf16(payload, false));
+            candidates.extend(utf16(payload, true));
+        }
     }
-    candidates.extend(utf16(payload, false));
-    candidates.extend(utf16(payload, true));
-    candidates.retain(|candidate| !candidate.is_empty());
-    if !ascii.is_empty() {
-        candidates.push(ascii);
-    }
-    let joined = candidates.join("\n");
-    if joined.is_empty() {
-        utf8.to_owned()
-    } else {
-        joined
-    }
+    candidates.extend(texts);
+    candidates.retain(|text| !text.is_empty());
+    candidates.join("\n")
 }

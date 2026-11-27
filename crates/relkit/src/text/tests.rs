@@ -476,7 +476,7 @@ fn decoded_text_is_pythons() {
         let payload = bytes(&row[0]);
         mismatches.compare(&payload, decode_text(&payload), text(&row[1]));
     }
-    mismatches.assert_none("_decode_text", 340);
+    mismatches.assert_none("_decode_text", 361);
 }
 
 // ----------------------------------------------------------------------------- repr

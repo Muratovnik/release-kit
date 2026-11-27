@@ -190,6 +190,62 @@ fn an_unreadable_policy_file_is_refused_without_quoting_its_contents() {
     assert!(!message.contains("Someservice"), "{message}");
 }
 
+/// A symbolic link at `link` to `target`, which may not exist.
+fn symlink(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).expect("link");
+    #[cfg(windows)]
+    if target.is_dir() {
+        std::os::windows::fs::symlink_dir(target, link).expect("link");
+    } else {
+        std::os::windows::fs::symlink_file(target, link).expect("link");
+    }
+}
+
+#[test]
+fn a_policy_file_that_is_not_a_regular_file_is_refused_not_read_as_empty() {
+    let semantic = "version = 1\nowner_workflows = [\"Someflow\"]\n";
+    for values_broken in [true, false] {
+        for shape in ["directory", "broken link", "link to a directory"] {
+            let (directory, policy) = if values_broken {
+                scratch_policy(None, Some(semantic))
+            } else {
+                scratch_policy(Some(b"Someservice\n"), None)
+            };
+            // The usable file alone is a policy that loads.
+            assert!(policy.load().is_ok(), "{shape}");
+            let (broken, refusal) = if values_broken {
+                (
+                    &policy.values_path,
+                    "owner private-value policy is unavailable: ",
+                )
+            } else {
+                (
+                    &policy.semantic_path,
+                    "owner semantic policy could not be read: ",
+                )
+            };
+            let target = directory.path().join("target");
+            match shape {
+                "directory" => std::fs::create_dir(broken).expect("directory"),
+                "broken link" => symlink(&target, broken),
+                _ => {
+                    std::fs::create_dir(&target).expect("target");
+                    symlink(&target, broken);
+                }
+            }
+            let message = policy.load().expect_err(shape).to_string();
+            assert!(message.starts_with(refusal), "{shape}: {message}");
+            assert!(
+                message.ends_with(" (not a regular file)"),
+                "{shape}: {message}"
+            );
+            let name = broken.file_name().expect("name").to_string_lossy();
+            assert!(message.contains(&*name), "{shape}: {message}");
+        }
+    }
+}
+
 #[test]
 fn missing_files_contribute_nothing_and_a_policy_with_nothing_is_refused() {
     let (_directory, policy) = scratch_policy(None, None);

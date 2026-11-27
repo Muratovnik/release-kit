@@ -158,11 +158,15 @@ impl OwnerPolicy {
         }
     }
 
-    /// Read and check both policy files. A missing file contributes nothing; a policy
-    /// with nothing to apply is refused, as no owner pass may come from it.
+    /// Read and check both policy files. A missing file contributes nothing, one that is
+    /// not a regular file is refused, and a policy with nothing to apply is refused, as
+    /// no owner pass may come from it.
     pub fn load(&self) -> Result<OwnerRules> {
         let mut rules = OwnerRules::default();
-        if self.values_path.is_file() {
+        if present(
+            &self.values_path,
+            "owner private-value policy is unavailable",
+        )? {
             let text = read_text(&self.values_path).map_err(|error| {
                 OwnerPolicyError::new(format!(
                     "owner private-value policy is unavailable: {} ({error})",
@@ -176,7 +180,10 @@ impl OwnerPolicy {
                 .map(str::to_owned)
                 .collect();
         }
-        if self.semantic_path.is_file() {
+        if present(
+            &self.semantic_path,
+            "owner semantic policy could not be read",
+        )? {
             let unreadable = |error: String| {
                 OwnerPolicyError::new(format!(
                     "owner semantic policy could not be read: {} ({error})",
@@ -194,6 +201,21 @@ impl OwnerPolicy {
         }
         Ok(rules)
     }
+}
+
+/// Whether a policy file is there to read. A directory or a broken symbolic link under
+/// the name is a policy that cannot be read, refused with `refusal`, not an empty one.
+fn present(path: &Path, refusal: &str) -> Result<bool> {
+    if path.is_file() {
+        return Ok(true);
+    }
+    if std::fs::symlink_metadata(path).is_ok() {
+        return Err(OwnerPolicyError::new(format!(
+            "{refusal}: {} (not a regular file)",
+            path.display()
+        )));
+    }
+    Ok(false)
 }
 
 /// Read a policy file as text; an unreadable or undecodable file is an error, not an

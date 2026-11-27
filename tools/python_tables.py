@@ -426,6 +426,27 @@ def decode_table() -> list[list[str]]:
         b"line\r\nwith crlf\r\n",
         b"\x01\x00\x02\x00\x03\x00\x04\x00\x05\x00\x06\x00\x07\x00\x08\x00\x09\x00\x0a\x00",
         b"ab\x00\x00ab\x00\x00ab\x00\x00",
+        # A byte order mark whose encoding then fails is read as if it were absent.
+        b"\xef\xbb\xbf" + "Пароль: значение".encode() + b"\xff\n",
+        b"\xef\xbb\xbf\xc0\xaf" * 8,
+        b"\xff\xfeSomeservice value\n",
+        b"\xfe\xffSomeservice value\n",
+        b"\xff\xfe\x00\x00" + b"\x00\x00\x11\x00" + "Someservice".encode("utf-16-le"),
+        b"\xff\xfe\x00\x00\x00\xd8a\x00",
+        # Valid UTF-8 with an escape and a byte lane that suggests UTF-16.
+        b"\x1b[32m" + "владелец: Некийсервис".encode() + b"\x1b[0m.\n",
+        b"\x1b[1m" + "Значение".encode() + b"\x1b[0m\n",
+        b"\x0c" + "ДДДДДДДД".encode(),
+        # UTF-8 with a few invalid bytes, and binary just past the share it allows.
+        "Заметка: Некийсервис".encode() + b"\xff\n",
+        "café ".encode() + b"caf\xe9 " + "naïve".encode(),
+        b"/home/" + "Пользователь".encode() + b"\xc0/notes",
+        b"\xef\xbf\xbd valid replacement and an invalid \xff byte, then some more text",
+        b"a" * 29 + b"\xff\xfe",
+        b"a" * 30 + b"\xff\xfe",
+        b"a" * 14 + b"\xff",
+        b"\x80" + b"a" * 14 + b"\x80",
+        b"\x00a\x00b\x00c\x00d\x00\xff\x00e\x00f\x00g\x00h\x00i\x00j\x00k\x00l\x00m",
     ]
     for _ in range(300):
         length = rng.randint(0, 24)
