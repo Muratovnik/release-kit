@@ -19,9 +19,10 @@
 //! `RELKIT_LYCHEE`), `${zero}` (the null object name), `${rev:SPEC}` and `${short:SPEC}`
 //! (a full and a 12-character object name in the repository). Paths are expanded in the
 //! run section and written back as placeholders in the output; revisions are expanded on
-//! both sides. A fixture's Git directory files (`fixture.git_dir`) expand the path
-//! placeholders and `${sha256:PATH}`, the digest of a repository file, which an installed
-//! guard pins; `guards/` holds the hooks they copy, as the Python reference writes them.
+//! both sides. Fixture values that say so expand both as the fixture is built. A
+//! fixture's Git directory files (`fixture.git_dir`) also expand `${sha256:PATH}`, the
+//! digest of a repository file, which an installed guard pins; `guards/` holds the
+//! hooks they copy, as the Python reference writes them.
 //!
 //! What an implementation is known not to meet is listed in a ledger; see [`ledger`].
 
@@ -193,6 +194,12 @@ pub fn run_case(path: &Path, relkit: &Path, tools: &Tools) -> Result<Verdict, St
             if !text.contains(&line) {
                 differences.push(format!("{stream}: does not contain {line:?}"));
             }
+        }
+    }
+    for line in &case.expect.stderr_absent {
+        let line = matching::expand(line, &mut revisions)?;
+        if stderr.contains(&line) {
+            differences.push(format!("stderr: contains {line:?}"));
         }
     }
     if let Some(wanted) = &case.expect.last_stdout_line {

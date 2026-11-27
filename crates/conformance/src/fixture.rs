@@ -118,13 +118,32 @@ impl Scratch {
         arguments: &[&str],
         stdin: Option<&str>,
     ) -> Result<String, String> {
+        self.git_as(directory, arguments, stdin, None)
+    }
+
+    /// Run Git as `git` does, with `identity` (`Name <email>`) as the author and the
+    /// committer instead of the fixed one.
+    fn git_as(
+        &self,
+        directory: &Path,
+        arguments: &[&str],
+        stdin: Option<&str>,
+        identity: Option<&str>,
+    ) -> Result<String, String> {
+        let (name, email) = match identity {
+            None => ("Example Maintainer", "maintainer@example.invalid"),
+            Some(identity) => identity
+                .strip_suffix('>')
+                .and_then(|rest| rest.split_once(" <"))
+                .ok_or_else(|| format!("author {identity:?} is not `Name <email>`"))?,
+        };
         let mut environment = self.environment.clone();
         environment.extend(
             [
-                ("GIT_AUTHOR_NAME", "Example Maintainer"),
-                ("GIT_AUTHOR_EMAIL", "maintainer@example.invalid"),
-                ("GIT_COMMITTER_NAME", "Example Maintainer"),
-                ("GIT_COMMITTER_EMAIL", "maintainer@example.invalid"),
+                ("GIT_AUTHOR_NAME", name),
+                ("GIT_AUTHOR_EMAIL", email),
+                ("GIT_COMMITTER_NAME", name),
+                ("GIT_COMMITTER_EMAIL", email),
                 ("GIT_AUTHOR_DATE", "1767225600 +0000"),
                 ("GIT_COMMITTER_DATE", "1767225600 +0000"),
             ]
@@ -148,7 +167,7 @@ impl Scratch {
         std::fs::create_dir_all(&self.root).map_err(|error| error.to_string())?;
         self.git(&self.root, &["init", "-q", "-b", branch], None)?;
         for (key, value) in &fixture.config {
-            let value = self.expand_path(value)?;
+            let value = self.expand(value)?;
             self.git(
                 &self.root,
                 &["config", "--local", "--add", key, &value],
@@ -179,16 +198,39 @@ impl Scratch {
             self.seed_engine(name, &seed.version, seed.archives)?;
         }
         for commit in &fixture.commits {
+            match (&commit.branch, &commit.start) {
+                (Some(name), start) => self.switch(name, start.as_deref())?,
+                (None, Some(_)) => return Err("a commit's start needs its branch".into()),
+                (None, None) => {}
+            }
             self.change(&commit.files, &commit.hex, &commit.remove)?;
             self.git(&self.root, &["add", "-A"], None)?;
             self.index_entries(&commit.index, &commit.gitlinks)?;
-            self.commit(&commit.message)?;
+            self.symlinks(&commit.symlinks)?;
+            self.commit(&commit.message, &commit.merge, commit.author.as_deref())?;
             if commit.push {
                 self.git(
                     &self.root,
-                    &["push", "-q", "--no-verify", "origin", branch],
+                    &["push", "-q", "--no-verify", "origin", "HEAD"],
                     None,
                 )?;
+            }
+        }
+        for tag in &fixture.tags {
+            let target = tag.target.as_deref().unwrap_or("HEAD");
+            self.git(
+                &self.root,
+                &["tag", "-a", &tag.name, "-m", &tag.message, target],
+                None,
+            )?;
+        }
+        for (name, value) in &fixture.refs {
+            let name = self.expand(name)?;
+            let value = self.expand(value)?;
+            if value.is_empty() {
+                self.git(&self.root, &["update-ref", "-d", &name], None)?;
+            } else {
+                self.git(&self.root, &["update-ref", &name, &value], None)?;
             }
         }
         let staged = &fixture.staged;
@@ -226,6 +268,59 @@ impl Scratch {
             )?;
         }
         self.change(&worktree.files, &worktree.hex, &worktree.remove)?;
+        if !fixture.git_files.is_empty() {
+            let git_directory = self.git(&self.root, &["rev-parse", "--absolute-git-dir"], None)?;
+            for (relative, text) in &fixture.git_files {
+                write(Path::new(&git_directory), relative, self.expand(text)?)?;
+            }
+        }
+        if let Some(url) = &fixture.remote_url {
+            if !fixture.remote {
+                return Err("remote_url names the URL of origin, which needs remote = true".into());
+            }
+            self.git(&self.root, &["remote", "set-url", "origin", url], None)?;
+        }
+        Ok(())
+    }
+
+    /// Switch to `branch`, creating it at `start`, or at the current commit, when it
+    /// does not exist yet.
+    fn switch(&self, branch: &str, start: Option<&str>) -> Result<(), String> {
+        let reference = format!("refs/heads/{branch}");
+        let exists = self
+            .git(
+                &self.root,
+                &["rev-parse", "--verify", "-q", &reference],
+                None,
+            )
+            .is_ok();
+        let arguments: Vec<&str> = match (exists, start) {
+            (true, Some(_)) => {
+                return Err(format!(
+                    "branch {branch} exists already, so a start for it would not apply"
+                ));
+            }
+            (true, None) => vec!["switch", "-q", branch],
+            (false, start) => ["switch", "-q", "-c", branch]
+                .into_iter()
+                .chain(start)
+                .collect(),
+        };
+        self.git(&self.root, &arguments, None)?;
+        Ok(())
+    }
+
+    /// Add symbolic links to the index alone, by path, each a blob holding its target.
+    fn symlinks(&self, links: &BTreeMap<String, String>) -> Result<(), String> {
+        for (relative, target) in links {
+            let object = self.git(&self.root, &["hash-object", "-w", "--stdin"], Some(target))?;
+            let entry = format!("120000,{object},{relative}");
+            self.git(
+                &self.root,
+                &["update-index", "--add", "--cacheinfo", &entry],
+                None,
+            )?;
+        }
         Ok(())
     }
 
@@ -276,10 +371,15 @@ impl Scratch {
                     .map_err(|error| format!("cannot hash {}: {error}", path.display()))?;
                 Ok(Some(sha256::hex_digest(&bytes)))
             }
-            _ => self
-                .expand_path(&format!("${{{name}}}"))
-                .map(Some)
-                .map_err(|_| format!("unknown placeholder ${{{name}}} in a Git directory file")),
+            _ => {
+                let placeholder = match argument {
+                    Some(argument) => format!("${{{name}:{argument}}}"),
+                    None => format!("${{{name}}}"),
+                };
+                self.expand(&placeholder)
+                    .map(Some)
+                    .map_err(|error| format!("{placeholder} in a Git directory file: {error}"))
+            }
         };
         matching::expand(&text, &mut resolve).map(String::into_bytes)
     }
@@ -307,42 +407,62 @@ impl Scratch {
         Ok(())
     }
 
-    /// Expand the path placeholders of a fixture value; any other is refused.
-    fn expand_path(&self, value: &str) -> Result<String, String> {
+    /// Expand the path and revision placeholders of a fixture value (`${rev:SPEC}`,
+    /// `${short:SPEC}`, `${zero}`); any other is refused. A revision names what the
+    /// fixture has built when the value is used.
+    fn expand(&self, value: &str) -> Result<String, String> {
         let paths: [(&str, &Path); 4] = [
             ("scratch", &self.base),
             ("root", &self.root),
             ("private", &self.private),
             ("home", &self.home),
         ];
-        let mut resolve = |name: &str, argument: Option<&str>| match paths
-            .iter()
-            .find(|(known, _)| argument.is_none() && *known == name)
-        {
-            Some((_, path)) => Ok(Some(path.to_string_lossy().into_owned())),
-            None => Err(format!(
-                "unknown placeholder ${{{name}}} in a fixture value"
-            )),
+        let mut resolve = |name: &str, argument: Option<&str>| match (name, argument) {
+            ("zero", None) => Ok(Some("0".repeat(40))),
+            ("rev" | "short", Some(spec)) => {
+                let full = self.git(&self.root, &["rev-parse", "--verify", spec], None)?;
+                Ok(Some(if name == "short" {
+                    full[..12].to_owned()
+                } else {
+                    full
+                }))
+            }
+            _ => match paths
+                .iter()
+                .find(|(known, _)| argument.is_none() && *known == name)
+            {
+                Some((_, path)) => Ok(Some(path.to_string_lossy().into_owned())),
+                None => Err(format!(
+                    "unknown placeholder ${{{name}}} in a fixture value"
+                )),
+            },
         };
         matching::expand(value, &mut resolve)
     }
 
-    /// Commit the staged index with plumbing, which runs no hook at all.
-    fn commit(&self, message: &str) -> Result<(), String> {
+    /// Commit the staged index with plumbing, which runs no hook at all, on top of
+    /// `HEAD` and the `merge` parents, as `author` when given.
+    fn commit(&self, message: &str, merge: &[String], author: Option<&str>) -> Result<(), String> {
         let tree = self.git(&self.root, &["write-tree"], None)?;
-        let parent = self
+        let mut parents: Vec<String> = self
             .git(&self.root, &["rev-parse", "--verify", "-q", "HEAD"], None)
-            .ok();
+            .ok()
+            .into_iter()
+            .collect();
+        for spec in merge {
+            let commit = format!("{spec}^{{commit}}");
+            parents.push(self.git(&self.root, &["rev-parse", "--verify", &commit], None)?);
+        }
         let mut arguments = vec!["commit-tree", tree.as_str()];
-        if let Some(parent) = parent.as_deref() {
-            arguments.extend(["-p", parent]);
+        for parent in &parents {
+            arguments.extend(["-p", parent.as_str()]);
         }
         let message = if message.ends_with('\n') {
             message.to_owned()
         } else {
             format!("{message}\n")
         };
-        let commit = self.git(&self.root, &arguments, Some(&message))?;
+        let commit = self.git_as(&self.root, &arguments, Some(&message), author)?;
         self.git(&self.root, &["update-ref", "HEAD", &commit], None)?;
         Ok(())
     }

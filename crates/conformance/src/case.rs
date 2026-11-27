@@ -62,6 +62,24 @@ pub struct Fixture {
     /// by Git-directory-relative path, such as `hooks/pre-push`.
     #[serde(default)]
     pub git_dir: BTreeMap<String, GitFile>,
+    /// Annotated tags made after the commits.
+    #[serde(default)]
+    pub tags: Vec<Tag>,
+    /// Refs set after the commits and tags, each `[name, object]` in order with
+    /// `git update-ref`: such as a fetched branch under `refs/remotes/origin/`, a
+    /// lightweight tag or a replace ref; an empty object deletes the ref. Revision and
+    /// path placeholders are expanded in both when the ref is set.
+    #[serde(default)]
+    pub refs: Vec<(String, String)>,
+    /// Files written below the repository's Git directory after everything else, by
+    /// path relative to it: such as `shallow` or `info/grafts`. Revision and path
+    /// placeholders are expanded in the text.
+    #[serde(default)]
+    pub git_files: BTreeMap<String, String>,
+    /// The URL `origin` is named by once the fixture is built, as a hosted remote is
+    /// named: what the pushes left under `refs/remotes/origin/` stays, and nothing the
+    /// command does can reach it. Needs `remote`.
+    pub remote_url: Option<String>,
 }
 
 /// One file of [`Fixture::git_dir`]: exactly one of `text`, `guard` and `hex`.
@@ -81,6 +99,16 @@ pub struct GitFile {
     /// Mode 0755 where files have a mode; Windows has no executable bit to set.
     #[serde(default)]
     pub executable: bool,
+}
+
+/// An annotated tag.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tag {
+    pub name: String,
+    pub message: String,
+    /// The object tagged, by revision; `HEAD` when absent.
+    pub target: Option<String>,
 }
 
 /// Uncommitted changes to the worktree: written, written as bytes, or removed.
@@ -162,7 +190,22 @@ pub struct Commit {
     /// worktree: for a name the file system may refuse.
     #[serde(default)]
     pub index: BTreeMap<String, String>,
-    /// Push the branch to `origin` after this commit.
+    /// Symbolic links committed through the index alone (mode 120000), path to target,
+    /// so no file system has to make one.
+    #[serde(default)]
+    pub symlinks: BTreeMap<String, String>,
+    /// The branch this commit is made on, switched to first; one that does not exist
+    /// yet starts at `start`, else at the current commit. Later commits stay on it.
+    pub branch: Option<String>,
+    /// Where a new `branch` starts, by revision.
+    pub start: Option<String>,
+    /// Further parents by revision, making this commit a merge of them. Its tree is
+    /// still the index, so the case writes what the merge brings.
+    #[serde(default)]
+    pub merge: Vec<String>,
+    /// `Name <email>` of the author and committer, instead of the fixture's identity.
+    pub author: Option<String>,
+    /// Push the current branch to `origin` after this commit.
     #[serde(default)]
     pub push: bool,
 }
@@ -192,6 +235,9 @@ pub struct Expect {
     /// Text each of which must occur in the normalised standard error.
     #[serde(default)]
     pub stderr: Vec<String>,
+    /// Text none of which may occur in the normalised standard error.
+    #[serde(default)]
+    pub stderr_absent: Vec<String>,
     /// A JSON pattern standard output must match; see `matching::json`.
     pub json: Option<String>,
 }
