@@ -111,7 +111,8 @@ changelog profiles `legacy` and `vue-like` (the former name of
 audit exits 2 and the error names the key or the profile
 (`audit-withdrawn-policy-key-refuses`). The reference reads them. Without a `profile`
 the Rust implementation declares no changelog profile, where the reference assumes
-`legacy`; the audit does not use the profile.
+`legacy`; the audit does not use the profile, and `notes` reads the entry by the
+`strict` rules ([dx-notes-1](#dx-notes-1)).
 
 The behaviour the defaults of the withdrawn `[exposure]` switches gave stays: both
 engines run, untracked files that are not ignored are judged, and archives are
@@ -220,3 +221,20 @@ passing and keeps one damaged file from hiding the rest of a tree's findings, as
 member that cannot be read ([D9](#d9)).
 
 Made under the maintainer's direction of 2026-11-26 to improve the tool for its purpose.
+
+## <a id="dx-notes-1"></a>dx-notes-1. Notes without a changelog profile
+
+**What differs.** When `relkit.toml` declares no `[changelog] profile`, `notes` in the
+Rust implementation reads the entry as the `strict` profile does, with or without
+`--strict`: a heading may be bracketed or not, headings inside code and comments are not
+entries, the entry keeps its leading text as written, and an empty or duplicate entry is
+refused (`notes-without-a-profile-reads-the-entry-as-strict`: a duplicate entry, which
+the reference prints and exits 0 on). Without `--strict` the reference reads the entry
+by the rules of the withdrawn `legacy` profile: only a bracketed heading, the first of
+duplicate entries, the entry trimmed at both ends. With `--strict` both implementations
+agree, as the three `notes-strict-flag-without-a-profile-*` cases hold.
+
+**Why.** Release preparation already reads such a changelog by the strict rules, so
+`notes` and a release agree on what an entry is.
+
+Approved by the maintainer on 2026-11-27.

@@ -315,9 +315,10 @@ or `[release] remote` for the history audit, the pushed-to remote for a push.
 checked against the `[changelog] profile`; it never regenerates it. Its standard output
 is that entry, so a case states it whole with `expect.stdout_exact`, and states the files
 `--output` leaves with `[expect.files]` and `expect.files_absent`. The profiles a
-consumer can select are `strict` and `conventional-changelog`; without a profile only
-`--strict` is specified, because the reference's default there, `legacy`, is withdrawn
-([D6](DIFFERENCES.md#d6)).
+consumer can select are `strict` and `conventional-changelog`; without a profile an
+entry is read by the `strict` rules, as a release reads it, because the reference's
+default there, `legacy`, is withdrawn ([D6](DIFFERENCES.md#d6),
+[dx-notes-1](DIFFERENCES.md#dx-notes-1)).
 
 | Behaviour | Status | Cases |
 | --- | --- | --- |
@@ -325,8 +326,8 @@ consumer can select are `strict` and `conventional-changelog`; without a profile
 | standard output is the entry alone and the summary goes to standard error; on failure standard output stays empty | port | `notes-prints-the-entry-byte-for-byte-and-reports-on-stderr`, `notes-missing-version-fails-with-empty-stdout`, `notes-changelog-that-is-not-utf8-refuses` |
 | `--output`: the same bytes in the file, relative to the root, the summary on standard output; a changelog's CRLF and hard breaks kept | port | `notes-output-writes-the-entry-and-reports-on-stdout`, `notes-crlf-and-markdown-hard-breaks-are-kept-in-the-export` |
 | `--output` refused, exit 2, when it would replace the changelog or `relkit.toml`, or its directory is missing; the file left as it was | port | `notes-output-may-not-replace-the-changelog`, `notes-output-may-not-replace-the-policy`, `notes-output-into-a-missing-directory-refuses` |
-| `--output` naming a hard link to the changelog refused | not black-box | the fixture cannot make a hard link; `test_output_must_not_replace_source_policy_or_a_hardlink_to_source` in `tests/test_notes.py` keeps it |
-| a failed replacement keeps the previous file and leaves no temporary file | not black-box | needs a replacement that fails; `test_output_errors_preserve_existing_notes_and_remove_temporary_file` in `tests/test_notes.py` keeps it |
+| `--output` naming a hard link to the changelog refused | not black-box | the fixture cannot make a hard link; `test_output_must_not_replace_source_policy_or_a_hardlink_to_source` in `tests/test_notes.py` keeps it, and `an_output_naming_the_changelog_or_the_policy_is_refused_by_any_name` in `crates/relkit/src/notes/tests.rs` |
+| a failed replacement keeps the previous file and leaves no temporary file | not black-box | needs a replacement that fails; `test_output_errors_preserve_existing_notes_and_remove_temporary_file` in `tests/test_notes.py` keeps it, and `a_failed_replacement_keeps_what_was_there_and_leaves_no_temporary_file` in `crates/relkit/src/notes/tests.rs` |
 | `--json`: `data.version`, `data.notes`, `data.output`; the summary on standard error | port | `notes-json-carries-the-entry-in-data`, `notes-json-output-names-the-written-file` |
 | `--changelog` | port | `notes-changelog-flag-reads-another-file` |
 | `--root`: the policy, the changelog and a relative `--output` there; no Git repository needed | port | `notes-root-names-the-policy-changelog-and-output-without-git` |
@@ -341,7 +342,8 @@ consumer can select are `strict` and `conventional-changelog`; without a profile
 | `conventional-changelog` first release: a releases/tag link only for `first_version` | port | `notes-first-release-needs-the-declared-first-version`, `notes-declared-first-version-takes-a-release-link` |
 | `conventional-changelog` sections: the closed set, editorial `Highlights` and `BREAKING CHANGES`, a visible commit link naming its own commit on each change's top-level line | port | `notes-curated-entry-keeps-highlights-details-and-breaking-explanation`, `notes-unsupported-section-is-refused`, `notes-commit-link-on-a-continuation-line-is-refused`, `notes-commit-link-in-a-comment-does-not-count`, `notes-commit-link-in-a-code-span-does-not-count`, `notes-commit-link-must-name-its-own-commit` |
 | `--strict` does not weaken `conventional-changelog`; without a profile it applies the strict checks | port | `notes-strict-flag-cannot-weaken-the-conventional-profile`, `notes-strict-flag-without-a-profile-refuses-an-empty-entry`, `notes-strict-flag-without-a-profile-refuses-a-duplicate-entry`, `notes-strict-flag-without-a-profile-keeps-hand-written-prose` |
-| `notes` without a profile and without `--strict` (`legacy`), `[changelog] section_aliases` | withdrawn | — ([D6](DIFFERENCES.md#d6)) |
+| `notes` without a profile and without `--strict`: the `strict` rules, not the reference's `legacy` | port, simplified | `notes-without-a-profile-reads-the-entry-as-strict` ([dx-notes-1](DIFFERENCES.md#dx-notes-1)) |
+| `[changelog] section_aliases` | withdrawn | — ([D6](DIFFERENCES.md#d6)) |
 | `--draft`, `--from-tag`, `--write` | later slice (`notes --draft`) | — |
 
 ## Next release number (`release next`)

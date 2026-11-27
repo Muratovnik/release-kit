@@ -1,0 +1,25 @@
+description = """
+With no changelog profile configured and without --strict, notes reads the entry by the
+strict rules, as a release does: two entries for one version are refused at the second
+heading, with exit 1 and nothing on standard output."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"CHANGELOG.md" = """
+## [1.2.0]
+One.
+## [1.2.0]
+Two.
+"""
+
+[run]
+args = ["notes", "v1.2.0"]
+
+[expect]
+exit = 1
+stdout_exact = ""
+stderr = [
+  "relkit notes: ${root}/CHANGELOG.md:3: duplicate entry for 1.2.0",
+  "relkit notes: fail (exit 1, ",
+]

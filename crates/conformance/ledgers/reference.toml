@@ -13,3 +13,4 @@
 "audit-owner-previous-guard-template-is-withdrawn" = "DIFFERENCES.md#d7"
 "audit-owner-guard-not-utf8-is-drifted" = "DIFFERENCES.md#d8"
 "audit-archive-with-a-corrupt-member-is-archive-limit" = "DIFFERENCES.md#d9"
+"notes-without-a-profile-reads-the-entry-as-strict" = "DIFFERENCES.md#dx-notes-1"
