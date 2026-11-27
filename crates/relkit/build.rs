@@ -7,7 +7,11 @@
 use std::path::Path;
 
 fn main() {
-    let declared = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/releasekit/__init__.py");
+    // Read when the script runs, not baked in when it compiles: Cargo reuses a compiled
+    // build script for the same package in another checkout that shares the target
+    // directory, and a baked-in path would name the first checkout.
+    let manifest = std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo sets CARGO_MANIFEST_DIR");
+    let declared = Path::new(&manifest).join("../../src/releasekit/__init__.py");
     println!("cargo::rerun-if-changed={}", declared.display());
     let text = std::fs::read_to_string(&declared)
         .unwrap_or_else(|error| panic!("cannot read {}: {error}", declared.display()));
