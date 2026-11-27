@@ -702,4 +702,21 @@ mod tests {
         assert_eq!(summary_status(2), "refused");
         assert_eq!(summary_status(5), "error");
     }
+
+    #[test]
+    fn an_interrupted_audit_exits_3_under_json_and_130_otherwise() {
+        for (json, code) in [(true, 3), (false, 130)] {
+            let mut report = Report::default();
+            assert_eq!(exit_code(Verdict::Interrupted, json, &mut report), code);
+            assert_eq!(report.errors.len(), 1, "{json}");
+            assert_eq!(report.errors[0]["code"], "interrupted");
+            assert_eq!(
+                report.errors[0]["message"],
+                "Command interrupted; inspect state before retrying"
+            );
+        }
+        let mut report = Report::default();
+        assert_eq!(exit_code(Verdict::Exit(1), false, &mut report), 1);
+        assert!(report.errors.is_empty());
+    }
 }

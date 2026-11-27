@@ -19,7 +19,10 @@ engine download fails, and the error suggests setting `HTTPS_PROXY`.
 **Why.** The environment variables are the proxy setting every platform shares; the
 registry lookup is Windows-only behaviour of Python's standard library. Only the engine
 download is affected, and an operator can also provision the engines without a download
-(`RELKIT_CACHE_DIR`, `RELKIT_BETTERLEAKS`, `RELKIT_LYCHEE`).
+(`RELKIT_CACHE_DIR`, `RELKIT_BETTERLEAKS`, `RELKIT_LYCHEE`). The tests
+`the_download_goes_through_the_proxy`, `a_proxy_that_cannot_be_reached_is_named_with_the_setting_to_check`
+and `a_host_the_operating_system_does_not_trust_is_refused` in
+`crates/relkit/src/engines/provision/tests.rs` hold the proxy path and the advice.
 
 Approved by the maintainer on 2026-11-26.
 
@@ -64,7 +67,9 @@ audit only compiles that expression; a release compares the version it finds wit
 requested one, so a difference stops the release with a version error.
 
 **Why.** These are the classes of the expression engine chosen in [D2](#d2); matching
-Python's would mean a second definition of each class beside the engine's own.
+Python's would mean a second definition of each class beside the engine's own. The test
+`owner_pattern_classes_are_the_regex_crates` in `crates/relkit/src/owner/tests.rs` holds
+each difference listed here.
 
 Approved by the maintainer on 2026-11-26.
 
@@ -76,7 +81,9 @@ from ICU4X data, Unicode 18.0. The classes of owner patterns and of
 characters added in Unicode 17.0 and 18.0.
 
 **Why.** Each library carries its own Unicode tables, and the Rust implementation uses
-them as shipped.
+them as shipped. The tests `unicode_mappings_of_every_assigned_character_are_pythons` and
+`unicode_functions_of_whole_strings_are_pythons` in `crates/relkit/src/text/tests.rs`
+hold NFKC and case folding to Python 3.15.2 for every character Unicode 17.0 assigns.
 
 Approved by the maintainer on 2026-11-26.
 
@@ -183,8 +190,12 @@ no output, and the workspace with its copy of the tracked tree stays behind.
 `docs/cli-json.md`) should not depend on which console event stopped it; text mode ends
 with the conventional 130 and the summary line every command prints; and a stopped
 audit should not leave a copy of the repository's files behind it. A black-box case
-cannot send a console event, so no case pins this; the acceptance run that compared both
-implementations under each event on Windows and Linux is the evidence.
+cannot send a console event, so no case pins this. The tests
+`an_interrupted_audit_exits_3_under_json_and_130_otherwise` in `crates/relkit/src/cli.rs`
+and `a_requested_stop_ends_the_scan_as_interrupted` in
+`crates/relkit/src/exposure/scan/tests.rs` hold the exit codes and the stop; the
+acceptance run that compared both implementations under each event on Windows and Linux
+is the evidence for the console events and the workspace.
 
 Made under the maintainer's direction of 2026-11-26 to improve the tool for its purpose.
 

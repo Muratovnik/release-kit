@@ -73,6 +73,34 @@ fn the_semantic_policy_loads_workflows_and_compiled_patterns() {
     assert_eq!(rules.patterns[1].expression, "(?i)desktop-\\w+");
 }
 
+/// An owner pattern's classes are the `regex` crate's, not Python's: each assertion is
+/// one of the differences `crates/conformance/DIFFERENCES.md` lists for them.
+#[test]
+fn owner_pattern_classes_are_the_regex_crates() {
+    let (_directory, policy) = scratch_policy(
+        None,
+        Some(
+            "version = 1\n\
+             [[patterns]]\nname = 'word'\nkind = 'personal-data'\nexpression = '\\w'\n\
+             [[patterns]]\nname = 'space'\nkind = 'personal-data'\nexpression = '\\s'\n\
+             [[patterns]]\nname = 'letter'\nkind = 'personal-data'\nexpression = '(?i)[a-z]'\n",
+        ),
+    );
+    let rules = policy.load().expect("valid");
+    let [word, space, letter] = &rules.patterns[..] else {
+        panic!("three patterns");
+    };
+    // Python's \w takes the other numbers and leaves the combining marks out.
+    assert!(!word.regex.is_match("\u{b2}") && !word.regex.is_match("\u{bd}"));
+    assert!(word.regex.is_match("\u{301}") && word.regex.is_match("a"));
+    // Python's \s takes U+001C to U+001F.
+    assert!(!space.regex.is_match("\u{1c}") && !space.regex.is_match("\u{1f}"));
+    assert!(space.regex.is_match(" "));
+    // Python's (?i)[a-z] takes the dotted capital and the dotless small i.
+    assert!(!letter.regex.is_match("\u{130}") && !letter.regex.is_match("\u{131}"));
+    assert!(letter.regex.is_match("K"));
+}
+
 #[test]
 fn an_owner_pattern_the_syntax_lacks_is_refused_by_name_without_its_expression() {
     let cases = [
