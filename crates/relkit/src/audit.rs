@@ -108,6 +108,8 @@ pub struct Worktree<'a> {
     pub owner_policy: bool,
     /// Whether the findings the baseline accepts fail too (`--strict`).
     pub strict: bool,
+    /// What the owner's guard checks found, joined after the scan.
+    pub guards: crate::guard::Checked,
     /// Where the engines come from.
     pub engines: &'a Provisioning,
     pub console: Console,
@@ -215,6 +217,9 @@ fn run_logged(
     };
     report.data.insert("exposure".into(), policy.exposure);
     let mut failures = policy.failures;
+    audit
+        .guards
+        .join(&mut failures, report, |line| audit.console.say(line));
     if audit.strict {
         failures.extend(policy.baselined.iter().cloned());
     }
@@ -423,6 +428,7 @@ mod tests {
             betterleaks_config: ".betterleaks.toml",
             owner_policy: false,
             strict,
+            guards: crate::guard::Checked::default(),
             engines: &fixture.engines,
             console: Console { json: true },
             cancel: &cancel,

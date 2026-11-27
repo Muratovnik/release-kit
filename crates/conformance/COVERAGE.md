@@ -33,8 +33,8 @@ appear only where a worktree case also touches them.
 | summary line `relkit audit: <status> (exit N, X.Xs)`, the last line of stdout after the engines' output | port | `audit-summary-and-stage-lines-without-json`, `audit-findings-in-text-output`, `audit-summary-is-the-last-line-after-the-engines-output` |
 | stage lines and the elapsed-time report; `data.timing` | port | `audit-summary-and-stage-lines-without-json`, `audit-timing-in-json`, `audit-engine-operational-exit-refuses` |
 | `--root` | port | `audit-root-flag-names-the-repository` |
-| `--owner` | port | `audit-owner-flag-requires-the-guard`, `audit-owner-flag-follows-the-sibling-policy`, `audit-owner-without-policy-refuses` |
-| `--sandbox` | port, simplified | `audit-owner-flag-follows-the-sibling-policy` |
+| `--owner` | port | `audit-owner-flag-requires-the-guard`, `audit-owner-flag-follows-the-sibling-policy`, `audit-owner-without-policy-refuses`, `audit-owner-intact-guard-passes` |
+| `--sandbox` (no guard checked, `data.sandbox`, `guards_not_checked`) | port, simplified | `audit-owner-flag-follows-the-sibling-policy`; that it checks no guard, by the Rust unit tests in `crates/relkit/src/guard/tests.rs` |
 | `--strict` | port, simplified | `audit-strict-fails-on-a-remaining-baseline` |
 | `--no-download` | port | `engine-local-archive`, `engine-tampered-archive`, `audit-no-download-without-a-cached-engine-refuses` |
 | `--require-overlay` | withdrawn | — (overlay is withdrawn) |
@@ -97,7 +97,12 @@ case that exercises a real engine sets only the other engine's stand-in.
 | sibling `<checkout>-private` only with `--owner` | port | `audit-unconfigured-sibling-is-ignored`, `audit-owner-flag-follows-the-sibling-policy` |
 | owner-policy filenames private in any public tree | port | `audit-owner-policy-files-cannot-be-excluded-or-baselined` |
 | `install.conf.yaml` overlay manifest | withdrawn | — |
-| owner pre-push guard required by `--owner`; commit guard as a warning | port | `audit-owner-flag-requires-the-guard` |
+| owner pre-push guard required by `--owner`: installed, intact, executable and reached by Git | port | `audit-owner-flag-requires-the-guard`, `audit-owner-intact-guard-passes`, `audit-owner-guard-without-the-projection-cannot-be-verified`; an intact guard with other line endings or its pins in another order, and one that is not executable, by the Rust unit tests in `crates/relkit/src/guard/tests.rs` |
+| pre-push guard drift: each changed guarded input named with its pinned and current digest | port | `audit-owner-guard-names-each-changed-input`; the release workflow as a guarded input by the Rust unit tests |
+| pre-push guard templates older than the one `protect install` writes ([D7](DIFFERENCES.md#d7)) | withdrawn | `audit-owner-previous-guard-template-is-withdrawn` |
+| a hook that is not UTF-8 ([D8](DIFFERENCES.md#d8)) | port, simplified | `audit-owner-guard-not-utf8-is-drifted`; a dispatcher by the Rust unit tests |
+| `core.hooksPath` dispatchers with the `git-common-dir-hook-dispatcher` marker | port | `audit-owner-dispatcher-that-does-not-reach-the-guard-fails`, `audit-owner-compatible-dispatcher-reaches-the-guard` |
+| commit guard as a `commit_guard` warning: missing, drifted, without its projection copy, a copy older than 0.34.0, an own hook without `audit --commit` | port | `audit-owner-flag-requires-the-guard`, `audit-owner-drifted-commit-guard-is-a-warning`, `audit-owner-commit-guard-without-its-copy-is-a-warning`, `audit-owner-commit-guard-copy-too-old-is-a-warning`; an own hook by the Rust unit tests |
 
 ## Finding kinds
 

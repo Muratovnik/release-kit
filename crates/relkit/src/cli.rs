@@ -19,6 +19,7 @@ use crate::engines::provision::Provisioning;
 use crate::exposure::commit::{self, CommitAudit};
 use crate::exposure::scan::ExposureScan;
 use crate::fault::Fault;
+use crate::guard;
 use crate::output::{Report, VERSION, dumps};
 use crate::owner;
 use crate::process;
@@ -281,11 +282,14 @@ fn judge(audit: &Audit, json: bool, report: &mut Report) -> Result<u8, (&'static
     if let Some(refused) = refusal(audit) {
         return Err(refused);
     }
+    let root = &policy.config.root;
     let worktree = crate::audit::Worktree {
-        root: &policy.config.root,
+        root,
         betterleaks_config: &policy.config.exposure.betterleaks_config,
         owner_policy: policy.owner.is_some(),
         strict: audit.strict,
+        // The owner's guards are this workstation's set-up, which only --owner asks about.
+        guards: guard::check(root, &policy.config, audit.owner, audit.sandbox),
         engines: &Provisioning::from_env(!audit.no_download),
         console: Console { json },
         cancel: process::interrupts(),
@@ -374,8 +378,6 @@ fn refusal(audit: &Audit) -> Option<(&'static str, String)> {
         (audit.push, "--push", "the push audit"),
         (!audit.remote.is_empty(), "--remote", "the push audit"),
         (audit.history, "--history", "the history audit"),
-        (audit.owner, "--owner", "the owner audit"),
-        (audit.sandbox, "--sandbox", "the owner audit"),
     ];
     let (_, flag, mode) = modes.iter().find(|(given, _, _)| *given)?;
     Some((
@@ -508,8 +510,6 @@ mod tests {
             ("--push", None, "the push audit"),
             ("--remote", Some("origin"), "the push audit"),
             ("--history", None, "the history audit"),
-            ("--owner", None, "the owner audit"),
-            ("--sandbox", None, "the owner audit"),
         ] {
             let arguments: Vec<&str> = std::iter::once(flag).chain(value).collect();
             let (code, message) = refusal(&audit(&arguments)).expect("refused");
@@ -522,10 +522,11 @@ mod tests {
         let (code, message) = refusal(&audit(&["--require-overlay", "--staged"])).expect("refused");
         assert_eq!(code, "invalid_arguments");
         assert!(message.contains("withdrawn"), "{message}");
-        // The worktree audit runs, and --no-download only governs provisioning.
-        assert_eq!(refusal(&audit(&[])), None);
-        assert_eq!(refusal(&audit(&["--no-download"])), None);
-        assert_eq!(refusal(&audit(&["--strict"])), None);
+        // The worktree audit runs, --no-download only governs provisioning, and the
+        // baseline check, the owner audit and its sandbox run in the worktree.
+        for arguments in [&[][..], &["--no-download"], &["--strict"], &["--owner", "--sandbox"]] {
+            assert_eq!(refusal(&audit(arguments)), None, "{arguments:?}");
+        }
     }
 
     #[test]
