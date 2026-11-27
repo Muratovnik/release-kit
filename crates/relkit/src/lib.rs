@@ -5,6 +5,7 @@
 
 pub mod audit;
 pub mod binary_cache;
+pub mod changelog;
 pub mod cli;
 pub mod config;
 pub mod engines;
@@ -13,6 +14,7 @@ pub mod fault;
 pub mod git;
 pub mod guard;
 pub mod inventory;
+pub mod notes;
 pub mod output;
 pub mod owner;
 pub mod pin;

@@ -45,9 +45,23 @@ pub struct Report {
 impl Report {
     /// Record an error by its stable code and a message for a person.
     pub fn error(&mut self, code: &str, message: impl Into<String>) {
+        self.error_at(code, message, []);
+    }
+
+    /// Record an error with the fields that locate it, such as `path` and `line`, after
+    /// its code and message.
+    pub fn error_at<'a>(
+        &mut self,
+        code: &str,
+        message: impl Into<String>,
+        location: impl IntoIterator<Item = (&'a str, Value)>,
+    ) {
         let mut error = Map::new();
         error.insert("code".into(), code.into());
         error.insert("message".into(), message.into().into());
+        for (name, value) in location {
+            error.insert(name.into(), value);
+        }
         self.errors.push(Value::Object(error));
     }
 

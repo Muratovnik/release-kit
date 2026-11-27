@@ -24,6 +24,7 @@ use crate::exposure::scan::ExposureScan;
 use crate::fault::Fault;
 use crate::guard;
 use crate::inventory::Scope;
+use crate::notes;
 use crate::output::{Report, VERSION, dumps};
 use crate::owner;
 use crate::process;
@@ -52,6 +53,8 @@ struct Invocation {
 enum Command {
     /// Run the complete publication gate: policy, secrets, links, history.
     Audit(Audit),
+    /// Print the changelog entry for a version, for use as release notes.
+    Notes(Notes),
 }
 
 /// The arguments of `relkit audit`, every one the reference accepts.
@@ -103,6 +106,35 @@ struct Audit {
     no_download: bool,
 }
 
+/// The arguments of `relkit notes`: the reference's, without the drafting flags.
+#[derive(Debug, Args)]
+#[command(args_override_self = true)]
+struct Notes {
+    /// Version or tag, with or without a leading v
+    version: String,
+    /// Repository policy and base for relative paths
+    #[arg(long, default_value = ".")]
+    root: PathBuf,
+    #[arg(long, default_value = "CHANGELOG.md")]
+    changelog: PathBuf,
+    /// Write to this file instead of standard output
+    #[arg(long)]
+    output: Option<PathBuf>,
+    /// Accepted for compatibility: an entry is always held to at least the strict
+    /// profile's rules
+    #[arg(long)]
+    strict: bool,
+}
+
+impl Notes {
+    /// The file to write the entry to; an empty name names none, as in the reference.
+    fn output(&self) -> Option<&Path> {
+        self.output
+            .as_deref()
+            .filter(|output| !output.as_os_str().is_empty())
+    }
+}
+
 /// How one invocation ended, for the summary line.
 struct Ended {
     /// The subcommand path the line names: `audit`, `version`, `usage`.
@@ -110,6 +142,9 @@ struct Ended {
     /// The line's word when the exit code alone does not decide it.
     status: Option<&'static str>,
     code: u8,
+    /// Standard output carries the command's result itself, so the line goes to
+    /// standard error, where it cannot end up in a file the result was redirected to.
+    stdout_is_data: bool,
 }
 
 /// Run relkit with `arguments`, the program name first, and return its exit code.
@@ -129,8 +164,8 @@ pub fn main(arguments: impl IntoIterator<Item = OsString>) -> u8 {
         started.elapsed().as_secs_f64(),
     );
     // With --json stdout is exactly the envelope, so the line goes to stderr; otherwise
-    // it is the last line of stdout.
-    if json {
+    // it is the last line of stdout, unless stdout is the result.
+    if json || ended.stdout_is_data {
         let _ = writeln!(std::io::stderr(), "{line}");
     } else {
         let mut stdout = std::io::stdout().lock();
@@ -163,6 +198,7 @@ fn execute(arguments: &[OsString], json: bool) -> Option<Ended> {
             command: "version".into(),
             status: None,
             code: version(json),
+            stdout_is_data: false,
         });
     }
     match invocation.command {
@@ -170,6 +206,13 @@ fn execute(arguments: &[OsString], json: bool) -> Option<Ended> {
             command: "audit".into(),
             status: None,
             code: run_audit(&audit, json),
+            stdout_is_data: false,
+        }),
+        Some(Command::Notes(arguments)) => Some(Ended {
+            command: "notes".into(),
+            status: None,
+            code: run_notes(&arguments, json),
+            stdout_is_data: arguments.output().is_none(),
         }),
         None => {
             let error =
@@ -196,6 +239,7 @@ fn usage_error(arguments: &[OsString], error: &clap::Error, json: bool) -> Ended
         command: spelled_command(options(arguments)),
         status: Some("error"),
         code: 2,
+        stdout_is_data: false,
     }
 }
 
@@ -266,6 +310,23 @@ fn run_audit(audit: &Audit, json: bool) -> u8 {
     if json {
         let root = absolute(&audit.root);
         print_envelope(report.envelope(&["audit"], Some(&root.to_string_lossy()), exit_code));
+    }
+    exit_code
+}
+
+fn run_notes(arguments: &Notes, json: bool) -> u8 {
+    let mut report = Report::default();
+    let request = notes::Request {
+        root: &arguments.root,
+        version: &arguments.version,
+        changelog: &arguments.changelog,
+        output: arguments.output(),
+        json,
+    };
+    let exit_code = notes::run(&request, &mut report);
+    if json {
+        let root = absolute(&arguments.root);
+        print_envelope(report.envelope(&["notes"], Some(&root.to_string_lossy()), exit_code));
     }
     exit_code
 }
@@ -556,7 +617,7 @@ mod tests {
         let invocation = parse(&[&["audit"], arguments].concat()).expect("valid arguments");
         match invocation.command {
             Some(Command::Audit(audit)) => audit,
-            None => panic!("no command"),
+            _ => panic!("not an audit"),
         }
     }
 

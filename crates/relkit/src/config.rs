@@ -195,8 +195,8 @@ pub enum ProvenanceKind {
 /// `[changelog]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Changelog {
-    /// The layout release notes follow; `None` when the project declares none, which
-    /// a command that validates notes refuses.
+    /// The layout release notes follow; `None` when the project declares none, and
+    /// `notes` then reads an entry by the `strict` rules.
     pub profile: Option<ChangelogProfile>,
     /// The first version the changelog covers, as written (a `v` prefix allowed).
     pub first_version: Option<String>,
@@ -731,7 +731,7 @@ fn generator(table: &Table) -> Result<GeneratorEngine> {
 }
 
 /// Whether `value`, without a leading `v` before a digit, is a SemVer 2.0.0 version.
-fn is_version(value: &str) -> bool {
+pub(crate) fn is_version(value: &str) -> bool {
     let value = match value.as_bytes() {
         [b'v' | b'V', b'0'..=b'9', ..] => &value[1..],
         _ => value,
@@ -842,7 +842,7 @@ pub(crate) fn read_utf8(bytes: &[u8]) -> std::result::Result<String, String> {
 }
 
 /// Decode UTF-8 strictly, as Python's `bytes.decode("utf-8")` does, newlines as they are.
-fn decode_utf8(bytes: &[u8]) -> std::result::Result<&str, String> {
+pub(crate) fn decode_utf8(bytes: &[u8]) -> std::result::Result<&str, String> {
     std::str::from_utf8(bytes)
         .map_err(|error| format!("the file is not valid UTF-8 (byte {})", error.valid_up_to()))
 }

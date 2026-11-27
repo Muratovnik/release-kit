@@ -643,7 +643,7 @@ fn executable(path: &Path) -> bool {
 
 /// Whether two resolved paths name the same file as Python's `Path` compares them:
 /// without case and with either separator on Windows.
-fn same_path(first: &Path, second: &Path) -> bool {
+pub(crate) fn same_path(first: &Path, second: &Path) -> bool {
     if cfg!(windows) {
         let fold = |path: &Path| path.to_string_lossy().replace('/', "\\").to_lowercase();
         fold(first) == fold(second)

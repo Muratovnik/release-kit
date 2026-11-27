@@ -68,6 +68,16 @@ fn link_kind(path: &Path) -> io::Result<Entry> {
     )
 }
 
+/// Whether two existing entries are one file, through a hard link too, as Python's
+/// `os.path.samefile` compares them; a missing or unreadable entry is no file. A link is
+/// not followed on Windows, so pass resolved paths.
+pub fn same_file(first: &Path, second: &Path) -> bool {
+    match (platform::identity(first), platform::identity(second)) {
+        (Ok(first), Ok(second)) => first == second,
+        _ => false,
+    }
+}
+
 // Directories this process already inspected. A repository has a handful of ancestors
 // and thousands of service paths beneath them; asking again about a directory already
 // inspected tells nothing new. A missing path or a file is asked about every time: one
