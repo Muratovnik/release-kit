@@ -249,6 +249,7 @@ impl Scratch {
             self.git(&self.root, &arguments, None)?;
         }
         self.index_entries(&staged.index, &staged.gitlinks)?;
+        self.conflicts(&staged.conflicts)?;
         let git_dir = self.root.join(".git");
         for (relative, file) in &fixture.git_dir {
             let bytes = self
@@ -339,6 +340,27 @@ impl Scratch {
                 &self.root,
                 &["update-index", "--add", "--cacheinfo", &entry],
                 None,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Leave paths unmerged: drop any stage-0 entry and record each text at stages 1, 2
+    /// and 3, as a merge that stopped on a conflict leaves the index.
+    fn conflicts(&self, conflicts: &BTreeMap<String, [String; 3]>) -> Result<(), String> {
+        let mut entries = String::new();
+        for (relative, texts) in conflicts {
+            entries.push_str(&format!("0 {}\t{relative}\n", "0".repeat(40)));
+            for (stage, text) in (1..).zip(texts) {
+                let object = self.git(&self.root, &["hash-object", "-w", "--stdin"], Some(text))?;
+                entries.push_str(&format!("100644 {object} {stage}\t{relative}\n"));
+            }
+        }
+        if !entries.is_empty() {
+            self.git(
+                &self.root,
+                &["update-index", "--index-info"],
+                Some(&entries),
             )?;
         }
         Ok(())

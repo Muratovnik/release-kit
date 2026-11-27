@@ -1,0 +1,43 @@
+description = """
+An index a merge left unmerged has no next commit to judge: the audit refuses with
+exit 2. The engines' snapshot cannot be exported (engine_error), and the conflicted
+path, held at three stages and none merged, cannot be read at any of them."""
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+"notes.md" = "base\n"
+
+[fixture.staged.conflicts]
+"notes.md" = ["base\n", "ours\n", "theirs\n"]
+
+[run]
+args = ["audit", "--staged", "--json"]
+
+[run.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 2
+stderr = ["relkit audit: cannot scan an unmerged index"]
+json = """
+{
+  "data": {
+    "scope": "staged",
+    "engines": {"betterleaks": null, "lychee": null},
+    "exposure": {"new": [], "unreadable": ["notes.md", "notes.md", "notes.md"]}
+  },
+  "errors": [
+    {"code": "engine_error", "message": "cannot scan an unmerged index"},
+    {"code": "check_failed", "message": "could not read notes.md"}
+  ]
+}
+"""

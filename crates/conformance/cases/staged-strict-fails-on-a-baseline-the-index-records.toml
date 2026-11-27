@@ -1,0 +1,43 @@
+description = """
+--strict combines with --staged: a finding the indexed baseline accepts still fails,
+with the baseline read from the index, not from a worktree copy that records nothing."""
+
+[[fixture.commits]]
+message = "chore: adopt the gate"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+
+[exposure.baseline]
+"config.toml" = ["home-directory"]
+"""
+"config.toml" = '''
+command = "python C:\\Users\\someone\\adapter.py"
+'''
+
+[fixture.worktree.files]
+"relkit.toml" = """
+[exposure]
+"""
+
+[run]
+args = ["audit", "--staged", "--strict", "--json"]
+
+[run.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {
+    "scope": "staged",
+    "exposure": {"new": [], "baselined": [{"path": "config.toml", "kind": "home-directory"}], "stale": []}
+  },
+  "errors": [{"code": "check_failed"}]
+}
+"""

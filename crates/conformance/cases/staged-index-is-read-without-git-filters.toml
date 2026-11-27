@@ -1,0 +1,63 @@
+description = """
+The index audit reads the index's own bytes and runs no Git filter: a required smudge
+filter that fails whenever it runs is never run, for the policy scan or for the
+engines' snapshot, and a Git LFS pointer the index holds is judged as the pointer it
+is, an external-content finding, while the worktree holds the content it stands for."""
+
+[fixture]
+config = [
+  ["filter.fixture.smudge", "false"],
+  ["filter.fixture.required", "true"],
+]
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+".gitattributes" = "*.md filter=fixture\n*.bin filter=lfs\n"
+"relkit.toml" = """
+[exposure]
+"""
+[fixture.commits.index]
+"README.md" = "# Example\n\nRead the [notes](docs/notes.md).\n"
+"docs/notes.md" = "Notes\n"
+
+[fixture.staged.index]
+"assets/model.bin" = """
+version https://git-lfs.github.com/spec/v1
+oid sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+size 123
+"""
+
+[fixture.worktree.files]
+"assets/model.bin" = "the model itself\n"
+
+[run]
+args = ["audit", "--staged", "--json"]
+
+[run.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {
+    "scope": "staged",
+    "engines": {"betterleaks": 0, "lychee": 0},
+    "exposure": {
+      "new": [
+        {
+          "path": "assets/model.bin",
+          "kind": "external-content",
+          "detail": "Git LFS object is outside the audited Git blob"
+        }
+      ],
+      "unreadable": []
+    }
+  }
+}
+"""

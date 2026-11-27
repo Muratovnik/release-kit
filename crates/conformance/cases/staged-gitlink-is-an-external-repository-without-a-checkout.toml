@@ -1,0 +1,43 @@
+description = """
+A staged submodule entry (gitlink) is an external-repository finding in the index
+audit, read from the index, although the worktree holds no checkout of it."""
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[fixture.staged.gitlinks]
+"vendor/library" = "1111111111111111111111111111111111111111"
+
+[run]
+args = ["audit", "--staged", "--json"]
+
+[run.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {
+    "scope": "staged",
+    "exposure": {
+      "new": [
+        {
+          "path": "vendor/library",
+          "kind": "external-repository",
+          "detail": "Git submodule content is not audited"
+        }
+      ]
+    }
+  }
+}
+"""

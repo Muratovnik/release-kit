@@ -1,0 +1,65 @@
+description = """
+The index audit judges what the index holds, whatever the worktree holds: an unstaged
+edit that adds a finding to a clean file does not count, while a finding an unstaged
+edit removes and a file an unstaged deletion removes still count, as does a new file
+that is staged. data.scope is "staged"."""
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+"cleaned.md" = '''
+command = "python C:\\Users\\someone\\adapter.py"
+'''
+"deleted.md" = '''
+command = "python C:\\Users\\someone\\adapter.py"
+'''
+"edited.md" = "clean\n"
+
+[fixture.staged.files]
+"added.md" = '''
+command = "python C:\\Users\\someone\\adapter.py"
+'''
+
+[fixture.worktree]
+remove = ["deleted.md"]
+[fixture.worktree.files]
+"cleaned.md" = "clean\n"
+"edited.md" = '''
+command = "python C:\\Users\\someone\\adapter.py"
+'''
+
+[run]
+args = ["audit", "--staged", "--json"]
+
+[run.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+stderr = ["added.md: home-directory", "cleaned.md: home-directory", "deleted.md: home-directory"]
+stderr_absent = ["edited.md"]
+json = """
+{
+  "command": ["audit"],
+  "data": {
+    "scope": "staged",
+    "engines": {"betterleaks": 0, "lychee": 0},
+    "exposure": {
+      "new": [
+        {"path": "added.md", "kind": "home-directory"},
+        {"path": "cleaned.md", "kind": "home-directory"},
+        {"path": "deleted.md", "kind": "home-directory"}
+      ],
+      "unreadable": []
+    }
+  }
+}
+"""

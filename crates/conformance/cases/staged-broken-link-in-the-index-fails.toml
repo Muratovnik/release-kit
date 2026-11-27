@@ -1,0 +1,38 @@
+description = """
+A broken local link in the indexed Markdown is a Lychee finding, engine exit 2 and
+audit exit 1, although an unstaged edit has fixed it in the worktree."""
+
+[fixture.engines.lychee]
+version = "0.24.2"
+archives = "official"
+
+[[fixture.commits]]
+message = "docs: link the guide"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+"docs/guide.md" = "# Guide\n"
+
+[fixture.staged.files]
+"README.md" = "# Example\n\nRead the [guide](docs/missing.md).\n"
+
+[fixture.worktree.files]
+"README.md" = "# Example\n\nRead the [guide](docs/guide.md).\n"
+
+[run]
+args = ["audit", "--staged", "--no-download", "--json"]
+
+[run.env]
+RELKIT_CACHE_DIR = "${engine_cache}"
+RELKIT_APPROVED_EXTERNAL_CACHE = "${engine_cache}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+
+[expect]
+exit = 1
+json = """
+{"data": {"scope": "staged", "engines": {"betterleaks": 0, "lychee": 2}}}
+"""

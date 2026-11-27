@@ -1,0 +1,44 @@
+description = """
+An untracked file is not in the index, so the index audit does not judge it, although
+the worktree audit would: of two new files carrying the same finding, only the staged
+one is reported."""
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[fixture.staged.files]
+"staged.md" = '''
+command = "python C:\\Users\\someone\\adapter.py"
+'''
+
+[fixture.worktree.files]
+"untracked.md" = '''
+command = "python C:\\Users\\someone\\adapter.py"
+'''
+
+[run]
+args = ["audit", "--staged", "--json"]
+
+[run.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+stderr_absent = ["untracked.md"]
+json = """
+{
+  "data": {
+    "scope": "staged",
+    "exposure": {"new": [{"path": "staged.md", "kind": "home-directory"}], "unreadable": []}
+  }
+}
+"""

@@ -18,9 +18,9 @@ Status:
   Python unit tests named in the note keep it.
 
 This table covers `relkit audit` in the worktree scope (the default) with owner policy
-and engines; the commit, push and history scopes and published history have sections of
-their own. The index scope (`--staged`), `protect`, `update`, `notes` and `release` are
-later slices; their rows appear only where a case of these scopes also touches them.
+and engines; the index, commit, push and history scopes and published history have
+sections of their own. `protect`, `update`, `notes` and `release` are later slices;
+their rows appear only where a case of these scopes also touches them.
 
 ## Commands and flags
 
@@ -146,6 +146,30 @@ case that exercises a real engine sets only the other engine's stand-in.
 | engine provisioning from a verified local archive | port | `engine-local-archive`, `engine-tampered-archive`, `audit-no-download-without-a-cached-engine-refuses` |
 | engine download from the pinned release address over HTTPS, the proxy from the environment only ([D1](DIFFERENCES.md#d1)) | not black-box | a case cannot reach the release host; the Rust unit tests in `crates/relkit/src/engines/provision/tests.rs` download from a local HTTPS server under a test certificate authority, directly and through a proxy |
 | operator-provisioned engines (`RELKIT_BETTERLEAKS`, `RELKIT_LYCHEE`), only their version checked | port | `engine-stand-in-finding`, `audit-engine-operational-exit-refuses`, and every case run with the stand-ins |
+
+## Index scope (`audit --staged`)
+
+The index audit judges what the next commit would publish: the policy scan and both
+engines read the index, with `relkit.toml` and every tracked path's bytes taken from it,
+whatever the worktree holds. The harness stages changes without committing them with
+`[fixture.staged]`, and leaves a path unmerged with `[fixture.staged.conflicts]`.
+
+| Behaviour | Status | Cases |
+| --- | --- | --- |
+| tracked content is read from the index: an unstaged edit or deletion does not change the verdict, a staged new file counts; `data.scope` is `staged` | port | `staged-judges-the-index-not-the-worktree` |
+| untracked candidates are not judged | port | `staged-untracked-candidate-is-not-judged` |
+| `relkit.toml` is read from the index: a worktree copy that does not parse is not read, and one that relaxes the policy does not apply | port | `staged-policy-is-read-from-the-index`, `staged-unstaged-policy-cannot-relax-the-index-verdict` |
+| `relkit.toml` the index does not hold refuses with exit 2, `configuration_error`, whatever the worktree holds | port | `staged-policy-missing-from-the-index-refuses` |
+| an unmerged index refuses with exit 2: `engine_error`, and each stage of a conflicted path unreadable | port | `staged-unmerged-index-refuses` |
+| the index's own bytes, without Git filters: no smudge filter runs, a Git LFS pointer is `external-content` | port | `staged-index-is-read-without-git-filters` |
+| a staged submodule entry is `external-repository` without a checkout; an indexed symbolic link is judged by the target it records | port | `staged-gitlink-is-an-external-repository-without-a-checkout`, `staged-symbolic-link-is-judged-by-its-indexed-target` |
+| Lychee checks the Markdown of an export of the index | port | `staged-links-are-checked-in-the-indexed-markdown`, `staged-broken-link-in-the-index-fails` |
+| Betterleaks scans the staged change in its `git --pre-commit --staged` mode, under the indexed secret policy and its relative files | port | `staged-secret-scan-judges-only-the-staged-change`, `staged-secret-scan-uses-the-indexed-policy` |
+| `--strict` with `--staged`: the indexed baseline's findings fail | port | `staged-strict-fails-on-a-baseline-the-index-records` |
+| `--owner` with `--staged`: owner values in the indexed bytes, the pre-push guard required, the commit guard a warning | port | `staged-owner-audit-judges-the-index-and-requires-the-guard` |
+| text output and `--json` | port | `staged-policy-is-read-from-the-index` (text), every other index case (`--json`) |
+| the indexed bytes are read in pieces bounded by bytes, one Git process each, not one per file | not black-box | the Rust unit tests in `crates/relkit/src/exposure/index.rs`; `test_a_staged_scan_reads_indexed_bytes_in_bounded_batches` in `tests/test_audit.py` |
+| a worktree junction or symlinked directory does not change the index audit | not black-box | portable fixtures cannot make them on every host; the Python scope tests in `tests/test_audit.py` keep it |
 
 ## Commit scope (`audit --commit`)
 

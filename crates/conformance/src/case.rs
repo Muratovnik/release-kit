@@ -146,6 +146,10 @@ pub struct Staged {
     /// object name; the commit need not exist here.
     #[serde(default)]
     pub gitlinks: BTreeMap<String, String>,
+    /// Paths left unmerged, as a conflicted merge leaves them: each path's text at
+    /// stages 1, 2 and 3 (the common base, ours and theirs), with no stage-0 entry.
+    #[serde(default)]
+    pub conflicts: BTreeMap<String, [String; 3]>,
 }
 
 #[derive(Debug, Deserialize)]

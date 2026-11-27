@@ -1,0 +1,51 @@
+description = """
+--owner combines with --staged: the owner's private values are searched in the indexed
+bytes, not in a cleaner worktree copy, and the owner's pre-push guard is required, so
+without it the audit fails with both problems and the missing commit guard is a
+warning."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[fixture.staged.files]
+"notes.md" = "The client talks to Someservice.\n"
+
+[fixture.worktree.files]
+"notes.md" = "The client talks to a service.\n"
+
+[run]
+args = ["audit", "--staged", "--owner", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+stderr = ["notes.md: private-value", "owner pre-push guard is not installed"]
+json = """
+{
+  "data": {
+    "scope": "staged",
+    "exposure": {"new": [{"path": "notes.md", "kind": "private-value"}]}
+  },
+  "errors": [
+    "<any order>",
+    {"code": "check_failed", "message": "notes.md: private-value"},
+    {"code": "check_failed"}
+  ],
+  "warnings": [{"code": "commit_guard"}]
+}
+"""

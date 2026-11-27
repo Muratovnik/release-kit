@@ -1,0 +1,34 @@
+description = """
+The index audit reads relkit.toml from the index: a worktree copy that does not parse
+neither refuses the audit nor replaces the indexed policy, whose exclusion still applies.
+The text output ends with the passing line."""
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+exclude = ["fixtures/*"]
+"""
+"README.md" = "# Example\n"
+"fixtures/sample.md" = '''
+command = "python C:\\Users\\someone\\adapter.py"
+'''
+
+[fixture.worktree.files]
+"relkit.toml" = "[exposure\n"
+
+[run]
+args = ["audit", "--staged"]
+
+[run.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 0
+stdout = ["relkit audit: passed"]
+last_stdout_line = "relkit audit: pass (exit 0, "

@@ -1,0 +1,41 @@
+description = """
+An unstaged edit of relkit.toml cannot relax the index audit: an exclusion only the
+worktree copy declares does not apply, so the indexed finding still fails."""
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+"fixtures/sample.md" = '''
+command = "python C:\\Users\\someone\\adapter.py"
+'''
+
+[fixture.worktree.files]
+"relkit.toml" = """
+[exposure]
+exclude = ["fixtures/*"]
+"""
+
+[run]
+args = ["audit", "--staged", "--json"]
+
+[run.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {
+    "scope": "staged",
+    "exposure": {"new": [{"path": "fixtures/sample.md", "kind": "home-directory"}], "excluded": []}
+  }
+}
+"""

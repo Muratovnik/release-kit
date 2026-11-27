@@ -1,0 +1,39 @@
+description = """
+Lychee checks the Markdown the index holds, in an export of the index: a link whose
+target an unstaged deletion removed still resolves, and a broken link only an unstaged
+edit adds is not checked, so the audit passes with Lychee exit 0. The control is
+staged-broken-link-in-the-index-fails."""
+
+[fixture.engines.lychee]
+version = "0.24.2"
+archives = "official"
+
+[[fixture.commits]]
+message = "docs: link the guide"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n\nRead the [guide](docs/guide.md).\n"
+"docs/guide.md" = "# Guide\n"
+
+[fixture.worktree]
+remove = ["docs/guide.md"]
+[fixture.worktree.files]
+"README.md" = "# Example\n\nRead the [guide](docs/guide.md) and the [notes](docs/missing.md).\n"
+
+[run]
+args = ["audit", "--staged", "--no-download", "--json"]
+
+[run.env]
+RELKIT_CACHE_DIR = "${engine_cache}"
+RELKIT_APPROVED_EXTERNAL_CACHE = "${engine_cache}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+
+[expect]
+exit = 0
+json = """
+{"data": {"scope": "staged", "engines": {"betterleaks": 0, "lychee": 0}}}
+"""

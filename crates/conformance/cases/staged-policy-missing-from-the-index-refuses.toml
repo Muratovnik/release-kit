@@ -1,0 +1,43 @@
+description = """
+A relkit.toml the index does not hold refuses the index audit with exit 2 and a
+configuration_error, even when an untracked copy is in the worktree: the next commit
+would publish no policy."""
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[fixture.staged]
+remove = ["relkit.toml"]
+
+[fixture.worktree.files]
+"relkit.toml" = """
+[exposure]
+"""
+
+[run]
+args = ["audit", "--staged", "--json"]
+
+[run.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 2
+stderr = ["relkit audit: relkit.toml could not be read from the Git index"]
+json = """
+{
+  "command": ["audit"],
+  "data": {"scope": "staged"},
+  "errors": [
+    {"code": "configuration_error", "message": "relkit.toml could not be read from the Git index"}
+  ]
+}
+"""
