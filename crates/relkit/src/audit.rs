@@ -124,6 +124,19 @@ pub enum Verdict {
     Interrupted,
 }
 
+/// What the worktree audit reports before its policy loads (`publication._run`): its
+/// scope, and engines that have not run, which a refusal of the policy carries too.
+pub fn begin(report: &mut Report) {
+    report.data.insert("scope".into(), "worktree".into());
+    report.data.insert(
+        "engines".into(),
+        Value::Object(Map::from_iter([
+            ("betterleaks".to_owned(), Value::Null),
+            ("lychee".to_owned(), Value::Null),
+        ])),
+    );
+}
+
 /// Run the audit, record its outcome in `report` and report its timing.
 pub fn run(audit: &Worktree, scan: &dyn PolicyScan, report: &mut Report) -> Verdict {
     let log = StageLog::default();
@@ -172,14 +185,7 @@ fn run_logged(
     report: &mut Report,
     log: &StageLog,
 ) -> Verdict {
-    report.data.insert("scope".into(), "worktree".into());
-    report.data.insert(
-        "engines".into(),
-        Value::Object(Map::from_iter([
-            ("betterleaks".to_owned(), Value::Null),
-            ("lychee".to_owned(), Value::Null),
-        ])),
-    );
+    begin(report);
     let refuse = |report: &mut Report, code: &str, fault: &Fault| {
         report.error(code, fault.to_string());
         eprintln!("relkit audit: {fault}");

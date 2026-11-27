@@ -275,7 +275,7 @@ fn judge(audit: &Audit, json: bool, report: &mut Report) -> Result<u8, (&'static
     if !worktree_scope(audit) {
         return Err(refusal(audit).expect("a scope other than the worktree is not carried yet"));
     }
-    report.data.insert("scope".into(), "worktree".into());
+    crate::audit::begin(report);
     // Both policies load before anything is judged: an invalid one refuses the audit.
     let policy = owner::load_policy(&audit.root, audit.owner)
         .map_err(|error| ("configuration_error", error.to_string()))?;

@@ -30,6 +30,7 @@ later slices; their rows appear only where a case of these scopes also touches t
 | `audit --json` envelope, exit/status pairing | port | every case with `expect.json`; `audit-usage-error-json` |
 | exit codes `0`, `1`, `2` | port | `audit-worktree-clean`, `audit-worktree-private-value`, `audit-configured-missing-policy-refuses` |
 | `relkit.toml` missing: exit 2, `configuration_error` | port | `audit-missing-repository-policy-refuses` |
+| a refused policy's `data`: the scope and `engines` with no result | port | `audit-invalid-policy-refusal-reports-no-engine-run` |
 | summary line `relkit audit: <status> (exit N, X.Xs)`, the last line of stdout after the engines' output | port | `audit-summary-and-stage-lines-without-json`, `audit-findings-in-text-output`, `audit-summary-is-the-last-line-after-the-engines-output` |
 | stage lines and the elapsed-time report; `data.timing` | port | `audit-summary-and-stage-lines-without-json`, `audit-timing-in-json`, `audit-engine-operational-exit-refuses` |
 | `--root` | port | `audit-root-flag-names-the-repository` |

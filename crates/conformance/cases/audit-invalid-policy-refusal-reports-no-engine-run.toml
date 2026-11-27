@@ -1,0 +1,34 @@
+description = """
+An invalid relkit.toml refuses the worktree audit with exit 2 before any engine runs,
+and the refusal's data says so: its scope and each engine with no result. Here the
+file is not valid TOML."""
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = "[exposure\n"
+"README.md" = "# Example\n"
+
+[run]
+args = ["audit", "--json"]
+
+[run.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 2
+json = """
+{
+  "command": ["audit"],
+  "status": "refused",
+  "data": {
+    "scope": "worktree",
+    "engines": {"betterleaks": null, "lychee": null}
+  },
+  "errors": [{"code": "configuration_error"}]
+}
+"""
