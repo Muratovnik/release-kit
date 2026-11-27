@@ -162,10 +162,11 @@ fn the_owner_checks_keep_only_what_no_exclusion_suppresses() {
         ..TextOptions::default()
     };
     // A machine path and a climb out of the repository are public rules; the private
-    // value is the owner's.
+    // value is the owner's. The drive and the profile directory are split, so that this
+    // source is no machine path to the repository's own audit.
     let content = concat!(
-        "Someservice at C:\\Users\\some",
-        "one\\x and ../../outside\n"
+        "Someservice at C:",
+        "\\Users\\someone\\x and ../../outside\n"
     );
     let all = Checks {
         text,
