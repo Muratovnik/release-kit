@@ -59,20 +59,14 @@ impl IndexPayloads {
             return Ok(IndexPayloads::default());
         }
         let sizes = sizes(root, &ordered, cancel)?;
-        let mut pieces: Vec<Vec<String>> = Vec::new();
-        let mut held = 0;
-        for object in ordered {
+        let sized = ordered.into_iter().map(|object| {
             let size = sizes.get(&object).copied().unwrap_or(0);
-            match pieces.last_mut() {
-                Some(piece) if held + size <= budget => piece.push(object),
-                _ => {
-                    held = 0;
-                    pieces.push(vec![object]);
-                }
-            }
-            held += size;
-        }
-        Ok(IndexPayloads { objects, pieces })
+            (object, size)
+        });
+        Ok(IndexPayloads {
+            objects,
+            pieces: pieces(sized, budget),
+        })
     }
 
     /// The object of `path` in the index, or `None` when it has no merged entry.
@@ -84,6 +78,26 @@ impl IndexPayloads {
     pub fn pieces(&self) -> &[Vec<String>] {
         &self.pieces
     }
+}
+
+/// Objects with their sizes, in their order, in pieces of at most `budget` bytes each; a
+/// larger object is a piece alone. A piece is bounded by bytes alone, not by a count of
+/// objects: each piece costs a Git process, and starting one costs more than reading
+/// thousands of small objects.
+pub fn pieces(sized: impl IntoIterator<Item = (String, u64)>, budget: u64) -> Vec<Vec<String>> {
+    let mut pieces: Vec<Vec<String>> = Vec::new();
+    let mut held = 0;
+    for (object, size) in sized {
+        match pieces.last_mut() {
+            Some(piece) if held + size <= budget => piece.push(object),
+            _ => {
+                held = 0;
+                pieces.push(vec![object]);
+            }
+        }
+        held += size;
+    }
+    pieces
 }
 
 /// The content of each object of one piece, read with one `git cat-file --batch`.
@@ -161,6 +175,16 @@ mod tests {
         assert_eq!(read[&object("c.txt")], b"five!");
         assert_eq!(read[&object("d.txt")], b"x");
         assert!(index.object(&path("missing.txt")).is_none());
+    }
+
+    #[test]
+    fn a_piece_is_bounded_by_bytes_not_by_a_count_of_objects() {
+        let sized = (0..300).map(|index| (format!("o{index}"), 1));
+        let split = pieces(sized, 200);
+        assert_eq!(split.iter().map(Vec::len).collect::<Vec<_>>(), [200, 100]);
+        assert_eq!(split[1][0], "o200");
+        let large = pieces([("a".to_owned(), 5), ("b".to_owned(), 500)], 200);
+        assert_eq!(large, [vec!["a".to_owned()], vec!["b".to_owned()]]);
     }
 
     #[test]

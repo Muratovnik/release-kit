@@ -5,6 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use crate::exposure::index;
 use crate::fault::Fault;
 use crate::git;
 use crate::inventory::{GitPath, Inventory, Scope, below_symlink};
@@ -226,8 +227,10 @@ fn checkout_index(
                 "git cat-file did not describe every indexed blob",
             ));
         }
-        for batch in git::batches(&sized) {
-            for (object_id, payload) in git::batch_objects(root, &batch, "blob", cancel)? {
+        // One Git process per piece of bounded bytes: a process per few objects cost
+        // more than reading the objects.
+        for piece in index::pieces(sized, git::BATCH_BYTES) {
+            for (object_id, payload) in git::batch_objects(root, &piece, "blob", cancel)? {
                 for (relative, mode) in &blobs[&object_id] {
                     let target = storage::inside(destination, &relative.under(destination))?;
                     write_new(&target, &payload, *mode == "100755")?;
