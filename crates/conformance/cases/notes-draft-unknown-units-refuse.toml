@@ -1,0 +1,60 @@
+description = """
+[changelog] units takes commits or first-parent and nothing else: another name, a
+spelling in other case or a value that is not a string is refused with exit 2 when
+relkit.toml loads, and the message lists the allowed values or says what the value must
+be. Each step drafts in its own --root."""
+
+[[fixture.commits]]
+message = "feat: initial API"
+[fixture.commits.files]
+"merges/relkit.toml" = """
+[changelog]
+profile = "strict"
+units = "merges"
+
+[changelog.generator]
+engine = "git-cliff"
+"""
+"cased/relkit.toml" = """
+[changelog]
+profile = "strict"
+units = "First-Parent"
+
+[changelog.generator]
+engine = "git-cliff"
+"""
+"number/relkit.toml" = """
+[changelog]
+profile = "strict"
+units = 1
+
+[changelog.generator]
+engine = "git-cliff"
+"""
+
+[[steps]]
+args = ["notes", "1.2.3", "--draft", "--json", "--root", "merges"]
+[steps.expect]
+exit = 2
+stderr = ["relkit notes: ${root}/merges/relkit.toml: changelog.units must be one of: commits, first-parent"]
+json = """
+{"command": ["notes"], "errors": [{"code": "configuration_error"}]}
+"""
+
+[[steps]]
+args = ["notes", "1.2.3", "--draft", "--json", "--root", "cased"]
+[steps.expect]
+exit = 2
+stderr = ["relkit notes: ${root}/cased/relkit.toml: changelog.units must be one of: commits, first-parent"]
+json = """
+{"command": ["notes"], "errors": [{"code": "configuration_error"}]}
+"""
+
+[[steps]]
+args = ["notes", "1.2.3", "--draft", "--json", "--root", "number"]
+[steps.expect]
+exit = 2
+stderr = ["relkit notes: ${root}/number/relkit.toml: units must be a string"]
+json = """
+{"command": ["notes"], "errors": [{"code": "configuration_error"}]}
+"""

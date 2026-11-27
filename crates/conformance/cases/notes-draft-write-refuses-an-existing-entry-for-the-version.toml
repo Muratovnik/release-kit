@@ -1,0 +1,71 @@
+description = """
+--write into a changelog that already has an entry for the version is refused with exit 2
+and write_refused, telling the person to edit that entry; the file is left byte for
+byte."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[changelog.generator]
+engine = "git-cliff"
+"""
+"cliff.toml" = "# The project's template; this case's git-cliff is a stand-in that reads none.\n"
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.1.0](https://example.invalid/compare/v1.0.0...v1.1.0) (2026-02-03)
+
+### Features
+
+- add widgets ([abc1234](https://example.invalid/commit/abc1234567))
+
+## [1.0.0](https://example.invalid/releases/tag/v1.0.0) (2026-01-01)
+
+### Features
+
+- initial API ([def5678](https://example.invalid/commit/def5678901))
+"""
+
+[run]
+args = ["notes", "1.1.0", "--draft", "--write", "--json"]
+
+[run.env]
+RELKIT_GIT_CLIFF = "${stand_in_git_cliff}"
+"RELKIT_GIT-CLIFF" = "${stand_in_git_cliff}"
+STAND_IN_GIT_CLIFF_VERSION = "2.14.1"
+STAND_IN_GIT_CLIFF_OUTPUT = """
+## [1.1.0](https://example.invalid/compare/v1.0.0...v1.1.0) (2026-02-03)
+
+### Features
+
+- add widgets ([abc1234](https://example.invalid/commit/abc1234567))
+"""
+
+[expect]
+exit = 2
+stderr = ["relkit notes: ${root}/CHANGELOG.md: already has an entry for 1.1.0; edit that entry instead"]
+json = """
+{"command": ["notes"], "errors": [{"code": "write_refused", "path": "${root}/CHANGELOG.md"}]}
+"""
+
+[expect.files]
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.1.0](https://example.invalid/compare/v1.0.0...v1.1.0) (2026-02-03)
+
+### Features
+
+- add widgets ([abc1234](https://example.invalid/commit/abc1234567))
+
+## [1.0.0](https://example.invalid/releases/tag/v1.0.0) (2026-01-01)
+
+### Features
+
+- initial API ([def5678](https://example.invalid/commit/def5678901))
+"""

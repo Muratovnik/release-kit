@@ -1,0 +1,79 @@
+description = """
+notes --draft --write composes the validated draft into the changelog: after the title,
+its prose and the Unreleased section, before the newest version entry, with one blank
+line between the entries; the rest of the file is unchanged. data.written names the
+changelog, and standard error says where the entry went and to review it, add
+Highlights where readers need context, and commit it."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[changelog.generator]
+engine = "git-cliff"
+"""
+"cliff.toml" = "# The project's template; this case's git-cliff is a stand-in that reads none.\n"
+"CHANGELOG.md" = """
+# Changelog
+
+All notable changes.
+
+## [Unreleased]
+
+- pending work
+
+## [1.0.0](https://example.invalid/releases/tag/v1.0.0) (2026-01-01)
+
+### Features
+
+- initial API ([def5678](https://example.invalid/commit/def5678901))
+"""
+
+[run]
+args = ["notes", "1.1.0", "--draft", "--write", "--json"]
+
+[run.env]
+RELKIT_GIT_CLIFF = "${stand_in_git_cliff}"
+"RELKIT_GIT-CLIFF" = "${stand_in_git_cliff}"
+STAND_IN_GIT_CLIFF_VERSION = "2.14.1"
+STAND_IN_GIT_CLIFF_OUTPUT = """
+## [1.1.0](https://example.invalid/compare/v1.0.0...v1.1.0) (2026-02-03)
+
+### Features
+
+- add widgets ([abc1234](https://example.invalid/commit/abc1234567))
+"""
+
+[expect]
+exit = 0
+stderr = ["relkit notes: wrote the 1.1.0 entry into ${root}/CHANGELOG.md; review it, add a Highlights paragraph if readers need context, and commit it"]
+json = """
+{"command": ["notes"], "data": {"written": "${root}/CHANGELOG.md"}, "errors": []}
+"""
+
+[expect.files]
+"CHANGELOG.md" = """
+# Changelog
+
+All notable changes.
+
+## [Unreleased]
+
+- pending work
+
+## [1.1.0](https://example.invalid/compare/v1.0.0...v1.1.0) (2026-02-03)
+
+### Features
+
+- add widgets ([abc1234](https://example.invalid/commit/abc1234567))
+
+## [1.0.0](https://example.invalid/releases/tag/v1.0.0) (2026-01-01)
+
+### Features
+
+- initial API ([def5678](https://example.invalid/commit/def5678901))
+"""

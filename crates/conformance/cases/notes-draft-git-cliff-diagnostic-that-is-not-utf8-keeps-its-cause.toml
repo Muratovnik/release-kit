@@ -1,0 +1,34 @@
+description = """
+A git-cliff diagnostic that is not valid UTF-8 is still reported: the readable cause and
+hint around the invalid bytes survive. How the invalid bytes are spelt is not asserted:
+the reference replaces each by U+FFFD, and its standard error on Windows writes that
+character in its own escaped form."""
+
+[[fixture.commits]]
+message = "feat: initial API"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "strict"
+
+[changelog.generator]
+engine = "git-cliff"
+"""
+
+[run]
+args = ["notes", "1.1.0", "--draft", "--json"]
+
+[run.env]
+RELKIT_GIT_CLIFF = "${stand_in_git_cliff}"
+"RELKIT_GIT-CLIFF" = "${stand_in_git_cliff}"
+STAND_IN_GIT_CLIFF_VERSION = "2.14.1"
+STAND_IN_GIT_CLIFF_EXIT = "7"
+# "\xffinvalid peer certificate\nlast hint\xfe\n"
+STAND_IN_GIT_CLIFF_STDERR_HEX = "ff696e76616c69642070656572206365727469666963617465 0a6c6173742068696e74fe0a"
+
+[expect]
+exit = 2
+stderr = ["exited 7: ", "invalid peer certificate", "last hint"]
+json = """
+{"command": ["notes"], "errors": [{"code": "generation_error"}]}
+"""

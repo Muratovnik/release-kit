@@ -1,0 +1,177 @@
+description = """
+A first-parent draft renders with the project's own cliff.toml, not the built-in
+template, with --from-tag and without it: the links name the owner the project's template
+declares and never the one of the GitHub origin."""
+
+[fixture]
+remote = true
+remote_url = "https://github.com/example-owner/example-project.git"
+
+[fixture.engines.git-cliff]
+version = "2.14.1"
+archives = "official"
+
+[[fixture.commits]]
+message = "feat: initial API"
+[fixture.commits.files]
+"relkit.toml" = '''
+[changelog]
+profile = "conventional-changelog"
+units = "first-parent"
+
+[changelog.generator]
+engine = "git-cliff"
+'''
+"cliff.toml" = '''
+# git-cliff configuration producing the layout the `conventional-changelog` profile
+# validates: a dated comparison heading (or first-release tag link), bounded section
+# names, and a commit link on each bullet's first line. Keep these properties when
+# editing; `relkit notes --draft` validates the generated entry.
+#
+# Sections are ordered by the hidden sort key in each group name; `striptags` removes it.
+
+[changelog]
+body = """
+{% if version %}## [{{ version | trim_start_matches(pat="v") }}]({{ self::remote_url() }}{% if previous.version %}/compare/{{ previous.version }}...{{ version }}{% else %}/releases/tag/{{ version }}{% endif %}) ({{ timestamp | date(format="%Y-%m-%d") }}){% else %}## [Unreleased]{% endif %}
+{% for group, group_commits in commits | group_by(attribute="group") %}
+### {{ group | striptags | trim }}
+
+{% for commit in group_commits -%}
+- {% if commit.scope %}**{{ commit.scope }}:** {% endif %}{{ commit.message }} ([{{ commit.id | truncate(length=7, end="") }}]({{ self::remote_url() }}/commit/{{ commit.id }}))
+{% if commit.breaking_description and commit.breaking_description != commit.message %}
+{{ "  " }}{{ commit.breaking_description | replace(from="\n", to="\n  ") }}
+
+{% endif -%}
+{% endfor %}
+{%- endfor %}
+{%- macro remote_url() -%}
+  https://github.com/{{ remote.github.owner }}/{{ remote.github.repo }}
+{%- endmacro -%}
+"""
+trim = true
+
+[git]
+conventional_commits = true
+filter_unconventional = true
+filter_commits = true
+protect_breaking_commits = true
+# Include the chosen public change types and every breaking change. Type names are
+# case-insensitive under Conventional Commits; a longer prefix is a different type.
+commit_parsers = [
+    { field = "breaking", pattern = "^true$", group = "<!-- 0 -->BREAKING CHANGES" },
+    { message = '(?i)^feat(\([^()]+\))?!?:', group = "<!-- 1 -->Features" },
+    { message = '(?i)^fix(\([^()]+\))?!?:', group = "<!-- 2 -->Bug Fixes" },
+    { message = '(?i)^perf(\([^()]+\))?!?:', group = "<!-- 3 -->Performance Improvements" },
+    { message = '(?i)^revert(\([^()]+\))?!?:', group = "<!-- 4 -->Reverts" },
+    { message = ".*", skip = true },
+]
+
+[remote.github]
+owner = "project-owner"
+repo = "example-project"
+'''
+
+[[fixture.commits]]
+message = "feat(api): add widgets"
+branch = "widgets"
+
+[[fixture.commits]]
+message = "fix(api): handle an empty widget"
+
+[[fixture.commits]]
+message = "feat(api): accept widget sizes"
+
+[[fixture.commits]]
+message = "feat(api): widgets"
+branch = "main"
+merge = ["widgets"]
+
+[[fixture.commits]]
+message = "feat(ui): dark mode"
+branch = "tidy"
+
+[[fixture.commits]]
+message = "chore: tidy the build"
+branch = "main"
+merge = ["tidy"]
+
+[[fixture.commits]]
+message = "feat(cli): add an inner flag"
+branch = "inner"
+
+[[fixture.commits]]
+message = "feat(cli): inner flags"
+branch = "integration"
+start = "main"
+merge = ["inner"]
+
+[[fixture.commits]]
+message = "fix(cli): integration repair"
+
+[[fixture.commits]]
+message = "feat(cli): command line"
+branch = "main"
+merge = ["integration"]
+
+[[fixture.commits]]
+message = "fix: direct repair"
+
+[[fixture.commits]]
+message = "feat(io)!: drop the old file format"
+branch = "storage"
+
+[[fixture.commits]]
+message = "feat(io): new storage"
+branch = "main"
+merge = ["storage"]
+
+[[fixture.tags]]
+name = "v1.0.0"
+message = "v1.0.0"
+target = "HEAD~5"
+
+[[fixture.tags]]
+name = "v1.1.0-rc.1"
+message = "v1.1.0-rc.1"
+target = "HEAD~4"
+
+[[steps]]
+args = ["notes", "1.1.0", "--draft", "--from-tag", "v1.0.0"]
+[steps.env]
+RELKIT_CACHE_DIR = "${engine_cache}"
+RELKIT_APPROVED_EXTERNAL_CACHE = "${engine_cache}"
+[steps.expect]
+exit = 0
+stdout_exact = """
+## [1.1.0](https://github.com/project-owner/example-project/compare/v1.0.0...v1.1.0) (${today})
+
+### Features
+
+- **api:** widgets ([153668f](https://github.com/project-owner/example-project/commit/${rev:HEAD~4}))
+- **cli:** command line ([a25f0cf](https://github.com/project-owner/example-project/commit/${rev:HEAD~2}))
+- **io:** new storage ([c6ee30a](https://github.com/project-owner/example-project/commit/${rev:HEAD}))
+
+### Bug Fixes
+
+- direct repair ([b7f0360](https://github.com/project-owner/example-project/commit/${rev:HEAD~1}))
+"""
+
+[[steps]]
+args = ["notes", "1.1.0", "--draft"]
+[steps.env]
+RELKIT_CACHE_DIR = "${engine_cache}"
+RELKIT_APPROVED_EXTERNAL_CACHE = "${engine_cache}"
+[steps.expect]
+exit = 0
+stdout_exact = """
+## [1.1.0](https://github.com/project-owner/example-project/compare/v1.1.0-rc.1...v1.1.0) (${today})
+
+### Features
+
+- **cli:** command line ([a25f0cf](https://github.com/project-owner/example-project/commit/${rev:HEAD~2}))
+- **io:** new storage ([c6ee30a](https://github.com/project-owner/example-project/commit/${rev:HEAD}))
+
+### Bug Fixes
+
+- direct repair ([b7f0360](https://github.com/project-owner/example-project/commit/${rev:HEAD~1}))
+"""

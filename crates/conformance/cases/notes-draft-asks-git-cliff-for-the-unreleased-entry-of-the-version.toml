@@ -1,0 +1,37 @@
+description = """
+notes VERSION --draft asks the git-cliff engine for the unreleased changes under the
+version's tag, written to standard output with template commands disabled, and prints
+the entry it gets back byte for byte, as `notes` prints a committed entry."""
+
+[[fixture.commits]]
+message = "feat: initial API"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "strict"
+
+[changelog.generator]
+engine = "git-cliff"
+"""
+
+[run]
+args = ["notes", "1.2.3", "--draft"]
+
+[run.env]
+RELKIT_GIT_CLIFF = "${stand_in_git_cliff}"
+"RELKIT_GIT-CLIFF" = "${stand_in_git_cliff}"
+STAND_IN_GIT_CLIFF_VERSION = "2.14.1"
+STAND_IN_GIT_CLIFF_OUTPUT = """
+## [1.2.3](https://example.invalid/o/r/compare/v1.2.2...v1.2.3) (2026-01-01)
+
+A reviewed draft.
+"""
+STAND_IN_GIT_CLIFF_REQUIRE = '[["--tag", "v1.2.3"], ["--unreleased"], ["--output", "-"], ["--no-exec"]]'
+
+[expect]
+exit = 0
+stdout_exact = """
+## [1.2.3](https://example.invalid/o/r/compare/v1.2.2...v1.2.3) (2026-01-01)
+
+A reviewed draft.
+"""

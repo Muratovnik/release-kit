@@ -1,0 +1,22 @@
+description = """
+A project whose relkit.toml declares no [changelog.generator] keeps curated entries:
+notes --draft is refused with exit 2 and a generation_error that says no generator is
+configured, and nothing is drafted."""
+
+[[fixture.commits]]
+message = "feat: initial API"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "strict"
+"""
+
+[run]
+args = ["notes", "1.2.3", "--draft", "--json"]
+
+[expect]
+exit = 2
+stderr = ["relkit notes: no [changelog.generator] is configured"]
+json = """
+{"command": ["notes"], "errors": [{"code": "generation_error"}]}
+"""

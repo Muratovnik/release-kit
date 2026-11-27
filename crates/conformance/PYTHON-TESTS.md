@@ -141,34 +141,83 @@ tests. [COVERAGE.md](COVERAGE.md) maps the same surfaces to cases.
 
 | Test | Where | Cases, module or surface |
 | --- | --- | --- |
-| (rows follow) | | |
+| `test_a_renamed_profile_is_accepted_and_says_what_it_is_now_called` | withdrawn | the `vue-like` profile ([D6](DIFFERENCES.md#d6)) |
+| `test_a_current_profile_is_not_reported_as_deprecated` | withdrawn | the notice for the `vue-like` profile ([D6](DIFFERENCES.md#d6)) |
+| `test_a_profile_that_was_never_a_name_is_still_refused` | case | `notes-unknown-profile-refuses` |
+| `test_an_engine_is_recorded_and_an_unknown_one_is_refused` | case | `notes-draft-unknown-generator-engine-refuses`, `notes-draft-asks-git-cliff-for-the-unreleased-entry-of-the-version` |
+| `test_a_command_is_recorded_exactly_as_written` | withdrawn | `generator.command` ([D6](DIFFERENCES.md#d6)) |
+| `test_exactly_one_of_engine_and_command_is_required` | case | `notes-draft-generator-without-an-engine-refuses`; an engine beside a command is `generator.command` ([D6](DIFFERENCES.md#d6)) |
+| `test_an_unknown_generator_key_is_refused` | case | `notes-draft-unknown-generator-key-refuses` |
+| `test_no_generator_leaves_the_project_on_curated_entries` | case | `notes-draft-without-a-generator-refuses`, `notes-prints-the-entry-byte-for-byte-and-reports-on-stderr` |
+| `test_draft_units_default_to_commits_and_accept_first_parent` | case | `notes-draft-commits-units-list-every-releasable-commit`, `notes-draft-first-parent-lists-merges-and-direct-commits` |
+| `test_unknown_draft_units_are_refused_with_the_allowed_values` | case | `notes-draft-unknown-units-refuse` |
+| `test_a_project_without_a_generator_is_told_so` | case | `notes-draft-without-a-generator-refuses` |
+| `test_a_declared_command_runs_exactly_as_written` | withdrawn | `generator.command` ([D6](DIFFERENCES.md#d6)) |
+| `test_an_engine_is_resolved_and_asked_for_the_pending_tag` | case | `notes-draft-asks-git-cliff-for-the-unreleased-entry-of-the-version` |
+| `test_a_failing_generator_reports_its_own_last_line` | case | `notes-draft-failing-git-cliff-reports-its-diagnostic` |
+| `test_an_empty_draft_is_refused_rather_than_returned` | case | `notes-draft-empty-git-cliff-output-is-refused` |
+| `test_a_produced_draft_is_returned_unchanged` | case | `notes-draft-asks-git-cliff-for-the-unreleased-entry-of-the-version`, `notes-draft-keeps-the-line-endings-and-text-of-the-git-cliff-output` |
 
 ## `tests/test_changelog_generation.py`
 
 | Test | Where | Cases, module or surface |
 | --- | --- | --- |
-| (rows follow) | | |
+| `test_explicit_range_keeps_only_its_verified_tag_boundary` | case | `notes-draft-from-tag-keeps-only-its-tag-as-the-boundary` |
+| `test_unknown_branch_and_invalid_ref_are_refused_before_resolving_engine` | case | `notes-draft-from-tag-refuses-a-name-that-is-no-local-tag` |
+| `test_tag_outside_head_ancestry_is_refused` | case | `notes-draft-from-tag-refuses-a-tag-outside-the-history-of-head` |
+| `test_a_tag_sharing_its_short_name_with_a_branch_is_refused` | case | `notes-draft-from-tag-refuses-a-tag-named-like-a-branch` |
+| `test_custom_command_does_not_run_when_from_tag_cannot_be_applied` | withdrawn | `generator.command` ([D6](DIFFERENCES.md#d6)) |
+| `test_failed_generator_cli_preserves_multiline_cause_and_hint` | case | `notes-draft-failing-git-cliff-reports-its-diagnostic` |
+| `test_failed_generator_bounds_diagnostics_and_keeps_both_ends` | unit | `notes::draft`: the diagnostic bounded to 4096 characters, keeping its first and last part |
+| `test_failed_generator_replaces_invalid_utf8_without_losing_the_cause` | case | `notes-draft-git-cliff-diagnostic-that-is-not-utf8-keeps-its-cause`; each invalid byte read as U+FFFD: `notes::draft` |
+| `test_failed_generator_uses_stdout_when_stderr_has_no_text` | case | `notes-draft-failing-git-cliff-without-a-diagnostic-reports-its-stdout` |
+| `test_silent_failed_generator_still_reports_its_exit_status` | case | `notes-draft-silent-git-cliff-failure-reports-its-exit-status` |
+| `test_custom_command_receives_exact_declared_arguments` | withdrawn | `generator.command` ([D6](DIFFERENCES.md#d6)) |
+| `test_custom_command_output_is_utf8_and_keeps_internal_line_endings` | case | `notes-draft-keeps-the-line-endings-and-text-of-the-git-cliff-output`, `notes-draft-git-cliff-output-that-is-not-utf8-is-refused` |
+| `test_timed_out_generator_cannot_leave_a_child_writing_after_return` | unit | `process`: git-cliff's process tree ended with it at the draft's timeout, which `notes::draft` sets |
 
 ## `tests/test_notes_write.py`
 
 | Test | Where | Cases, module or surface |
 | --- | --- | --- |
-| (rows follow) | | |
+| `test_the_entry_goes_after_the_title_and_unreleased_and_before_the_newest_entry` | case | `notes-draft-write-puts-the-entry-after-the-title-and-unreleased` |
+| `test_crlf_changelog_keeps_its_newline_style` | case | `notes-draft-write-keeps-the-crlf-of-the-changelog` |
+| `test_a_changelog_without_entries_gets_the_entry_at_its_end` | case | `notes-draft-write-appends-to-a-changelog-without-entries` |
+| `test_an_existing_entry_for_the_version_is_refused_and_the_file_untouched` | case | `notes-draft-write-refuses-an-existing-entry-for-the-version` |
+| `test_a_missing_changelog_is_refused_and_not_created` | case | `notes-draft-write-refuses-without-a-changelog` |
+| `test_write_without_draft_is_refused_before_reading_anything` | case | `notes-write-without-draft-is-refused` |
+| `test_a_composition_the_profile_would_not_find_is_refused` | case | `notes-draft-write-refuses-a-changelog-the-entry-would-be-lost-in` |
+| `test_a_draft_without_write_leaves_the_changelog_alone` | case | `notes-draft-without-write-leaves-the-changelog` |
+| `test_headings_inside_code_do_not_count_as_the_first_entry` | case | `notes-draft-write-skips-headings-inside-code` |
+| `test_entry_newlines_follow_the_file_not_the_generator` | case | `notes-draft-write-takes-the-newlines-of-the-changelog-not-of-git-cliff` |
 
 ## `tests/test_draft_units.py`
 
 | Test | Where | Cases, module or surface |
 | --- | --- | --- |
-| (rows follow) | | |
+| `test_commits_units_keep_the_engine_output_byte_for_byte` | case | `notes-draft-commits-units-list-every-releasable-commit` |
+| `test_first_parent_lists_merges_and_direct_commits_with_the_built_in_template` | case | `notes-draft-first-parent-lists-merges-and-direct-commits` |
+| `test_first_parent_without_from_tag_drafts_after_the_latest_tag` | case | `notes-draft-first-parent-without-from-tag-drafts-after-the-latest-tag` |
+| `test_first_parent_renders_with_a_project_owned_template` | case | `notes-draft-first-parent-renders-with-the-project-template` |
+| `test_the_hint_names_commits_behind_a_skipped_merge_and_an_unmarked_break` | case | `notes-draft-first-parent-lists-merges-and-direct-commits` |
+| `test_a_breaking_merge_does_not_flag_the_break_it_already_carries` | case | `notes-draft-first-parent-does-not-flag-a-break-the-merge-carries` |
+| `test_only_merges_with_skipped_subjects_name_that_cause` | case | `notes-draft-first-parent-names-the-merges-that-hide-every-releasable-commit`; its control, commits inside merged branches drafted as units: `notes-draft-commits-units-list-every-releasable-commit` |
+| `test_cli_prints_the_hint_and_reports_it_in_json` | case | `notes-draft-first-parent-lists-merges-and-direct-commits` |
+| `test_a_custom_command_is_refused_before_it_runs` | withdrawn | `generator.command` ([D6](DIFFERENCES.md#d6)) |
 
 ## `tests/test_draft_export.py`
 
 | Test | Where | Cases, module or surface |
 | --- | --- | --- |
-| (rows follow) | | |
+| `test_draft_output_cannot_replace_default_or_custom_changelog` | case | `notes-draft-output-may-not-replace-the-changelog` |
+| `test_draft_output_cannot_replace_hardlink_to_changelog` | unit | `notes`: `an_output_naming_the_changelog_or_the_policy_is_refused_by_any_name` in `crates/relkit/src/notes/tests.rs`; a fixture cannot make a hard link |
+| `test_draft_output_cannot_replace_symlink_to_changelog` | unit | `notes`: the same refusal for a symbolic link; a fixture commits a link through the index only, leaving none in the worktree |
+| `test_separate_output_receives_draft_and_preserves_history_and_policy` | case | `notes-draft-output-writes-the-draft-and-leaves-the-changelog-and-policy` |
+| `test_unknown_generation_cleanup_remains_an_explicit_structured_refusal` | unit | `notes::draft` with `process`: a cleanup of git-cliff's process tree that cannot be confirmed is `generation_cleanup_unconfirmed`, exit 2, and no output file |
 
 ## `tests/test_changelog_smoke.py`
 
 | Test | Where | Cases, module or surface |
 | --- | --- | --- |
-| (rows follow) | | |
+| `test_existing_workspace_is_refused_without_modifying_it` | withdrawn | the changelog smoke of the Python distribution check, `tools/smoke_changelog.py` on the zipapp; its draft scenario is in the cases of the next row |
+| `test_fixture_contains_real_output_safety_controls_without_a_hosted_remote` | case | `notes-draft-keeps-the-draft-on-stdout-and-runs-no-template-command`, `notes-draft-builds-offline-from-a-copy-of-release-kit-s-template` |

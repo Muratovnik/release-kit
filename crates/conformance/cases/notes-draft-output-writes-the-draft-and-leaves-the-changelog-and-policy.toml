@@ -1,0 +1,41 @@
+description = """
+A draft's --output naming a separate file receives the drafted entry byte for byte, and
+the changelog and relkit.toml are left as they were."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "strict"
+
+[changelog.generator]
+engine = "git-cliff"
+"""
+"CHANGELOG.md" = "# Changelog\r\n\r\n## [1.1.0]\r\n\r\nKeep the old release.\r\n"
+
+[run]
+args = ["notes", "1.2.0", "--draft", "--json", "--output", "release notes.md"]
+
+[run.env]
+RELKIT_GIT_CLIFF = "${stand_in_git_cliff}"
+"RELKIT_GIT-CLIFF" = "${stand_in_git_cliff}"
+STAND_IN_GIT_CLIFF_VERSION = "2.14.1"
+STAND_IN_GIT_CLIFF_OUTPUT = "## [1.2.0]\n\nA reviewed draft.\n"
+
+[expect]
+exit = 0
+json = """
+{"command": ["notes"], "data": {"output": "${root}/release notes.md"}, "errors": []}
+"""
+
+[expect.files]
+"release notes.md" = "## [1.2.0]\n\nA reviewed draft.\n"
+"CHANGELOG.md" = "# Changelog\r\n\r\n## [1.1.0]\r\n\r\nKeep the old release.\r\n"
+"relkit.toml" = """
+[changelog]
+profile = "strict"
+
+[changelog.generator]
+engine = "git-cliff"
+"""

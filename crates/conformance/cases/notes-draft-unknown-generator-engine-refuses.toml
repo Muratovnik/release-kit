@@ -1,0 +1,31 @@
+description = """
+A [changelog.generator] engine relkit does not provision is refused when relkit.toml
+loads: exit 2, a configuration_error naming the setting and the one engine there is,
+git-cliff; git-cliff is never run."""
+
+[[fixture.commits]]
+message = "feat: initial API"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "strict"
+
+[changelog.generator]
+engine = "conventional-changelog"
+"""
+
+[run]
+args = ["notes", "1.2.3", "--draft", "--json"]
+
+[run.env]
+RELKIT_GIT_CLIFF = "${stand_in_git_cliff}"
+"RELKIT_GIT-CLIFF" = "${stand_in_git_cliff}"
+STAND_IN_GIT_CLIFF_VERSION = "2.14.1"
+
+[expect]
+exit = 2
+stderr = ["relkit notes: ${root}/relkit.toml: changelog.generator.engine must be one of: git-cliff"]
+files_absent = ["${scratch}/git-cliff/calls.jsonl"]
+json = """
+{"command": ["notes"], "errors": [{"code": "configuration_error"}]}
+"""

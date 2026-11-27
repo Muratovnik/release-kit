@@ -1,0 +1,128 @@
+description = """
+A breaking commit behind a merge that is itself marked breaking is not reported as
+hidden: the entry already carries the break. A break behind a merge that is not marked
+still is."""
+
+[fixture]
+remote = true
+remote_url = "https://github.com/example-owner/example-project.git"
+
+[fixture.engines.git-cliff]
+version = "2.14.1"
+archives = "official"
+
+[[fixture.commits]]
+message = "feat: initial API"
+[fixture.commits.files]
+"relkit.toml" = '''
+[changelog]
+profile = "conventional-changelog"
+units = "first-parent"
+
+[changelog.generator]
+engine = "git-cliff"
+'''
+
+[[fixture.commits]]
+message = "feat(api): add widgets"
+branch = "widgets"
+
+[[fixture.commits]]
+message = "fix(api): handle an empty widget"
+
+[[fixture.commits]]
+message = "feat(api): accept widget sizes"
+
+[[fixture.commits]]
+message = "feat(api): widgets"
+branch = "main"
+merge = ["widgets"]
+
+[[fixture.commits]]
+message = "feat(ui): dark mode"
+branch = "tidy"
+
+[[fixture.commits]]
+message = "chore: tidy the build"
+branch = "main"
+merge = ["tidy"]
+
+[[fixture.commits]]
+message = "feat(cli): add an inner flag"
+branch = "inner"
+
+[[fixture.commits]]
+message = "feat(cli): inner flags"
+branch = "integration"
+start = "main"
+merge = ["inner"]
+
+[[fixture.commits]]
+message = "fix(cli): integration repair"
+
+[[fixture.commits]]
+message = "feat(cli): command line"
+branch = "main"
+merge = ["integration"]
+
+[[fixture.commits]]
+message = "fix: direct repair"
+
+[[fixture.commits]]
+message = "feat(io)!: drop the old file format"
+branch = "storage"
+
+[[fixture.commits]]
+message = "feat(io): new storage"
+branch = "main"
+merge = ["storage"]
+
+[[fixture.tags]]
+name = "v1.0.0"
+message = "v1.0.0"
+target = "HEAD~5"
+
+[[fixture.tags]]
+name = "v1.1.0-rc.1"
+message = "v1.1.0-rc.1"
+target = "HEAD~4"
+
+[[fixture.commits]]
+message = "feat(db)!: drop the old schema"
+branch = "marked"
+
+[[fixture.commits]]
+message = "feat(db)!: new schema"
+branch = "main"
+merge = ["marked"]
+
+[run]
+args = ["notes", "1.1.0", "--draft", "--json", "--from-tag", "v1.0.0"]
+
+[run.env]
+RELKIT_CACHE_DIR = "${engine_cache}"
+RELKIT_APPROVED_EXTERNAL_CACHE = "${engine_cache}"
+
+[expect]
+exit = 0
+json = """
+{
+  "command": ["notes"],
+  "data": {
+    "notes": "## [1.1.0](https://github.com/example-owner/example-project/compare/v1.0.0...v1.1.0) (${today})\\n\\n### BREAKING CHANGES\\n\\n- **db:** new schema ([52356b4](https://github.com/example-owner/example-project/commit/${rev:HEAD}))\\n\\n### Features\\n\\n- **cli:** command line ([d7a5a48](https://github.com/example-owner/example-project/commit/${rev:HEAD~3}))\\n- **io:** new storage ([1b10a69](https://github.com/example-owner/example-project/commit/${rev:HEAD~1}))\\n\\n### Bug Fixes\\n\\n- direct repair ([2cd0204](https://github.com/example-owner/example-project/commit/${rev:HEAD~2}))\\n",
+    "hidden_changes": [
+      {
+        "reason": "merge_skipped",
+        "merge": {"id": "${rev:HEAD~4}", "subject": "chore: tidy the build"},
+        "commits": [{"id": "${rev:HEAD~4^2}", "subject": "feat(ui): dark mode", "breaking": false}]
+      },
+      {
+        "reason": "breaking_not_marked",
+        "merge": {"id": "${rev:HEAD~1}", "subject": "feat(io): new storage"},
+        "commits": [{"id": "${rev:HEAD~1^2}", "subject": "feat(io)!: drop the old file format", "breaking": true}]
+      }
+    ]
+  },
+  "errors": []
+}
+"""

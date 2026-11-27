@@ -1,0 +1,132 @@
+description = """
+units = "first-parent" drafts one line per commit on the first-parent line of HEAD in the
+range: a merge stands for its branch under its own subject, a direct commit is its own
+line, and commits inside merged branches never appear. With the built-in template, linked
+to the GitHub origin, and --from-tag, the JSON result carries the draft and the changes
+the unit hides: a feature behind a merge whose subject the parsers skip, and a break
+behind a merge not marked breaking. Standard error lists them by merge for review."""
+
+[fixture]
+remote = true
+remote_url = "https://github.com/example-owner/example-project.git"
+
+[fixture.engines.git-cliff]
+version = "2.14.1"
+archives = "official"
+
+[[fixture.commits]]
+message = "feat: initial API"
+[fixture.commits.files]
+"relkit.toml" = '''
+[changelog]
+profile = "conventional-changelog"
+units = "first-parent"
+
+[changelog.generator]
+engine = "git-cliff"
+'''
+
+[[fixture.commits]]
+message = "feat(api): add widgets"
+branch = "widgets"
+
+[[fixture.commits]]
+message = "fix(api): handle an empty widget"
+
+[[fixture.commits]]
+message = "feat(api): accept widget sizes"
+
+[[fixture.commits]]
+message = "feat(api): widgets"
+branch = "main"
+merge = ["widgets"]
+
+[[fixture.commits]]
+message = "feat(ui): dark mode"
+branch = "tidy"
+
+[[fixture.commits]]
+message = "chore: tidy the build"
+branch = "main"
+merge = ["tidy"]
+
+[[fixture.commits]]
+message = "feat(cli): add an inner flag"
+branch = "inner"
+
+[[fixture.commits]]
+message = "feat(cli): inner flags"
+branch = "integration"
+start = "main"
+merge = ["inner"]
+
+[[fixture.commits]]
+message = "fix(cli): integration repair"
+
+[[fixture.commits]]
+message = "feat(cli): command line"
+branch = "main"
+merge = ["integration"]
+
+[[fixture.commits]]
+message = "fix: direct repair"
+
+[[fixture.commits]]
+message = "feat(io)!: drop the old file format"
+branch = "storage"
+
+[[fixture.commits]]
+message = "feat(io): new storage"
+branch = "main"
+merge = ["storage"]
+
+[[fixture.tags]]
+name = "v1.0.0"
+message = "v1.0.0"
+target = "HEAD~5"
+
+[[fixture.tags]]
+name = "v1.1.0-rc.1"
+message = "v1.1.0-rc.1"
+target = "HEAD~4"
+
+[run]
+args = ["notes", "1.1.0", "--draft", "--json", "--from-tag", "v1.0.0"]
+
+[run.env]
+RELKIT_CACHE_DIR = "${engine_cache}"
+RELKIT_APPROVED_EXTERNAL_CACHE = "${engine_cache}"
+
+[expect]
+exit = 0
+stderr = [
+    "relkit notes: review: 1 releasable commit(s) are not in this entry: they reached the main line only through a merge whose subject the changelog parsers skip. Give the merge a releasable subject, or say what readers need in the entry before committing it:",
+    "relkit notes:   a3913b9 chore: tidy the build",
+    "relkit notes:     80191eb feat(ui): dark mode",
+    "relkit notes: review: 1 breaking commit(s) are behind a merge the entry lists without marking it breaking. Describe the break in the entry before committing it:",
+    "relkit notes:   1b10a69 feat(io): new storage",
+    "relkit notes:     56f0f26 feat(io)!: drop the old file format",
+]
+json = """
+{
+  "command": ["notes"],
+  "data": {
+    "version": "1.1.0",
+    "notes": "## [1.1.0](https://github.com/example-owner/example-project/compare/v1.0.0...v1.1.0) (${today})\\n\\n### Features\\n\\n- **api:** widgets ([98112c7](https://github.com/example-owner/example-project/commit/${rev:HEAD~4}))\\n- **cli:** command line ([d7a5a48](https://github.com/example-owner/example-project/commit/${rev:HEAD~2}))\\n- **io:** new storage ([1b10a69](https://github.com/example-owner/example-project/commit/${rev:HEAD}))\\n\\n### Bug Fixes\\n\\n- direct repair ([2cd0204](https://github.com/example-owner/example-project/commit/${rev:HEAD~1}))\\n",
+    "hidden_changes": [
+      {
+        "reason": "merge_skipped",
+        "merge": {"id": "${rev:HEAD~3}", "subject": "chore: tidy the build"},
+        "commits": [{"id": "${rev:HEAD~3^2}", "subject": "feat(ui): dark mode", "breaking": false}]
+      },
+      {
+        "reason": "breaking_not_marked",
+        "merge": {"id": "${rev:HEAD}", "subject": "feat(io): new storage"},
+        "commits": [{"id": "${rev:HEAD^2}", "subject": "feat(io)!: drop the old file format", "breaking": true}]
+      }
+    ],
+    "written": null
+  },
+  "errors": []
+}
+"""

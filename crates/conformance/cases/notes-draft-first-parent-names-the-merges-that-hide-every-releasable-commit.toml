@@ -1,0 +1,63 @@
+description = """
+When every releasable commit reached the main line only through merges whose subjects the
+parsers skip, a first-parent draft has nothing to list: it is refused with exit 2 naming
+that cause, the number of commits and merges, and which merge hides which commits, rather
+than saying there may be no releasable commits."""
+
+[fixture]
+remote = true
+remote_url = "https://github.com/example-owner/example-project.git"
+
+[fixture.engines.git-cliff]
+version = "2.14.1"
+archives = "official"
+
+[[fixture.commits]]
+message = "feat: initial API"
+[fixture.commits.files]
+"relkit.toml" = '''
+[changelog]
+profile = "conventional-changelog"
+units = "first-parent"
+
+[changelog.generator]
+engine = "git-cliff"
+'''
+
+[[fixture.commits]]
+message = "feat: first hidden feature"
+branch = "topic"
+
+[[fixture.commits]]
+message = "fix: hidden repair"
+
+[[fixture.commits]]
+message = "Merge branch 'topic'"
+branch = "main"
+merge = ["topic"]
+
+[[fixture.tags]]
+name = "v1.0.0"
+message = "v1.0.0"
+target = "HEAD~1"
+
+[run]
+args = ["notes", "1.1.0", "--draft", "--json"]
+
+[run.env]
+RELKIT_CACHE_DIR = "${engine_cache}"
+RELKIT_APPROVED_EXTERNAL_CACHE = "${engine_cache}"
+
+[expect]
+exit = 2
+stderr = [
+    "relkit notes: no releasable commit for 1.1.0 is on the first-parent line of HEAD: 2 releasable commit(s) reached it only through 1 merge(s) whose subjects the changelog parsers skip.",
+    "review: 2 releasable commit(s) are not in this entry: they reached the main line only through a merge whose subject the changelog parsers skip.",
+    "  f9aa9cf Merge branch 'topic'",
+    "    176747b fix: hidden repair",
+    "    a4c9903 feat: first hidden feature",
+]
+stderr_absent = ["since the last tag"]
+json = """
+{"command": ["notes"], "errors": [{"code": "generation_error"}]}
+"""

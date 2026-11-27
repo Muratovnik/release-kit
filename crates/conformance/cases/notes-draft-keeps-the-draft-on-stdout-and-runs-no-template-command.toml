@@ -1,0 +1,124 @@
+description = """
+A draft never writes the changelog and never runs a command the template names: with a
+cliff.toml that sets output = "CHANGELOG.md" and a postprocessor command, and
+GIT_CLIFF_PREPEND naming the changelog, the real git-cliff still prints the draft on
+standard output, the changelog is left byte for byte and the postprocessor command's file
+does not appear."""
+
+[fixture.engines.git-cliff]
+version = "2.14.1"
+archives = "official"
+
+[[fixture.commits]]
+message = "feat: initial API"
+[fixture.commits.files]
+"relkit.toml" = '''
+[changelog]
+profile = "conventional-changelog"
+
+[changelog.generator]
+engine = "git-cliff"
+'''
+"cliff.toml" = '''
+# git-cliff configuration producing the layout the `conventional-changelog` profile
+# validates: a dated comparison heading (or first-release tag link), bounded section
+# names, and a commit link on each bullet's first line. Keep these properties when
+# editing; `relkit notes --draft` validates the generated entry.
+#
+# Sections are ordered by the hidden sort key in each group name; `striptags` removes it.
+
+[changelog]
+output = "CHANGELOG.md"
+postprocessors = [{ pattern = ".*", replace_command = "relkit-case-command write unexpected-processor-write ran" }]
+body = """
+{% if version %}## [{{ version | trim_start_matches(pat="v") }}]({{ self::remote_url() }}{% if previous.version %}/compare/{{ previous.version }}...{{ version }}{% else %}/releases/tag/{{ version }}{% endif %}) ({{ timestamp | date(format="%Y-%m-%d") }}){% else %}## [Unreleased]{% endif %}
+{% for group, group_commits in commits | group_by(attribute="group") %}
+### {{ group | striptags | trim }}
+
+{% for commit in group_commits -%}
+- {% if commit.scope %}**{{ commit.scope }}:** {% endif %}{{ commit.message }} ([{{ commit.id | truncate(length=7, end="") }}]({{ self::remote_url() }}/commit/{{ commit.id }}))
+{% if commit.breaking_description and commit.breaking_description != commit.message %}
+{{ "  " }}{{ commit.breaking_description | replace(from="\n", to="\n  ") }}
+
+{% endif -%}
+{% endfor %}
+{%- endfor %}
+{%- macro remote_url() -%}
+  https://github.com/{{ remote.github.owner }}/{{ remote.github.repo }}
+{%- endmacro -%}
+"""
+trim = true
+
+[git]
+conventional_commits = true
+filter_unconventional = true
+filter_commits = true
+protect_breaking_commits = true
+# Include the chosen public change types and every breaking change. Type names are
+# case-insensitive under Conventional Commits; a longer prefix is a different type.
+commit_parsers = [
+    { field = "breaking", pattern = "^true$", group = "<!-- 0 -->BREAKING CHANGES" },
+    { message = '(?i)^feat(\([^()]+\))?!?:', group = "<!-- 1 -->Features" },
+    { message = '(?i)^fix(\([^()]+\))?!?:', group = "<!-- 2 -->Bug Fixes" },
+    { message = '(?i)^perf(\([^()]+\))?!?:', group = "<!-- 3 -->Performance Improvements" },
+    { message = '(?i)^revert(\([^()]+\))?!?:', group = "<!-- 4 -->Reverts" },
+    { message = ".*", skip = true },
+]
+
+[remote.github]
+owner = "example-owner"
+repo = "example-project"
+'''
+"CHANGELOG.md" = '''
+# Changelog
+
+## [Unreleased]
+
+Human notes awaiting review.
+'''
+
+[[fixture.commits]]
+message = "fix(core): repair retries"
+
+[[fixture.commits]]
+message = "chore: tidy"
+
+[[fixture.commits]]
+message = "feat(api): accept widget sizes"
+
+[[fixture.tags]]
+name = "v1.0.0"
+message = "v1.0.0"
+target = "HEAD~3"
+
+[run]
+args = ["notes", "1.1.0", "--draft"]
+
+[run.env]
+RELKIT_CACHE_DIR = "${engine_cache}"
+RELKIT_APPROVED_EXTERNAL_CACHE = "${engine_cache}"
+GIT_CLIFF_PREPEND = "CHANGELOG.md"
+
+[expect]
+exit = 0
+stdout_exact = """
+## [1.1.0](https://github.com/example-owner/example-project/compare/v1.0.0...v1.1.0) (${today})
+
+### Features
+
+- **api:** accept widget sizes ([33973d2](https://github.com/example-owner/example-project/commit/${rev:HEAD}))
+
+### Bug Fixes
+
+- **core:** repair retries ([90d7327](https://github.com/example-owner/example-project/commit/${rev:HEAD~2}))
+"""
+files_absent = ["unexpected-processor-write"]
+
+[expect.files]
+"CHANGELOG.md" = """
+# Changelog
+
+## [Unreleased]
+
+Human notes awaiting review.
+"""

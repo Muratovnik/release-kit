@@ -1,0 +1,32 @@
+description = """
+A key [changelog.generator] does not know is refused by name when relkit.toml loads,
+exit 2, instead of being ignored: a misspelt setting must not look as if it took
+effect."""
+
+[[fixture.commits]]
+message = "feat: initial API"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "strict"
+
+[changelog.generator]
+engine = "git-cliff"
+preset = "angular"
+"""
+
+[run]
+args = ["notes", "1.2.3", "--draft", "--json"]
+
+[run.env]
+RELKIT_GIT_CLIFF = "${stand_in_git_cliff}"
+"RELKIT_GIT-CLIFF" = "${stand_in_git_cliff}"
+STAND_IN_GIT_CLIFF_VERSION = "2.14.1"
+
+[expect]
+exit = 2
+stderr = ["relkit notes: ${root}/relkit.toml: unknown [changelog.generator] key(s): preset"]
+files_absent = ["${scratch}/git-cliff/calls.jsonl"]
+json = """
+{"command": ["notes"], "errors": [{"code": "configuration_error"}]}
+"""

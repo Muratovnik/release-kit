@@ -1,0 +1,41 @@
+description = """
+The entry --write inserts takes the changelog's newline style, not git-cliff's: a draft
+written with CRLF and trailing blank lines goes into an LF changelog as LF lines, ending
+the file with one newline."""
+
+[[fixture.commits]]
+message = "docs: start the changelog"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[changelog.generator]
+engine = "git-cliff"
+"""
+"cliff.toml" = "# The project's template; this case's git-cliff is a stand-in that reads none.\n"
+"CHANGELOG.md" = "# Changelog\n"
+
+[run]
+args = ["notes", "1.1.0", "--draft", "--write", "--json"]
+
+[run.env]
+RELKIT_GIT_CLIFF = "${stand_in_git_cliff}"
+"RELKIT_GIT-CLIFF" = "${stand_in_git_cliff}"
+STAND_IN_GIT_CLIFF_VERSION = "2.14.1"
+STAND_IN_GIT_CLIFF_OUTPUT = "## [1.1.0](https://example.invalid/compare/v1.0.0...v1.1.0) (2026-02-03)\r\n\r\n### Features\r\n\r\n- add widgets ([abc1234](https://example.invalid/commit/abc1234567))\r\n\r\n\r\n"
+
+[expect]
+exit = 0
+
+[expect.files]
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.1.0](https://example.invalid/compare/v1.0.0...v1.1.0) (2026-02-03)
+
+### Features
+
+- add widgets ([abc1234](https://example.invalid/commit/abc1234567))
+"""

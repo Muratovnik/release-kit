@@ -1,0 +1,43 @@
+description = """
+--from-tag naming a tag that HEAD does not descend from is refused with exit 2: the range
+from it would not be this line's changes. git-cliff is not asked for anything."""
+
+[[fixture.commits]]
+message = "feat: initial API"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "strict"
+
+[changelog.generator]
+engine = "git-cliff"
+"""
+
+[[fixture.commits]]
+message = "feat: unrelated release line"
+branch = "other"
+
+[[fixture.commits]]
+message = "fix: repaired behavior"
+branch = "main"
+
+[[fixture.tags]]
+name = "v2.0.0"
+message = "v2.0.0"
+target = "other"
+
+[run]
+args = ["notes", "1.1.0", "--draft", "--json", "--from-tag", "v2.0.0"]
+
+[run.env]
+RELKIT_GIT_CLIFF = "${stand_in_git_cliff}"
+"RELKIT_GIT-CLIFF" = "${stand_in_git_cliff}"
+STAND_IN_GIT_CLIFF_VERSION = "2.14.1"
+
+[expect]
+exit = 2
+stderr = ["--from-tag must name an existing local tag reachable from HEAD"]
+files_absent = ["${scratch}/git-cliff/calls.jsonl"]
+json = """
+{"command": ["notes"], "errors": [{"code": "generation_error"}]}
+"""

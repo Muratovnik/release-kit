@@ -1,0 +1,41 @@
+description = """
+When git-cliff fails, notes --draft is refused with exit 2 and a generation_error that
+gives git-cliff's exit code and its whole diagnostic from standard error, cause and
+final hint, without the terminal colours and without what it wrote on standard output;
+the summary line follows the diagnostic."""
+
+[[fixture.commits]]
+message = "feat: initial API"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "strict"
+
+[changelog.generator]
+engine = "git-cliff"
+"""
+
+[run]
+args = ["notes", "1.1.0", "--draft", "--json"]
+
+[run.env]
+RELKIT_GIT_CLIFF = "${stand_in_git_cliff}"
+"RELKIT_GIT-CLIFF" = "${stand_in_git_cliff}"
+STAND_IN_GIT_CLIFF_VERSION = "2.14.1"
+STAND_IN_GIT_CLIFF_EXIT = "101"
+STAND_IN_GIT_CLIFF_OUTPUT = "unrelated stdout detail\n"
+STAND_IN_GIT_CLIFF_STDERR = "\U0000001b[31mERROR\U0000001b[0m could not get github metadata\nCaused by:\n    invalid peer certificate: UnknownIssuer\nnote: run with RUST_BACKTRACE=full for a verbose backtrace.\n"
+
+[expect]
+exit = 2
+stderr = [
+    "relkit notes: ",
+    "exited 101: ERROR could not get github metadata",
+    "Caused by:",
+    "    invalid peer certificate: UnknownIssuer",
+    "note: run with RUST_BACKTRACE=full for a verbose backtrace.",
+]
+stderr_absent = ["unrelated stdout detail", "\U0000001b"]
+json = """
+{"command": ["notes"], "errors": [{"code": "generation_error"}]}
+"""

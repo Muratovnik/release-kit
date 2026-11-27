@@ -1,0 +1,69 @@
+description = """
+The relkit.toml of examples/minimal, as it ships and with no cliff.toml beside it, drafts
+the first release through the real git-cliff and the built-in template: the entry links
+to the GitHub repository the origin remote names, with a release-tag link for the
+declared first version, and is checked byte for byte."""
+
+[fixture]
+remote = true
+remote_url = "https://github.com/example-owner/example-project.git"
+
+[fixture.engines.git-cliff]
+version = "2.14.1"
+archives = "official"
+
+[[fixture.commits]]
+message = "feat: initial API"
+[fixture.commits.files]
+"relkit.toml" = '''
+# The one file release-kit needs in a project. Copy it to the Git root, then add `.cache/`
+# to the project's `.gitignore` before the first `relkit audit` downloads its scanners.
+#
+# Without `.betterleaks.toml` the secret scan uses Betterleaks' maintained default rules;
+# without `cliff.toml`, `relkit notes --draft` uses the built-in template for the
+# conventional-changelog profile, linking entries to the repository named by `origin`.
+# Add either file only to change what these defaults do.
+
+[exposure]
+required_ignores = [".cache"]
+
+[changelog]
+profile = "conventional-changelog"
+first_version = "0.1.0"
+
+[changelog.generator]
+engine = "git-cliff"
+'''
+
+[[fixture.commits]]
+message = "fix(core): repair retries"
+
+[[fixture.commits]]
+message = "chore: tidy"
+
+[[fixture.commits]]
+message = "feat(api): accept widget sizes"
+
+
+
+[run]
+args = ["notes", "0.1.0", "--draft"]
+
+[run.env]
+RELKIT_CACHE_DIR = "${engine_cache}"
+RELKIT_APPROVED_EXTERNAL_CACHE = "${engine_cache}"
+
+[expect]
+exit = 0
+stdout_exact = """
+## [0.1.0](https://github.com/example-owner/example-project/releases/tag/v0.1.0) (${today})
+
+### Features
+
+- initial API ([b9d1229](https://github.com/example-owner/example-project/commit/${rev:HEAD~3}))
+- **api:** accept widget sizes ([878dd92](https://github.com/example-owner/example-project/commit/${rev:HEAD}))
+
+### Bug Fixes
+
+- **core:** repair retries ([912176c](https://github.com/example-owner/example-project/commit/${rev:HEAD~2}))
+"""

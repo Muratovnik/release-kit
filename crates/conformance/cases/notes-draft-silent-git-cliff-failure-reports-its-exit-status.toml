@@ -1,0 +1,31 @@
+description = """
+When git-cliff fails without writing anything, the generation_error still gives its exit
+code, and nothing after it."""
+
+[[fixture.commits]]
+message = "feat: initial API"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "strict"
+
+[changelog.generator]
+engine = "git-cliff"
+"""
+
+[run]
+args = ["notes", "1.1.0", "--draft", "--json"]
+
+[run.env]
+RELKIT_GIT_CLIFF = "${stand_in_git_cliff}"
+"RELKIT_GIT-CLIFF" = "${stand_in_git_cliff}"
+STAND_IN_GIT_CLIFF_VERSION = "2.14.1"
+STAND_IN_GIT_CLIFF_EXIT = "17"
+
+[expect]
+exit = 2
+stderr = [" exited 17"]
+stderr_absent = ["exited 17:"]
+json = """
+{"command": ["notes"], "errors": [{"code": "generation_error"}]}
+"""

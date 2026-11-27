@@ -1,0 +1,79 @@
+description = """
+--from-tag must name an existing local tag: a branch, a tag that does not exist, a range
+and a path-like name are each refused with exit 2 before git-cliff is asked for
+anything."""
+
+[[fixture.commits]]
+message = "feat: initial API"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "strict"
+
+[changelog.generator]
+engine = "git-cliff"
+"""
+
+[[fixture.commits]]
+message = "fix: repaired behavior"
+
+[[fixture.tags]]
+name = "v1.0.0"
+message = "v1.0.0"
+target = "HEAD~1"
+
+[[steps]]
+args = ["notes", "1.1.0", "--draft", "--json", "--from-tag", "main"]
+[steps.env]
+RELKIT_GIT_CLIFF = "${stand_in_git_cliff}"
+"RELKIT_GIT-CLIFF" = "${stand_in_git_cliff}"
+STAND_IN_GIT_CLIFF_VERSION = "2.14.1"
+[steps.expect]
+exit = 2
+stderr = ["--from-tag must name an existing local tag reachable from HEAD"]
+files_absent = ["${scratch}/git-cliff/calls.jsonl"]
+json = """
+{"command": ["notes"], "errors": [{"code": "generation_error"}]}
+"""
+
+[[steps]]
+args = ["notes", "1.1.0", "--draft", "--json", "--from-tag", "v9.9.9"]
+[steps.env]
+RELKIT_GIT_CLIFF = "${stand_in_git_cliff}"
+"RELKIT_GIT-CLIFF" = "${stand_in_git_cliff}"
+STAND_IN_GIT_CLIFF_VERSION = "2.14.1"
+[steps.expect]
+exit = 2
+stderr = ["--from-tag must name an existing local tag reachable from HEAD"]
+files_absent = ["${scratch}/git-cliff/calls.jsonl"]
+json = """
+{"command": ["notes"], "errors": [{"code": "generation_error"}]}
+"""
+
+[[steps]]
+args = ["notes", "1.1.0", "--draft", "--json", "--from-tag", "v1.0.0..HEAD"]
+[steps.env]
+RELKIT_GIT_CLIFF = "${stand_in_git_cliff}"
+"RELKIT_GIT-CLIFF" = "${stand_in_git_cliff}"
+STAND_IN_GIT_CLIFF_VERSION = "2.14.1"
+[steps.expect]
+exit = 2
+stderr = ["--from-tag must name an existing local tag reachable from HEAD"]
+files_absent = ["${scratch}/git-cliff/calls.jsonl"]
+json = """
+{"command": ["notes"], "errors": [{"code": "generation_error"}]}
+"""
+
+[[steps]]
+args = ["notes", "1.1.0", "--draft", "--json", "--from-tag", "../v1.0.0"]
+[steps.env]
+RELKIT_GIT_CLIFF = "${stand_in_git_cliff}"
+"RELKIT_GIT-CLIFF" = "${stand_in_git_cliff}"
+STAND_IN_GIT_CLIFF_VERSION = "2.14.1"
+[steps.expect]
+exit = 2
+stderr = ["--from-tag must name an existing local tag reachable from HEAD"]
+files_absent = ["${scratch}/git-cliff/calls.jsonl"]
+json = """
+{"command": ["notes"], "errors": [{"code": "generation_error"}]}
+"""

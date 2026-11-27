@@ -1,0 +1,31 @@
+description = """
+git-cliff that succeeds with nothing but blanks has drafted no entry: notes --draft is
+refused with exit 2 and says there may be no releasable commits, rather than printing an
+empty entry that could be published."""
+
+[[fixture.commits]]
+message = "feat: initial API"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "strict"
+
+[changelog.generator]
+engine = "git-cliff"
+"""
+
+[run]
+args = ["notes", "1.2.3", "--draft", "--json"]
+
+[run.env]
+RELKIT_GIT_CLIFF = "${stand_in_git_cliff}"
+"RELKIT_GIT-CLIFF" = "${stand_in_git_cliff}"
+STAND_IN_GIT_CLIFF_VERSION = "2.14.1"
+STAND_IN_GIT_CLIFF_OUTPUT = "   \n"
+
+[expect]
+exit = 2
+stderr = ["produced no entry for 1.2.3; there may be no releasable commits since the last tag"]
+json = """
+{"command": ["notes"], "errors": [{"code": "generation_error"}]}
+"""

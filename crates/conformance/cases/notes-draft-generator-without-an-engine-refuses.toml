@@ -1,0 +1,24 @@
+description = """
+A [changelog.generator] table that names no engine is refused when relkit.toml loads:
+exit 2 and a configuration_error naming the table, rather than a draft from a guessed
+tool."""
+
+[[fixture.commits]]
+message = "feat: initial API"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "strict"
+
+[changelog.generator]
+"""
+
+[run]
+args = ["notes", "1.2.3", "--draft", "--json"]
+
+[expect]
+exit = 2
+stderr = ["relkit notes: ${root}/relkit.toml: [changelog.generator] needs"]
+json = """
+{"command": ["notes"], "errors": [{"code": "configuration_error"}]}
+"""

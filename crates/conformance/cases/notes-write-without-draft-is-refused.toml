@@ -1,0 +1,52 @@
+description = """
+--write composes a drafted entry, so without --draft it is refused with exit 2 before
+anything is read or generated, and the message gives the command to use; the changelog
+is left as it was and git-cliff is not run."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[changelog.generator]
+engine = "git-cliff"
+"""
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.0.0](https://example.invalid/releases/tag/v1.0.0) (2026-01-01)
+
+### Features
+
+- initial API ([def5678](https://example.invalid/commit/def5678901))
+"""
+
+[run]
+args = ["notes", "1.1.0", "--write", "--json"]
+
+[run.env]
+RELKIT_GIT_CLIFF = "${stand_in_git_cliff}"
+"RELKIT_GIT-CLIFF" = "${stand_in_git_cliff}"
+STAND_IN_GIT_CLIFF_VERSION = "2.14.1"
+
+[expect]
+exit = 2
+stderr = ["relkit notes: --write is only valid with --draft", "relkit notes 1.1.0 --draft --write"]
+files_absent = ["${scratch}/git-cliff/calls.jsonl"]
+json = """
+{"command": ["notes"], "errors": [{"code": "generation_error"}]}
+"""
+
+[expect.files]
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.0.0](https://example.invalid/releases/tag/v1.0.0) (2026-01-01)
+
+### Features
+
+- initial API ([def5678](https://example.invalid/commit/def5678901))
+"""

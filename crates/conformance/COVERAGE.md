@@ -427,5 +427,27 @@ files are what a step before wrote. The Python tests these cases replace are in
 
 ## Release-note drafts (`notes --draft`, `--from-tag`, `--write`)
 
-Rows follow with the cases of this surface; the Python tests it replaces are in
-[PYTHON-TESTS.md](PYTHON-TESTS.md).
+`relkit notes VERSION --draft` asks the pinned git-cliff for an entry and holds it to the
+`[changelog] profile`. Cases that check what a draft says run the real git-cliff 2.14.1
+from the engine archives (`fixture.engines`) and state the draft byte for byte, its date
+as `${today}`; cases that check what git-cliff is asked and how its failures are reported
+run `stand-in-git-cliff` (`src/bin/stand-in-git-cliff.rs`), selected by
+`RELKIT_GIT_CLIFF` and `RELKIT_GIT-CLIFF` at once. The Python tests these cases replace
+are in [PYTHON-TESTS.md](PYTHON-TESTS.md).
+
+| Behaviour | Status | Cases |
+| --- | --- | --- |
+| git-cliff asked for the unreleased changes under the version's tag, to standard output, with template commands off; the entry printed byte for byte, its text and inner CRLF kept | port | `notes-draft-asks-git-cliff-for-the-unreleased-entry-of-the-version`, `notes-draft-keeps-the-line-endings-and-text-of-the-git-cliff-output` |
+| always offline, with the built-in template and with the project's own | port | `notes-draft-runs-git-cliff-offline-with-the-project-template`, `notes-draft-builds-offline-from-a-copy-of-release-kit-s-template` |
+| without a `cliff.toml`, the `conventional-changelog` profile drafts with the built-in template linked to the GitHub `origin` (`examples/minimal` as it ships) | port | `notes-draft-minimal-example-uses-the-built-in-template`, `notes-draft-first-parent-lists-merges-and-direct-commits` |
+| a project `cliff.toml` is the template; its `output` file, `GIT_CLIFF_PREPEND` and postprocessor commands have no effect | port | `notes-draft-commits-units-list-every-releasable-commit`, `notes-draft-keeps-the-draft-on-stdout-and-runs-no-template-command` |
+| `RELKIT_GIT_CLIFF` names the operator's git-cliff; `RELKIT_GIT-CLIFF` is still read when it is not set | port | `notes-draft-reads-the-git-cliff-override-without-a-hyphen` |
+| a failing git-cliff: exit 2, `generation_error` with its exit code and its diagnostic without colours, from standard output when standard error has no text, readable around bytes that are not UTF-8 | port | `notes-draft-failing-git-cliff-reports-its-diagnostic`, `notes-draft-failing-git-cliff-without-a-diagnostic-reports-its-stdout`, `notes-draft-silent-git-cliff-failure-reports-its-exit-status`, `notes-draft-git-cliff-diagnostic-that-is-not-utf8-keeps-its-cause` |
+| an empty draft, or output that is not UTF-8, refused | port | `notes-draft-empty-git-cliff-output-is-refused`, `notes-draft-git-cliff-output-that-is-not-utf8-is-refused` |
+| the diagnostic bounded to 4096 characters keeping both ends; git-cliff's process tree ended at the timeout; an unconfirmed cleanup | not black-box | `test_failed_generator_bounds_diagnostics_and_keeps_both_ends` and `test_timed_out_generator_cannot_leave_a_child_writing_after_return` in `tests/test_changelog_generation.py`, `test_unknown_generation_cleanup_remains_an_explicit_structured_refusal` in `tests/test_draft_export.py` |
+| `[changelog.generator]`: no generator, no engine, an unknown engine or key refused; `[changelog] units` other than `commits` or `first-parent` refused | port | `notes-draft-without-a-generator-refuses`, `notes-draft-generator-without-an-engine-refuses`, `notes-draft-unknown-generator-engine-refuses`, `notes-draft-unknown-generator-key-refuses`, `notes-draft-unknown-units-refuse` |
+| `--from-tag`: the range from that exact tag as one entry; a name that is no local tag, a tag outside the history of `HEAD` or one named like a branch refused before git-cliff runs | port | `notes-draft-from-tag-keeps-only-its-tag-as-the-boundary`, `notes-draft-from-tag-refuses-a-name-that-is-no-local-tag`, `notes-draft-from-tag-refuses-a-tag-outside-the-history-of-head`, `notes-draft-from-tag-refuses-a-tag-named-like-a-branch` |
+| `units = "first-parent"`: one line per first-parent commit, with `--from-tag` and without it, with the built-in and the project's template; what the unit hides in `data.hidden_changes` and on standard error; refused when it hides every releasable commit | port | `notes-draft-first-parent-lists-merges-and-direct-commits`, `notes-draft-first-parent-without-from-tag-drafts-after-the-latest-tag`, `notes-draft-first-parent-renders-with-the-project-template`, `notes-draft-first-parent-does-not-flag-a-break-the-merge-carries`, `notes-draft-first-parent-names-the-merges-that-hide-every-releasable-commit` |
+| `--output` with `--draft`: the draft in a separate file; the changelog, by its default name or `--changelog`, refused | port | `notes-draft-output-writes-the-draft-and-leaves-the-changelog-and-policy`, `notes-draft-output-may-not-replace-the-changelog` |
+| `--write`: the entry after the title and Unreleased, before the newest entry or at the end, in the changelog's newline style; refused for an existing entry, a missing changelog or a result the profile would not find; without `--draft` refused | port | `notes-draft-write-puts-the-entry-after-the-title-and-unreleased`, `notes-draft-write-keeps-the-crlf-of-the-changelog`, `notes-draft-write-appends-to-a-changelog-without-entries`, `notes-draft-write-skips-headings-inside-code`, `notes-draft-write-takes-the-newlines-of-the-changelog-not-of-git-cliff`, `notes-draft-write-refuses-an-existing-entry-for-the-version`, `notes-draft-write-refuses-without-a-changelog`, `notes-draft-write-refuses-a-changelog-the-entry-would-be-lost-in`, `notes-write-without-draft-is-refused`, `notes-draft-without-write-leaves-the-changelog` |
+| `[changelog.generator] command` | withdrawn | — ([D6](DIFFERENCES.md#d6)) |

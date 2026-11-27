@@ -1,0 +1,54 @@
+description = """
+--write checks the changelog it would write: in a file whose code fence is left open the
+inserted entry would be swallowed by the fence, so the profile would still find no entry
+for the version. That is refused with exit 2 and write_refused, and the file is left
+byte for byte."""
+
+[[fixture.commits]]
+message = "docs: start the changelog"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[changelog.generator]
+engine = "git-cliff"
+"""
+"cliff.toml" = "# The project's template; this case's git-cliff is a stand-in that reads none.\n"
+"CHANGELOG.md" = """
+# Changelog
+
+```text
+an example left open
+"""
+
+[run]
+args = ["notes", "1.1.0", "--draft", "--write", "--json"]
+
+[run.env]
+RELKIT_GIT_CLIFF = "${stand_in_git_cliff}"
+"RELKIT_GIT-CLIFF" = "${stand_in_git_cliff}"
+STAND_IN_GIT_CLIFF_VERSION = "2.14.1"
+STAND_IN_GIT_CLIFF_OUTPUT = """
+## [1.1.0](https://example.invalid/compare/v1.0.0...v1.1.0) (2026-02-03)
+
+### Features
+
+- add widgets ([abc1234](https://example.invalid/commit/abc1234567))
+"""
+
+[expect]
+exit = 2
+stderr = ["relkit notes: ${root}/CHANGELOG.md: the changelog with this entry would still have no entry for 1.1.0"]
+json = """
+{"command": ["notes"], "errors": [{"code": "write_refused", "path": "${root}/CHANGELOG.md"}]}
+"""
+
+[expect.files]
+"CHANGELOG.md" = """
+# Changelog
+
+```text
+an example left open
+"""

@@ -1,0 +1,31 @@
+description = """
+git-cliff output that is not UTF-8 is refused with exit 2 and a generation_error saying
+so; nothing is printed as the entry."""
+
+[[fixture.commits]]
+message = "feat: initial API"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "strict"
+
+[changelog.generator]
+engine = "git-cliff"
+"""
+
+[run]
+args = ["notes", "1.1.0", "--draft", "--json"]
+
+[run.env]
+RELKIT_GIT_CLIFF = "${stand_in_git_cliff}"
+"RELKIT_GIT-CLIFF" = "${stand_in_git_cliff}"
+STAND_IN_GIT_CLIFF_VERSION = "2.14.1"
+# "## [1.1.0]\n\n" and a byte no UTF-8 text holds
+STAND_IN_GIT_CLIFF_OUTPUT_HEX = "232320 5b312e312e305d 0a0a ff0a"
+
+[expect]
+exit = 2
+stderr = ["did not produce UTF-8 output"]
+json = """
+{"command": ["notes"], "errors": [{"code": "generation_error"}]}
+"""

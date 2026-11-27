@@ -1,0 +1,51 @@
+description = """
+A draft's --output may not name the changelog it would later be composed into, the
+default CHANGELOG.md or one --changelog names: either is refused with exit 2 and
+io_error, the file is left byte for byte and no temporary file stays beside it."""
+
+[[fixture.commits]]
+message = "docs: record the releases"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "strict"
+
+[changelog.generator]
+engine = "git-cliff"
+"""
+"CHANGELOG.md" = "# Changelog\r\n\r\n## [1.1.0]\r\n\r\nKeep the old release.\r\n"
+"release history.md" = "# Changelog\r\n\r\n## [1.1.0]\r\n\r\nKeep the old release.\r\n"
+
+[[steps]]
+args = ["notes", "1.2.0", "--draft", "--json", "--output", "CHANGELOG.md"]
+[steps.env]
+RELKIT_GIT_CLIFF = "${stand_in_git_cliff}"
+"RELKIT_GIT-CLIFF" = "${stand_in_git_cliff}"
+STAND_IN_GIT_CLIFF_VERSION = "2.14.1"
+STAND_IN_GIT_CLIFF_OUTPUT = "## [1.2.0]\n\nA reviewed draft.\n"
+[steps.expect]
+exit = 2
+stderr = ["relkit notes: ${root}/CHANGELOG.md: output must not replace the changelog or its policy"]
+files_absent = [".CHANGELOG.md.*.tmp"]
+json = """
+{"command": ["notes"], "errors": [{"code": "io_error", "path": "${root}/CHANGELOG.md"}]}
+"""
+[steps.expect.files]
+"CHANGELOG.md" = "# Changelog\r\n\r\n## [1.1.0]\r\n\r\nKeep the old release.\r\n"
+
+[[steps]]
+args = ["notes", "1.2.0", "--draft", "--json", "--changelog", "release history.md", "--output", "release history.md"]
+[steps.env]
+RELKIT_GIT_CLIFF = "${stand_in_git_cliff}"
+"RELKIT_GIT-CLIFF" = "${stand_in_git_cliff}"
+STAND_IN_GIT_CLIFF_VERSION = "2.14.1"
+STAND_IN_GIT_CLIFF_OUTPUT = "## [1.2.0]\n\nA reviewed draft.\n"
+[steps.expect]
+exit = 2
+stderr = ["relkit notes: ${root}/release history.md: output must not replace the changelog or its policy"]
+files_absent = [".release history.md.*.tmp"]
+json = """
+{"command": ["notes"], "errors": [{"code": "io_error", "path": "${root}/release history.md"}]}
+"""
+[steps.expect.files]
+"release history.md" = "# Changelog\r\n\r\n## [1.1.0]\r\n\r\nKeep the old release.\r\n"

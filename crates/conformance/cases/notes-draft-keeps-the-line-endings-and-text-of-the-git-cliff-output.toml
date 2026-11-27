@@ -1,0 +1,28 @@
+description = """
+The draft is git-cliff's output read as UTF-8: text outside ASCII and the CRLF line
+endings inside the entry reach the printed entry as git-cliff wrote them; the entry ends
+with one newline, as notes prints a committed entry."""
+
+[[fixture.commits]]
+message = "feat: initial API"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "strict"
+
+[changelog.generator]
+engine = "git-cliff"
+"""
+
+[run]
+args = ["notes", "1.1.0", "--draft"]
+
+[run.env]
+RELKIT_GIT_CLIFF = "${stand_in_git_cliff}"
+"RELKIT_GIT-CLIFF" = "${stand_in_git_cliff}"
+STAND_IN_GIT_CLIFF_VERSION = "2.14.1"
+STAND_IN_GIT_CLIFF_OUTPUT = "## [1.1.0]\r\n\r\nИсправлено: café.\r\n"
+
+[expect]
+exit = 0
+stdout_exact = "## [1.1.0]\r\n\r\nИсправлено: café.\n"

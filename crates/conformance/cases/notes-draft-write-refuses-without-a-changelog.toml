@@ -1,0 +1,39 @@
+description = """
+--write needs the changelog to exist: without it the draft is refused with exit 2 and
+write_refused, asking for the file with its title, and no changelog is created."""
+
+[[fixture.commits]]
+message = "feat: initial API"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[changelog.generator]
+engine = "git-cliff"
+"""
+"cliff.toml" = "# The project's template; this case's git-cliff is a stand-in that reads none.\n"
+
+[run]
+args = ["notes", "1.1.0", "--draft", "--write", "--json"]
+
+[run.env]
+RELKIT_GIT_CLIFF = "${stand_in_git_cliff}"
+"RELKIT_GIT-CLIFF" = "${stand_in_git_cliff}"
+STAND_IN_GIT_CLIFF_VERSION = "2.14.1"
+STAND_IN_GIT_CLIFF_OUTPUT = """
+## [1.1.0](https://example.invalid/compare/v1.0.0...v1.1.0) (2026-02-03)
+
+### Features
+
+- add widgets ([abc1234](https://example.invalid/commit/abc1234567))
+"""
+
+[expect]
+exit = 2
+stderr = ["relkit notes: ${root}/CHANGELOG.md: --write needs an existing changelog; create it with its title first"]
+files_absent = ["CHANGELOG.md"]
+json = """
+{"command": ["notes"], "errors": [{"code": "write_refused", "path": "${root}/CHANGELOG.md"}]}
+"""

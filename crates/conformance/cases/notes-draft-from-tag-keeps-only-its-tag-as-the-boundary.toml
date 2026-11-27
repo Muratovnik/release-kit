@@ -1,0 +1,42 @@
+description = """
+--from-tag TAG drafts the range from that exact tag to HEAD as one entry: git-cliff gets
+the range refs/tags/TAG..HEAD, a tag pattern matching only TAG, and skip and ignore
+patterns that match no tag, and is not asked for the unreleased changes."""
+
+[[fixture.commits]]
+message = "feat: initial API"
+[fixture.commits.files]
+"relkit.toml" = """
+[changelog]
+profile = "strict"
+
+[changelog.generator]
+engine = "git-cliff"
+"""
+
+[[fixture.commits]]
+message = "fix: repaired behavior"
+
+[[fixture.tags]]
+name = "v1.0.0"
+message = "v1.0.0"
+target = "HEAD~1"
+
+[run]
+args = ["notes", "1.1.0", "--draft", "--from-tag", "v1.0.0"]
+
+[run.env]
+RELKIT_GIT_CLIFF = "${stand_in_git_cliff}"
+"RELKIT_GIT-CLIFF" = "${stand_in_git_cliff}"
+STAND_IN_GIT_CLIFF_VERSION = "2.14.1"
+STAND_IN_GIT_CLIFF_OUTPUT = "## [1.1.0]\n\n- repaired behavior\n"
+STAND_IN_GIT_CLIFF_REQUIRE = '[["--tag", "v1.1.0"], ["--tag-pattern", "^v1\\.0\\.0$"], ["--skip-tags", "$^"], ["--ignore-tags", "$^"], ["--", "refs/tags/v1.0.0..HEAD"]]'
+STAND_IN_GIT_CLIFF_FORBID = '["--unreleased"]'
+
+[expect]
+exit = 0
+stdout_exact = """
+## [1.1.0]
+
+- repaired behavior
+"""
