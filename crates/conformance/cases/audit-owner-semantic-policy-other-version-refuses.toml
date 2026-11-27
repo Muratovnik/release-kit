@@ -1,0 +1,41 @@
+description = """
+The owner semantic policy declares version 1, the only format this release reads. Any
+other version refuses the audit with exit 2 rather than applying rules written for a
+format it does not know."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+".publication-owner.toml" = '''
+version = 2
+owner_workflows = ["Someflow"]
+'''
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[run]
+args = ["audit", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 2
+stderr = ["owner semantic policy version must be 1"]
+json = """
+{
+  "command": ["audit"],
+  "data": {"scope": "worktree"},
+  "errors": [{"code": "configuration_error"}]
+}
+"""

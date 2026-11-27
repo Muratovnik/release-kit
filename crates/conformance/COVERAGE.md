@@ -56,7 +56,7 @@ their rows appear only where a case of these scopes also touches them.
 | `private_suffixes` | port | `audit-private-path-surfaces`, `audit-untracked-candidate-is-scanned` |
 | `required_ignores` | port | `audit-required-ignores` |
 | `allowed_users` | port | `audit-allowed-users-add-a-project-placeholder` |
-| `betterleaks_config` | port | `audit-project-secret-policy-is-used`, `audit-missing-secret-policy-falls-back-to-the-default` |
+| `betterleaks_config` | port | `audit-project-secret-policy-is-used`, `audit-named-secret-policy-is-used`, `audit-missing-secret-policy-falls-back-to-the-default` |
 | `hosted_ci = "public-only"` | port | `audit-hosted-ci-public-only` |
 | `forbid_png_metadata` | port | `audit-png-metadata` |
 | `forbid_ai_attribution` | port | `audit-ai-attribution` |
@@ -90,6 +90,7 @@ case that exercises a real engine sets only the other engine's stand-in.
 | `.publication-owner.toml` `owner_workflows` | port | `audit-owner-workflow-and-patterns`, `audit-owner-privacy-cannot-be-baseline-debt` |
 | `.publication-owner.toml` `[[patterns]]` (`personal-data`, `machine-observation`), searched in a file's whole text | port | `audit-owner-workflow-and-patterns`, `audit-configured-owner-pattern-in-file-content`, `audit-owner-pattern-dollar-before-a-final-newline` |
 | invalid pattern refused | port | `audit-invalid-owner-pattern-is-refused` |
+| `.publication-owner.toml` `version` other than 1, or a key it does not know, refused | port | `audit-owner-semantic-policy-other-version-refuses`, `audit-owner-semantic-policy-unknown-key-refuses` |
 | an owner policy file that is not UTF-8 refused | port | `audit-owner-private-values-not-utf8-refuses`, `audit-owner-semantic-policy-not-utf8-refuses` |
 | an owner policy file that exists but is not a regular file refused | port | `audit-owner-private-values-that-are-a-directory-refuse`, `audit-owner-semantic-policy-that-is-a-directory-refuses`; broken links and links to a directory by the unit tests in `tests/test_owner.py` and `crates/relkit/src/owner/tests.rs` |
 | pattern syntax: look-around, backreferences and `(?a)` refused at load, `$` only at the end of the text ([D2](DIFFERENCES.md#d2)) | port, simplified | `audit-owner-pattern-with-look-around-is-refused`, `audit-owner-pattern-with-ascii-flag-is-refused`, `audit-owner-pattern-dollar-before-a-final-newline`; backreferences, atomic groups and conditionals by the Rust unit tests in `crates/relkit/src/owner/tests.rs` |
@@ -101,7 +102,7 @@ case that exercises a real engine sets only the other engine's stand-in.
 | owner-policy filenames private in any public tree | port | `audit-owner-policy-files-cannot-be-excluded-or-baselined` |
 | `install.conf.yaml` overlay manifest | withdrawn | — |
 | owner pre-push guard required by `--owner`: installed, intact, executable and reached by Git | port | `audit-owner-flag-requires-the-guard`, `audit-owner-intact-guard-passes`, `audit-owner-guard-without-the-projection-cannot-be-verified`; an intact guard with other line endings or its pins in another order, and one that is not executable, by the Rust unit tests in `crates/relkit/src/guard/tests.rs` |
-| pre-push guard drift: each changed guarded input named with its pinned and current digest | port | `audit-owner-guard-names-each-changed-input`; the release workflow as a guarded input by the Rust unit tests |
+| pre-push guard drift: each changed guarded input named with its pinned and current digest | port | `audit-owner-guard-names-each-changed-input`; the `[release] workflow` as a guarded input: `audit-owner-guard-pins-the-release-workflow` |
 | pre-push guard templates older than the one `protect install` writes ([D7](DIFFERENCES.md#d7)) | withdrawn | `audit-owner-previous-guard-template-is-withdrawn` |
 | a hook that is not UTF-8 ([D8](DIFFERENCES.md#d8)) | port, simplified | `audit-owner-guard-not-utf8-is-drifted`; a dispatcher by the Rust unit tests |
 | `core.hooksPath` dispatchers with the `git-common-dir-hook-dispatcher` marker | port | `audit-owner-dispatcher-that-does-not-reach-the-guard-fails`, `audit-owner-compatible-dispatcher-reaches-the-guard` |

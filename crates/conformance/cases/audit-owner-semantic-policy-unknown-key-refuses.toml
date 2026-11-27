@@ -1,0 +1,42 @@
+description = """
+The owner semantic policy reads version, owner_workflows and patterns and nothing else.
+A key it does not know, here a misspelt owner_workflows, refuses the audit with exit 2
+and is named, so an owner never trusts a setting that does nothing."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+".publication-owner.toml" = '''
+version = 1
+owner_workflow = ["Someflow"]
+'''
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+"notes.md" = "The job runs through Someflow.\n"
+
+[run]
+args = ["audit", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 2
+stderr = ["unknown owner semantic policy key(s): owner_workflow"]
+json = """
+{
+  "command": ["audit"],
+  "data": {"scope": "worktree"},
+  "errors": [{"code": "configuration_error"}]
+}
+"""
