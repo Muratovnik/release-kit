@@ -133,7 +133,7 @@ impl Network {
 
     fn explain(&self, url: &str, error: &ureq::Error) -> String {
         let via = match &self.proxy {
-            Some(proxy) => format!(" through the proxy {}", proxy.uri()),
+            Some(proxy) => format!(" through the proxy {}", shown(proxy)),
             None => String::new(),
         };
         let advice = match &self.proxy {
@@ -164,6 +164,13 @@ impl Network {
             other => format!("could not download {url}{via}: {other}{advice}{offline}"),
         }
     }
+}
+
+/// The proxy's address without the user name and password its URL may carry: an error
+/// message ends up in logs that others read.
+fn shown(proxy: &Proxy) -> String {
+    let scheme = proxy.uri().scheme_str().unwrap_or("http");
+    format!("{scheme}://{}:{}", proxy.host(), proxy.port())
 }
 
 /// The certificate problem behind `error`, when the TLS handshake refused the server.

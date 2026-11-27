@@ -701,19 +701,23 @@ fn a_proxy_that_cannot_be_reached_is_named_with_the_setting_to_check() {
     let release = release(Format::Zip);
     let server = published(&release, release.archive.clone());
     let proxy = closed_port();
+    // A user name and password in the proxy's URL never reach the message.
+    let with_credentials = proxy.replacen("http://", "http://someone:Pa55word@", 1);
     let network = Network::local(
         &server.origin,
         server.root.clone(),
-        Some(ureq::Proxy::new(&proxy).expect("proxy")),
+        Some(ureq::Proxy::new(&with_credentials).expect("proxy")),
     );
     let settings = provisioning(&fixture, true, network);
     let refused = run(&release, &fixture.root, &settings)
         .expect_err("refused")
         .to_string();
     assert!(
-        refused.contains(&format!("through the proxy {proxy}/")),
+        refused.contains(&format!("through the proxy {proxy}: ")),
         "{refused}"
     );
+    assert!(!refused.contains("someone"), "{refused}");
+    assert!(!refused.contains("Pa55word"), "{refused}");
     assert!(refused.contains("HTTPS_PROXY"), "{refused}");
     assert!(requests(&server).is_empty());
 }
