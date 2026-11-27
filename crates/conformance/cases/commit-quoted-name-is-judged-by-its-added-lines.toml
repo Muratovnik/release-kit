@@ -1,0 +1,41 @@
+description = """
+Git writes a name with a space, a quote and non-ASCII letters in C-style quotes in its
+diff. The commit audit matches such a name back to its change. One file, committed
+naming a private value, gains only a clean line: it passes, where judging it whole would
+find the old line. A new file under such a name adds a line naming the value: it is
+refused, and the finding names the path as it is, not as Git quoted it."""
+
+[fixture]
+# Git for Windows refuses a quote in a name in the index unless told the index alone
+# holds it; the names never reach the file system here.
+config = [["core.protectNTFS", "false"]]
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: a note made before the check"
+[fixture.commits.files]
+"README.md" = "# Example\n"
+[fixture.commits.index]
+"dir with space/файл \"q\".md" = "old line names Someservice\n"
+
+[fixture.staged.index]
+"dir with space/файл \"q\".md" = "old line names Someservice\na clean new line\n"
+"new \"note\".md" = "a new line names Someservice\n"
+
+[run]
+args = ["audit", "--commit", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+
+[expect]
+exit = 1
+stderr = ["  new \"note\".md: private-value"]
+json = """
+{
+  "data": {"scope": "commit", "changed_paths": 2},
+  "errors": [{"code": "check_failed", "message": "new \\"note\\".md: private-value"}]
+}
+"""

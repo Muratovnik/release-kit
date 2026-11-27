@@ -1,0 +1,33 @@
+description = """
+The commit audit does not read relkit.toml: a repository policy with a key the full
+audit refuses does not stop a clean commit, which passes with exit 0."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+no_such_key = true
+"""
+"notes.md" = "first line\n"
+
+[fixture.staged.files]
+"notes.md" = "first line\na clean line\n"
+
+[run]
+args = ["audit", "--commit", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+
+[expect]
+exit = 0
+json = """
+{
+  "data": {"scope": "commit", "changed_paths": 1},
+  "errors": []
+}
+"""

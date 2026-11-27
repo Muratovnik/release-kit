@@ -1,0 +1,23 @@
+description = """
+`--sandbox` drops the guard requirement of a full audit of a disposable clone. The
+commit audit checks no guard, so `--commit --sandbox` is refused with exit 2."""
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+"README.md" = "# Example\n"
+
+[run]
+args = ["audit", "--commit", "--owner", "--sandbox", "--json"]
+
+[expect]
+exit = 2
+json = """
+{
+  "command": ["audit"],
+  "errors": [{
+    "code": "invalid_arguments",
+    "message": "--sandbox is for a full audit of a disposable clone; --commit checks no guard"
+  }]
+}
+"""

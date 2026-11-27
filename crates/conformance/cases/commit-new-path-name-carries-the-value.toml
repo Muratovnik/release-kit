@@ -1,0 +1,30 @@
+description = """
+A path the commit creates is judged by its name: a new file whose name carries a
+private value, in another case, is refused with exit 1 though its content is clean."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+"README.md" = "# Example\n"
+
+[fixture.staged.files]
+"docs/someservice-guide.md" = "clean content\n"
+
+[run]
+args = ["audit", "--commit", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+
+[expect]
+exit = 1
+stderr = ["  docs/someservice-guide.md: private-value"]
+json = """
+{
+  "data": {"scope": "commit", "changed_paths": 1},
+  "errors": [{"code": "check_failed", "message": "docs/someservice-guide.md: private-value"}]
+}
+"""

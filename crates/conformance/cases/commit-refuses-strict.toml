@@ -1,0 +1,23 @@
+description = """
+The commit audit judges only the owner policy, so it has no baseline to be strict
+about: `--commit --strict` is refused with exit 2 before anything is read."""
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+"README.md" = "# Example\n"
+
+[run]
+args = ["audit", "--commit", "--strict", "--json"]
+
+[expect]
+exit = 2
+json = """
+{
+  "command": ["audit"],
+  "errors": [{
+    "code": "invalid_arguments",
+    "message": "--commit judges what the commit adds against the owner policy only; it does not take --strict or --require-overlay"
+  }]
+}
+"""

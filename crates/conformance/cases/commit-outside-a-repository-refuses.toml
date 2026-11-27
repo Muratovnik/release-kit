@@ -1,0 +1,26 @@
+description = """
+A commit audit whose staged changes Git cannot list is refused with exit 2 and a check
+error, never passed: here the root is a directory outside any repository."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[fixture.outside]
+"plain/readme.txt" = "names Someservice\n"
+
+[run]
+args = ["audit", "--commit", "--root", "${scratch}/plain", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+# Git looks for a repository no higher than the scratch directory.
+GIT_CEILING_DIRECTORIES = "${scratch}"
+
+[expect]
+exit = 2
+json = """
+{
+  "data": {"scope": "commit", "owner_policy": true},
+  "errors": [{"code": "check_error"}]
+}
+"""

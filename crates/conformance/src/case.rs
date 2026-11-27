@@ -46,6 +46,10 @@ pub struct Fixture {
     /// Path placeholders in the value are expanded.
     #[serde(default)]
     pub config: Vec<(String, String)>,
+    /// Changes staged in the index after the last commit, never committed: what the
+    /// next commit would add.
+    #[serde(default)]
+    pub staged: Staged,
     /// Changes left in the worktree after the last commit, never committed.
     #[serde(default)]
     pub worktree: Worktree,
@@ -66,6 +70,29 @@ pub struct Worktree {
     pub hex: BTreeMap<String, String>,
     #[serde(default)]
     pub remove: Vec<String>,
+}
+
+/// Changes staged after the last commit: files written or removed and then staged by
+/// path, then entries added to the index alone. Nothing else in the worktree is staged.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Staged {
+    #[serde(default)]
+    pub files: BTreeMap<String, String>,
+    /// Files given as hexadecimal bytes, for content that is not text.
+    #[serde(default)]
+    pub hex: BTreeMap<String, String>,
+    /// Files removed, and their removal staged.
+    #[serde(default)]
+    pub remove: Vec<String>,
+    /// Text staged under a path through the index alone, never written to the
+    /// worktree: for a name the file system may refuse.
+    #[serde(default)]
+    pub index: BTreeMap<String, String>,
+    /// Submodule entries (mode 160000) staged by path, naming a commit by its full
+    /// object name; the commit need not exist here.
+    #[serde(default)]
+    pub gitlinks: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -102,6 +129,10 @@ pub struct Commit {
     /// by its full object name; the commit need not exist here.
     #[serde(default)]
     pub gitlinks: BTreeMap<String, String>,
+    /// Text committed under a path through the index alone, never written to the
+    /// worktree: for a name the file system may refuse.
+    #[serde(default)]
+    pub index: BTreeMap<String, String>,
     /// Push the branch to `origin` after this commit.
     #[serde(default)]
     pub push: bool,

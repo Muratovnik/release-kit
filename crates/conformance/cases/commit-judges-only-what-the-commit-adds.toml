@@ -1,0 +1,41 @@
+description = """
+The commit audit reads only what the commit adds. Every committed file names a private
+value. The staged change adds a clean line to one, only removes a line from another
+and deletes the third: no added line names the value, so the commit passes with exit 0.
+A deletion adds nothing, so two staged paths are counted."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: notes made before the check"
+[fixture.commits.files]
+"notes.md" = "first line\nold line names Someservice\n"
+"kept.md" = "first line\nsecond line\nnames Someservice\n"
+"gone.md" = "names Someservice\n"
+
+[fixture.staged]
+remove = ["gone.md"]
+[fixture.staged.files]
+"notes.md" = "first line\nold line names Someservice\na clean new line\n"
+"kept.md" = "first line\nnames Someservice\n"
+
+[run]
+args = ["audit", "--commit", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+
+[expect]
+exit = 0
+stderr = [
+  "relkit audit: passed (2 staged path(s) checked) (owner policy enforced)",
+  "relkit audit: pass (exit 0, ",
+]
+json = """
+{
+  "command": ["audit"],
+  "data": {"scope": "commit", "changed_paths": 2, "message_checked": false, "owner_policy": true},
+  "errors": []
+}
+"""

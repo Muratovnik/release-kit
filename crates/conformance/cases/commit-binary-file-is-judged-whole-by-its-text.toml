@@ -1,0 +1,33 @@
+description = """
+Git shows a UTF-16 file as binary, with no lines to judge, so the commit audit judges
+the whole object by its decoded text. A new UTF-16 file with a byte order mark that
+names a private value is refused with exit 1."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+"README.md" = "# Example\n"
+
+# "names Someservice\n" in UTF-16LE after its byte order mark.
+[fixture.staged.hex]
+"notes.utf16.txt" = """
+fffe6e0061006d0065007300200053006f006d00650073006500720076006900630065000a00
+"""
+
+[run]
+args = ["audit", "--commit", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {"scope": "commit", "changed_paths": 1},
+  "errors": [{"code": "check_failed", "message": "notes.utf16.txt: private-value"}]
+}
+"""

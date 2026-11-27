@@ -1,0 +1,39 @@
+description = """
+Git shows an archive as binary, with no lines to judge, so the commit audit judges the
+whole object, archive members included. A new ZIP whose deflated member names a private
+value is refused with exit 1; the compressed bytes do not carry the value."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+"README.md" = "# Example\n"
+
+# A ZIP with one deflated member, inner/readme.txt, holding "names Someservice " forty
+# times.
+[fixture.staged.hex]
+"bundle.zip" = """
+504b03041400000008000000215c887a85181c000000d002000010000000696e6e65722f726561646d652e
+747874cb4bcc4d2d5608cecf4d2d4e2d2acb4c4e55c81b151915291baa2200504b01021400140000000800
+0000215c887a85181c000000d0020000100000000000000000000000800100000000696e6e65722f726561
+646d652e747874504b050600000000010001003e0000004a0000000000
+"""
+
+[run]
+args = ["audit", "--commit", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {"scope": "commit", "changed_paths": 1},
+  "errors": [
+    {"code": "check_failed", "message": "bundle.zip: private-value (archive entry inner/readme.txt)"}
+  ]
+}
+"""

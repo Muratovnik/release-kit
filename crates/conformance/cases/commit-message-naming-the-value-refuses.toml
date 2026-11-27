@@ -1,0 +1,30 @@
+description = """
+A commit message that names a private value refuses the commit with exit 1, and the
+finding names the commit message."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+"README.md" = "# Example\n"
+
+[fixture.outside]
+"message.txt" = "docs: mention Someservice\n"
+
+[run]
+args = ["audit", "--commit", "--message", "${scratch}/message.txt", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+
+[expect]
+exit = 1
+stderr = ["  commit message: private-value"]
+json = """
+{
+  "data": {"scope": "commit", "changed_paths": 0, "message_checked": true},
+  "errors": [{"code": "check_failed", "message": "commit message: private-value"}]
+}
+"""

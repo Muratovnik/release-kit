@@ -1,0 +1,31 @@
+description = """
+A releasekit.privateRoot that names a missing directory refuses the commit audit with
+exit 2 and a configuration error: a commit is never let through because its policy
+moved away, and the sibling, which exists here, does not replace it."""
+
+[fixture]
+config = [["releasekit.privateRoot", "${scratch}/moved-away"]]
+
+[fixture.outside]
+"repository-private/.publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+"notes.md" = "first line\n"
+
+[fixture.staged.files]
+"notes.md" = "first line\nnames Someservice\n"
+
+[run]
+args = ["audit", "--commit", "--json"]
+
+[expect]
+exit = 2
+stderr = ["moved-away", "unavailable"]
+json = """
+{
+  "data": {"scope": "commit", "owner_policy": false},
+  "errors": [{"code": "configuration_error"}]
+}
+"""

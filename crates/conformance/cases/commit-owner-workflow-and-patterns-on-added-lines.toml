@@ -1,0 +1,44 @@
+description = """
+The commit audit applies the whole owner policy to the added lines: an owner workflow
+and a private pattern each refuse the commit with exit 1, with their details and in
+the order of their kinds."""
+
+[fixture.private]
+".publication-owner.toml" = """
+owner_workflows = ["Hidden Pipeline"]
+
+[[patterns]]
+name = "ticket"
+kind = "personal-data"
+expression = "TICKET-[0-9]+"
+"""
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+"notes.md" = "first line\n"
+
+[fixture.staged.files]
+"notes.md" = "first line\nruns the hidden pipeline\nsee TICKET-42\n"
+
+[run]
+args = ["audit", "--commit", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+
+[expect]
+exit = 1
+stderr = [
+  "  notes.md: owner-workflow (declared by the private owner policy)",
+  "  notes.md: personal-data (matched a private owner rule)",
+]
+json = """
+{
+  "data": {"scope": "commit", "changed_paths": 1},
+  "errors": [
+    {"code": "check_failed", "message": "notes.md: owner-workflow (declared by the private owner policy)"},
+    {"code": "check_failed", "message": "notes.md: personal-data (matched a private owner rule)"}
+  ]
+}
+"""

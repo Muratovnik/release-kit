@@ -180,14 +180,7 @@ impl Scratch {
         for commit in &fixture.commits {
             self.change(&commit.files, &commit.hex, &commit.remove)?;
             self.git(&self.root, &["add", "-A"], None)?;
-            for (relative, object) in &commit.gitlinks {
-                let entry = format!("160000,{object},{relative}");
-                self.git(
-                    &self.root,
-                    &["update-index", "--add", "--cacheinfo", &entry],
-                    None,
-                )?;
-            }
+            self.index_entries(&commit.index, &commit.gitlinks)?;
             self.commit(&commit.message)?;
             if commit.push {
                 self.git(
@@ -197,8 +190,50 @@ impl Scratch {
                 )?;
             }
         }
+        let staged = &fixture.staged;
+        self.change(&staged.files, &staged.hex, &staged.remove)?;
+        let paths: Vec<&str> = staged
+            .files
+            .keys()
+            .chain(staged.hex.keys())
+            .chain(&staged.remove)
+            .map(String::as_str)
+            .collect();
+        if !paths.is_empty() {
+            // By path, so nothing else in the worktree is staged, such as a file
+            // committed through the index alone that the worktree never held.
+            let arguments: Vec<&str> = ["add", "-A", "--"].into_iter().chain(paths).collect();
+            self.git(&self.root, &arguments, None)?;
+        }
+        self.index_entries(&staged.index, &staged.gitlinks)?;
         let worktree = &fixture.worktree;
         self.change(&worktree.files, &worktree.hex, &worktree.remove)?;
+        Ok(())
+    }
+
+    /// Add text blobs and submodule entries to the index alone, by path.
+    fn index_entries(
+        &self,
+        blobs: &BTreeMap<String, String>,
+        gitlinks: &BTreeMap<String, String>,
+    ) -> Result<(), String> {
+        let mut entries = Vec::new();
+        for (relative, text) in blobs {
+            let object = self.git(&self.root, &["hash-object", "-w", "--stdin"], Some(text))?;
+            entries.push(format!("100644,{object},{relative}"));
+        }
+        entries.extend(
+            gitlinks
+                .iter()
+                .map(|(relative, object)| format!("160000,{object},{relative}")),
+        );
+        for entry in entries {
+            self.git(
+                &self.root,
+                &["update-index", "--add", "--cacheinfo", &entry],
+                None,
+            )?;
+        }
         Ok(())
     }
 

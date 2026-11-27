@@ -1,0 +1,39 @@
+description = """
+`--message` names the file Git passes a commit-msg hook. The commit audit judges the
+message Git will record: comment lines and the diff `git commit --verbose` appends below
+the scissors line are dropped, as Git drops them. Both name a private value here, the
+recorded message does not, so the commit passes with exit 0 and the message counts as
+checked."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+"README.md" = "# Example\n"
+
+[fixture.outside]
+"message.txt" = """
+docs: a clean subject
+
+# Please enter the commit message; branch Someservice-work
+# ------------------------ >8 ------------------------
+-removed line naming Someservice
+"""
+
+[run]
+args = ["audit", "--commit", "--message", "${scratch}/message.txt", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+
+[expect]
+exit = 0
+stderr = ["relkit audit: passed (0 staged path(s) and the message checked) (owner policy enforced)"]
+json = """
+{
+  "data": {"scope": "commit", "changed_paths": 0, "message_checked": true, "owner_policy": true},
+  "errors": []
+}
+"""

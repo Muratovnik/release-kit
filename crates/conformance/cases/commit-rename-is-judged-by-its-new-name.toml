@@ -1,0 +1,32 @@
+description = """
+A file renamed without a change keeps its object: the commit audit judges its new name
+and not the content it already had. The committed file names a private value; the
+rename to a clean name passes with exit 0 and counts one staged path."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: a note made before the check"
+[fixture.commits.files]
+"old.md" = "names Someservice\n"
+
+[fixture.staged]
+remove = ["old.md"]
+[fixture.staged.files]
+"renamed.md" = "names Someservice\n"
+
+[run]
+args = ["audit", "--commit", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+
+[expect]
+exit = 0
+json = """
+{
+  "data": {"scope": "commit", "changed_paths": 1, "owner_policy": true},
+  "errors": []
+}
+"""

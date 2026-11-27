@@ -1,0 +1,30 @@
+description = """
+A staged submodule entry names a commit of another repository, which this one need not
+hold: the commit audit judges its path and never reads its object. A gitlink to a
+commit that does not exist here passes with exit 0 and counts one staged path."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+"README.md" = "# Example\n"
+
+[fixture.staged.gitlinks]
+"vendor/library" = "1234567890abcdef1234567890abcdef12345678"
+
+[run]
+args = ["audit", "--commit", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+
+[expect]
+exit = 0
+json = """
+{
+  "data": {"scope": "commit", "changed_paths": 1},
+  "errors": []
+}
+"""

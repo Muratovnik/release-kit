@@ -1,0 +1,26 @@
+description = """
+A message file that cannot be read refuses the commit audit with exit 2 and a check
+error: the message is never taken as clean because it could not be read."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+"README.md" = "# Example\n"
+
+[run]
+args = ["audit", "--commit", "--message", "${scratch}/missing.txt", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+
+[expect]
+exit = 2
+json = """
+{
+  "data": {"scope": "commit", "owner_policy": true},
+  "errors": [{"code": "check_error"}]
+}
+"""

@@ -1,0 +1,22 @@
+description = """
+With nothing staged the commit audit passes with exit 0. Without --json its report goes
+to standard output: the passing line with no staged path, and the summary line last."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+"README.md" = "# Example\n"
+
+[run]
+args = ["audit", "--commit"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+
+[expect]
+exit = 0
+stdout = ["relkit audit: passed (0 staged path(s) checked) (owner policy enforced)"]
+last_stdout_line = "relkit audit: pass (exit 0, "

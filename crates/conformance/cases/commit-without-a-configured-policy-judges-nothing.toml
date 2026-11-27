@@ -1,0 +1,29 @@
+description = """
+Without `--owner`, a process override or a configured private root, the commit audit
+has no policy to apply and passes with exit 0, saying so. The sibling policy exists
+and the staged line names its value, but a sibling is a guess only `--owner` follows.
+Nothing is read, so no staged path is counted."""
+
+[fixture.outside]
+"repository-private/.publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+"notes.md" = "first line\n"
+
+[fixture.staged.files]
+"notes.md" = "first line\nnames Someservice\n"
+
+[run]
+args = ["audit", "--commit", "--json"]
+
+[expect]
+exit = 0
+stderr = ["relkit audit: this checkout configures no owner policy; the commit check has nothing to judge"]
+json = """
+{
+  "data": {"scope": "commit", "changed_paths": 0, "message_checked": false, "owner_policy": false},
+  "errors": []
+}
+"""

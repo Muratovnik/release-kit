@@ -1,0 +1,32 @@
+description = """
+The commit audit judges only the owner's kinds, so a repository that already fails a
+public rule can still commit. The staged change adds a line with a home directory and
+a new file with a forbidden suffix, both public findings of the full audit: the commit
+passes with exit 0."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+"notes.md" = "first line\n"
+
+[fixture.staged.files]
+"notes.md" = "first line\nread C:/Users/jdoe/project/notes.md\n"
+"keys/server.key" = "not a key\n"
+
+[run]
+args = ["audit", "--commit", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+
+[expect]
+exit = 0
+json = """
+{
+  "data": {"scope": "commit", "changed_paths": 2},
+  "errors": []
+}
+"""

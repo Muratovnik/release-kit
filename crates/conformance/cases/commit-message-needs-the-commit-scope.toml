@@ -1,0 +1,21 @@
+description = """
+`--message` names a commit message for the commit audit; without `--commit` it is
+refused with exit 2 instead of being ignored by another scope."""
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+"README.md" = "# Example\n"
+
+[run]
+args = ["audit", "--message", "message.txt", "--json"]
+
+[expect]
+exit = 2
+stderr = ["relkit audit: --message is only valid with --commit"]
+json = """
+{
+  "command": ["audit"],
+  "errors": [{"code": "invalid_arguments", "message": "--message is only valid with --commit"}]
+}
+"""

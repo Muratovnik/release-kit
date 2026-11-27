@@ -18,9 +18,9 @@ Status:
   Python unit tests named in the note keep it.
 
 This table covers `relkit audit` in the worktree scope (the default) with owner policy
-and engines. The index (`--staged`), commit, push and history scopes, `protect`, `update`,
-`notes` and `release` are later slices; their rows appear only where a worktree case
-also touches them.
+and engines, and the commit scope in its own section. The index (`--staged`), push and
+history scopes, `protect`, `update`, `notes` and `release` are later slices; their rows
+appear only where a worktree case also touches them.
 
 ## Commands and flags
 
@@ -137,6 +137,44 @@ case that exercises a real engine sets only the other engine's stand-in.
 | engine provisioning from a verified local archive | port | `engine-local-archive`, `engine-tampered-archive`, `audit-no-download-without-a-cached-engine-refuses` |
 | engine download from the pinned release address over HTTPS, the proxy from the environment only ([D1](DIFFERENCES.md#d1)) | not black-box | a case cannot reach the release host; the Rust unit tests in `crates/relkit/src/engines/provision/tests.rs` download from a local HTTPS server under a test certificate authority, directly and through a proxy |
 | operator-provisioned engines (`RELKIT_BETTERLEAKS`, `RELKIT_LYCHEE`), only their version checked | port | `engine-stand-in-finding`, `audit-engine-operational-exit-refuses`, and every case run with the stand-ins |
+
+## Commit scope (`audit --commit`)
+
+The commit audit judges what the next commit adds against the owner policy alone. It
+reads no `relkit.toml` and runs no engine, so its cases set no engine stand-in. The
+harness stages changes with `[fixture.staged]` and writes a message file with
+`[fixture.outside]`.
+
+| Behaviour | Status | Cases |
+| --- | --- | --- |
+| a staged added line naming a private value refuses with exit 1; the finding names the path; the hint says only what the commit adds was checked; `data` reports `scope`, `changed_paths`, `message_checked`, `owner_policy` | port | `commit-added-line-private-value` |
+| only added lines are judged: an old line in an edited file, what an only-removing change leaves and a deleted file are not; a deletion is not counted | port | `commit-judges-only-what-the-commit-adds` |
+| a name Git quotes in its diff is matched back to its change and reported unquoted | port | `commit-quoted-name-is-judged-by-its-added-lines` |
+| a new path is judged by its name | port | `commit-new-path-name-carries-the-value` |
+| a rename without a change is judged by its new name, not its old content | port | `commit-rename-is-judged-by-its-new-name` |
+| an owner policy file entering the index is a `private-path` | port | `commit-owner-policy-file-entering-the-index` |
+| a file Git shows as binary is judged whole by its decoded text | port | `commit-binary-file-is-judged-whole-by-its-text` |
+| an archive Git shows as binary is judged whole, its members included | port | `commit-changed-archive-is-judged-whole` |
+| a staged gitlink is judged by its path; its object is not read | port | `commit-gitlink-is-judged-by-its-path-only` |
+| only the owner's kinds and `private-path` are judged; public findings are left to the full audit | port | `commit-public-findings-are-left-to-the-full-audit` |
+| owner workflows and private patterns on added lines, with their details, in kind order | port | `commit-owner-workflow-and-patterns-on-added-lines` |
+| `--message`: the message is judged without its comment lines and the verbose diff below the scissors line | port | `commit-message-is-judged-without-comments-or-verbose-diff` |
+| a message naming a private value refuses as `commit message` | port | `commit-message-naming-the-value-refuses` |
+| nothing staged passes; the report goes to standard output without `--json` | port | `commit-nothing-staged-passes` |
+| before the first commit everything staged counts as added | port | `commit-first-commit-of-a-repository-is-judged` |
+| no `relkit.toml` is read | port | `commit-needs-no-repository-policy`, and every commit case without one |
+| no engine runs | port | every commit case, none of which provides an engine |
+| no configured policy: exit 0, saying there is nothing to judge; the sibling only with `--owner` | port | `commit-without-a-configured-policy-judges-nothing`, `commit-added-line-private-value` |
+| local `releasekit.privateRoot` and `RELKIT_PRIVATE_ROOT` turn the policy on without `--owner` | port | `commit-configured-policy-applies-without-the-flag`, and the cases that set `RELKIT_PRIVATE_ROOT` |
+| a configured private root that is missing refuses with exit 2, `configuration_error` | port | `commit-configured-missing-policy-refuses` |
+| Git cannot list the staged changes: exit 2, `check_error` | port | `commit-outside-a-repository-refuses` |
+| a message file that cannot be read: exit 2, `check_error` | port | `commit-unreadable-message-refuses` |
+| `--commit --strict` refused with exit 2 | port | `commit-refuses-strict` |
+| `--commit --require-overlay` refused with exit 2 | withdrawn | — (`--require-overlay` is withdrawn) |
+| `--commit --sandbox` refused with exit 2 | port | `commit-refuses-sandbox` |
+| `--message` without `--commit` refused with exit 2 | port | `commit-message-needs-the-commit-scope` |
+| private paths mounted by the `install.conf.yaml` overlay manifest | withdrawn | — (the overlay manifest is withdrawn) |
+| the commit-msg hook `protect install` writes; `commit -a`, a pathspec, an amend, a merge and a linked worktree judged through it | later slice (`protect`) | — |
 
 ## Cases of later slices
 

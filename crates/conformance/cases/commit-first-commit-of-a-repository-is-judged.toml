@@ -1,0 +1,25 @@
+description = """
+Before the first commit there is no HEAD: the commit audit judges everything staged as
+added. A staged file naming a private value is refused with exit 1."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[fixture.staged.files]
+"README.md" = "# Example\n"
+"notes.md" = "names Someservice\n"
+
+[run]
+args = ["audit", "--commit", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {"scope": "commit", "changed_paths": 2},
+  "errors": [{"code": "check_failed", "message": "notes.md: private-value"}]
+}
+"""

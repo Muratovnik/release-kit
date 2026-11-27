@@ -1,0 +1,39 @@
+description = """
+The commit audit judges what the next commit adds against the owner policy. A staged
+line names a private value, so the commit is refused with exit 1: the finding names the
+path, and a hint says only what the commit adds was checked. `--owner` follows the
+sibling policy, and no relkit.toml is needed. The envelope reports the commit scope,
+one staged path, no message and the owner policy."""
+
+[fixture.outside]
+"repository-private/.publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+"README.md" = "# Example\n"
+"notes.md" = "first line\nsecond line\n"
+
+[fixture.staged.files]
+"notes.md" = "first line\nsecond line\nthird line names Someservice\n"
+
+[run]
+args = ["audit", "--commit", "--owner", "--json"]
+
+[expect]
+exit = 1
+stderr = [
+  "relkit audit: failed",
+  "  notes.md: private-value",
+  "relkit audit: only what this commit adds was checked; remove the finding from the staged change or the message, then commit again",
+  "relkit audit: fail (exit 1, ",
+]
+json = """
+{
+  "command": ["audit"],
+  "root": "${root}",
+  "data": {"scope": "commit", "changed_paths": 1, "message_checked": false, "owner_policy": true},
+  "errors": [{"code": "check_failed", "message": "notes.md: private-value"}],
+  "warnings": []
+}
+"""

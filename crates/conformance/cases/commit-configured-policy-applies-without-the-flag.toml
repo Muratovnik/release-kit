@@ -1,0 +1,30 @@
+description = """
+A checkout whose local releasekit.privateRoot names the owner policy applies it to the
+commit audit without `--owner`: a staged line naming a private value is refused with
+exit 1."""
+
+[fixture]
+config = [["releasekit.privateRoot", "${private}"]]
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+"notes.md" = "first line\n"
+
+[fixture.staged.files]
+"notes.md" = "first line\nnames Someservice\n"
+
+[run]
+args = ["audit", "--commit", "--json"]
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {"scope": "commit", "changed_paths": 1, "owner_policy": true},
+  "errors": [{"code": "check_failed", "message": "notes.md: private-value"}]
+}
+"""
