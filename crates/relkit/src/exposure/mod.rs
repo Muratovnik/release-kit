@@ -6,9 +6,12 @@ pub mod archive;
 pub mod baseline;
 pub mod commit;
 pub mod declarations;
+pub mod history;
 pub mod hosted_ci;
 pub mod index;
 pub mod payload;
+pub mod published;
+pub mod push;
 pub mod scan;
 
 /// A PNG that carries text or EXIF metadata chunks, or whose chunks are cut short.

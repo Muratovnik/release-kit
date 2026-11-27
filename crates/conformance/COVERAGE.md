@@ -252,7 +252,7 @@ refs with `fixture.refs` and `[[fixture.tags]]`, makes commits on other branches
 | `--owner` requires the pre-push guard; a guard problem alone gives no rewrite hint | port | `push-missing-guard-alone-asks-no-rewrite` |
 | `owner_identities`: an owner commit may not credit an agent; a contributor's commit may; a push of contributors' commits only is no misspelt identity; an identity matching nobody fails | port | `push-owner-commit-may-not-credit-an-agent`, `push-of-contributor-commits-leaves-their-attribution-to-them`, `push-misspelt-owner-identity-fails` |
 | the secret scanner runs over the pushed commits: its finding exit refuses with exit 1, another failure with exit 2, `engine_error` | port | `push-secret-finding-refuses`, `push-secret-scanner-failure-refuses` |
-| the scanner is given exactly the pushed range as its log options | not black-box | the engine stand-in does not read Git objects; `tests/test_push_audit.py` (`test_the_secret_scanner_is_given_the_pushed_range_and_no_other_ref`) keeps it |
+| the scanner is given exactly the pushed range as its log options | not black-box | the engine stand-in does not read Git objects; `tests/test_push_audit.py` (`test_the_secret_scanner_is_given_the_pushed_range_and_no_other_ref`) and the Rust unit test of the same name in `crates/relkit/src/exposure/push/tests.rs` keep it |
 | the pre-push hook `protect install` writes runs `audit --push --owner --remote "$1"`; a real `git push` through it, a tag push and a deletion, a changed pinned projection | later slice (`protect`) | — |
 | an older whole-history guard is recognised, refreshable and named with its adoption command; a pinned projection without `--push` refuses the guard | later slice (`protect`) | — |
 
@@ -303,6 +303,6 @@ or `[release] remote` for the history audit, the pushed-to remote for a push.
 | the worktree a release ships is still judged | port | `published-tree-a-release-ships-is-still-judged` |
 | `[release] remote` decides which remote's history counts | port | `published-release-remote-decides-what-is-published` |
 | nothing counts as published, saying why: a remote at a local path, no tracking refs, an unconfigured remote, a name that cannot be a remote | port | `published-remote-at-a-local-path-publishes-nothing`, `published-remote-without-tracking-refs-publishes-nothing`, `history-clean-history-passes`, `push-to-a-url-subtracts-nothing` |
-| which URLs Git reaches on this machine (`file://`, a path, `C:/` only on Windows) | not black-box | the Python unit test `test_urls_are_read_as_git_reads_them` in `tests/test_published_history.py` keeps the table |
+| which URLs Git reaches on this machine (`file://`, a path, `C:/` only on Windows) | not black-box | the unit tests `test_urls_are_read_as_git_reads_them` in `tests/test_published_history.py` and `urls_are_read_as_git_reads_them` in `crates/relkit/src/exposure/published.rs` keep the table |
 | without an owner policy nothing is looked up: `already_published` is null | port | `published-nothing-is-looked-up-without-an-owner-policy` |
 | `release prepare` names the listing and where its log is | later slice (`release`) | — |

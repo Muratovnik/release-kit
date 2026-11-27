@@ -1,5 +1,6 @@
-//! The publication audit of the worktree or the index: one inventory, the policy scan
-//! on its own thread beside the engines, every stage timed, and the verdict as the
+//! The publication audit of the worktree or the index, and with `--history` of every
+//! publishable commit too: one inventory, the policy scan and the history scan each on
+//! its own thread beside the engines, every stage timed, and the verdict as the
 //! reference reports it.
 //!
 //! The engines run on the calling thread, one after the other, over one snapshot, which
@@ -16,6 +17,7 @@ use serde_json::{Map, Value, json};
 use crate::engines::provision::{self, Provisioning};
 use crate::engines::run::{self, BETTERLEAKS_FINDINGS_EXIT, Context, LYCHEE_FINDINGS_EXIT};
 use crate::engines::snapshot;
+use crate::exposure::history;
 use crate::fault::Fault;
 use crate::inventory::{Inventory, Scope};
 use crate::output::{Report, StageLog, timing_data, timing_line};
@@ -61,6 +63,19 @@ pub trait PolicyScan: Sync {
     ) -> Result<PolicyOutcome, Fault>;
 }
 
+/// What the history scan found: its failures, and what counted as published.
+#[derive(Debug)]
+pub struct HistoryOutcome {
+    pub failures: Vec<String>,
+    pub published: crate::exposure::published::Published,
+}
+
+/// The policy's rules over every publishable commit, beside the worktree's. It runs on
+/// its own thread beside the engines; an error ends the audit after the policy scan's.
+pub trait HistoryScan: Sync {
+    fn scan(&self, root: &Path, cancel: &Cancel) -> Result<HistoryOutcome, Fault>;
+}
+
 /// A scan that applies no rule and finds nothing, for an audit of the engines alone.
 pub struct NoRules;
 
@@ -89,7 +104,7 @@ impl Console {
     }
 
     /// Where an engine's standard output goes.
-    fn engine_output(&self) -> Sink {
+    pub fn engine_output(&self) -> Sink {
         if self.json {
             Sink::Stderr
         } else {
@@ -112,6 +127,9 @@ pub struct Worktree<'a> {
     pub strict: bool,
     /// What the owner's guard checks found, joined after the scan.
     pub guards: crate::guard::Checked,
+    /// The history scan, when `--history` asks for the publishable commits too; the
+    /// secret scanner then reads them instead of the snapshot.
+    pub history: Option<&'a dyn HistoryScan>,
     /// Where the engines come from.
     pub engines: &'a Provisioning,
     pub console: Console,
@@ -126,10 +144,12 @@ pub enum Verdict {
     Interrupted,
 }
 
-/// What the audit reports before its policy loads (`publication._run`): its scope, and
-/// engines that have not run, which a refusal of the policy carries too.
-pub fn begin(report: &mut Report, scope: Scope) {
-    report.data.insert("scope".into(), scope.name().into());
+/// What the audit reports before its policy loads (`publication._run`): its scope,
+/// `history` when the history is judged too, and engines that have not run, which a
+/// refusal of the policy carries too.
+pub fn begin(report: &mut Report, scope: Scope, history: bool) {
+    let name = if history { "history" } else { scope.name() };
+    report.data.insert("scope".into(), name.into());
     report.data.insert(
         "engines".into(),
         Value::Object(Map::from_iter([
@@ -187,7 +207,7 @@ fn run_logged(
     report: &mut Report,
     log: &StageLog,
 ) -> Verdict {
-    begin(report, audit.scope);
+    begin(report, audit.scope, audit.history.is_some());
     let refuse = |report: &mut Report, code: &str, fault: &Fault| {
         report.error(code, fault.to_string());
         eprintln!("relkit audit: {fault}");
@@ -203,11 +223,14 @@ fn run_logged(
         Err(fault) => return refuse(report, "check_error", &fault),
     };
     let mut engines = EngineOutcomes::default();
-    let (raised, policy) = std::thread::scope(|scope| {
+    let (raised, policy, history) = std::thread::scope(|scope| {
         let rules = scope.spawn(|| {
             log.stage("policy-rules", |_| {
                 scan.scan(audit.root, &inventory, audit.cancel)
             })
+        });
+        let history = audit.history.map(|history| {
+            scope.spawn(|| log.stage("history", |_| history.scan(audit.root, audit.cancel)))
         });
         let mut workspace = None;
         let raised = run_engines(audit, &inventory, log, &mut engines, &mut workspace).err();
@@ -218,9 +241,17 @@ fn run_logged(
         let policy = rules
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-        (raised, policy)
+        let history = history.map(|history| {
+            history
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        });
+        (raised, policy, history)
     });
-    if raised == Some(Fault::Interrupted) || policy == Err(Fault::Interrupted) {
+    if raised == Some(Fault::Interrupted)
+        || policy == Err(Fault::Interrupted)
+        || matches!(history, Some(Err(Fault::Interrupted)))
+    {
         return Verdict::Interrupted;
     }
     let policy = match policy {
@@ -234,6 +265,16 @@ fn run_logged(
         .join(&mut failures, report, |line| audit.console.say(line));
     if audit.strict {
         failures.extend(policy.baselined.iter().cloned());
+    }
+    if let Some(history) = history {
+        let history = match history {
+            Ok(history) => history,
+            Err(fault) => return refuse(report, "check_error", &fault),
+        };
+        failures.extend(history.failures);
+        history
+            .published
+            .report(report, |line| audit.console.say(line));
     }
     if !policy.baselined.is_empty() {
         audit.console.say(&format!(
@@ -279,12 +320,19 @@ fn run_logged(
         }
         return Verdict::Exit(1);
     }
-    let suffix = if audit.owner_policy {
+    let history = if audit.history.is_some() {
+        " (including history)"
+    } else {
+        ""
+    };
+    let owner = if audit.owner_policy {
         " (owner policy enforced)"
     } else {
         ""
     };
-    audit.console.say(&format!("relkit audit: passed{suffix}"));
+    audit
+        .console
+        .say(&format!("relkit audit: passed{history}{owner}"));
     Verdict::Exit(0)
 }
 
@@ -328,12 +376,12 @@ fn run_engines(
         cancel,
     };
     let code = log.stage("betterleaks", |stage| {
-        let code = run::betterleaks(
-            &executables.betterleaks,
-            audit.betterleaks_config,
-            inventory.scope,
-            &mut context,
-        )?;
+        let (executable, config) = (&executables.betterleaks, audit.betterleaks_config);
+        // --history and --staged exclude each other: the history audit reads the worktree.
+        let code = match audit.history {
+            Some(_) => run::betterleaks_git(executable, config, &history::log_opts(), &mut context),
+            None => run::betterleaks(executable, config, inventory.scope, &mut context),
+        }?;
         if code != 0 && code != BETTERLEAKS_FINDINGS_EXIT {
             stage.fail();
         }
@@ -447,6 +495,7 @@ mod tests {
             owner_policy: false,
             strict,
             guards: crate::guard::Checked::default(),
+            history: None,
             engines: &fixture.engines,
             console: Console { json: true },
             cancel: &cancel,
@@ -508,6 +557,62 @@ mod tests {
         .map(|(name, concurrent)| (name.to_owned(), concurrent));
         assert_eq!(stages, expected);
         assert_eq!(temporary_entries(&fixture.root), 0);
+    }
+
+    struct History(Vec<String>);
+
+    impl HistoryScan for History {
+        fn scan(&self, _: &Path, _: &Cancel) -> Result<HistoryOutcome, Fault> {
+            Ok(HistoryOutcome {
+                failures: self.0.clone(),
+                published: crate::exposure::published::Published {
+                    listed: None,
+                    basis: "no history counts as published: a stand-in".into(),
+                },
+            })
+        }
+    }
+
+    #[test]
+    fn the_history_scan_runs_beside_the_engines_and_joins_the_verdict() {
+        let fixture = fixture(0, 0);
+        let cancel = Cancel::new();
+        let run_with = |history: &History| {
+            let worktree = Worktree {
+                root: &fixture.root,
+                scope: Scope::Worktree,
+                betterleaks_config: ".betterleaks.toml",
+                owner_policy: false,
+                strict: false,
+                guards: crate::guard::Checked::default(),
+                history: Some(history),
+                engines: &fixture.engines,
+                console: Console { json: true },
+                cancel: &cancel,
+            };
+            let mut report = Report::default();
+            let verdict = run(&worktree, &NoRules, &mut report);
+            (verdict, report)
+        };
+        let (verdict, report) = run_with(&History(vec!["history x: private-value".into()]));
+        assert_eq!(verdict, Verdict::Exit(1));
+        assert_eq!(errors(&report), ["check_failed: history x: private-value"]);
+        assert_eq!(report.data["scope"], "history");
+        assert_eq!(report.data["already_published"], Value::Null);
+        let history: Vec<&Value> = report.data["timing"]["stages"]
+            .as_array()
+            .expect("stages")
+            .iter()
+            .filter(|stage| stage["name"] == "history")
+            .collect();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0]["concurrent"], true);
+        let (verdict, report) = run_with(&History(Vec::new()));
+        assert_eq!(verdict, Verdict::Exit(0), "{:?}", errors(&report));
+        assert_eq!(
+            report.data["engines"],
+            json!({"betterleaks": 0, "lychee": 0})
+        );
     }
 
     #[test]

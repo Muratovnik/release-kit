@@ -165,7 +165,7 @@ type Read<'a> = Result<(&'a [u8], bool), ()>;
 pub struct ExposureScan<'p> {
     exposure: &'p Exposure,
     owner: &'p OwnerRules,
-    declarations: Declarations,
+    pub(super) declarations: Declarations,
     patterns: Vec<PrivatePattern>,
     providers: Vec<(String, Vec<String>)>,
     budget: u64,
@@ -188,7 +188,7 @@ impl<'p> ExposureScan<'p> {
         }
     }
 
-    fn path_options(&self) -> PathOptions<'_> {
+    pub(super) fn path_options(&self) -> PathOptions<'_> {
         PathOptions {
             names: &self.owner.private_values,
             owner_workflows: &self.owner.owner_workflows,
@@ -201,7 +201,7 @@ impl<'p> ExposureScan<'p> {
     }
 
     /// The path rules an excluded path still meets: the owner's alone.
-    fn owner_path_options(&self) -> PathOptions<'_> {
+    pub(super) fn owner_path_options(&self) -> PathOptions<'_> {
         PathOptions {
             names: &self.owner.private_values,
             owner_workflows: &self.owner.owner_workflows,
@@ -209,7 +209,7 @@ impl<'p> ExposureScan<'p> {
         }
     }
 
-    fn text_options<'a>(&'a self, relative_path: &'a str) -> TextOptions<'a> {
+    pub(super) fn text_options<'a>(&'a self, relative_path: &'a str) -> TextOptions<'a> {
         TextOptions {
             relative_path,
             names: &self.owner.private_values,
@@ -224,7 +224,7 @@ impl<'p> ExposureScan<'p> {
     }
 
     /// The text rules an excluded path's content still meets: the owner's alone.
-    fn owner_text_options<'a>(&'a self, relative_path: &'a str) -> TextOptions<'a> {
+    pub(super) fn owner_text_options<'a>(&'a self, relative_path: &'a str) -> TextOptions<'a> {
         TextOptions {
             relative_path,
             names: &self.owner.private_values,

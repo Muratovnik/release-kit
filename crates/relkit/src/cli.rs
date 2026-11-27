@@ -5,7 +5,7 @@
 //! envelope, a usage error included; the summary line then goes to standard error.
 
 use std::ffi::OsString;
-use std::io::Write;
+use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -18,6 +18,8 @@ use crate::config::{self, Config};
 use crate::engines;
 use crate::engines::provision::Provisioning;
 use crate::exposure::commit::{self, CommitAudit};
+use crate::exposure::history::{self, HistoryAudit};
+use crate::exposure::push::{self, PushAudit};
 use crate::exposure::scan::ExposureScan;
 use crate::fault::Fault;
 use crate::guard;
@@ -271,18 +273,36 @@ fn run_audit(audit: &Audit, json: bool) -> u8 {
 /// Run the audit these arguments ask for and return its exit code, or the error code
 /// and message of a refusal before it runs.
 fn judge(audit: &Audit, json: bool, report: &mut Report) -> Result<u8, (&'static str, String)> {
+    if audit.sandbox && audit.push {
+        // A push publishes, and the guard is what judges it: a switch that skips the
+        // guard's own check must never reach that path.
+        return Err((
+            "invalid_arguments",
+            "--sandbox is for a full audit of a disposable clone; --push publishes and keeps \
+             its guard check"
+                .into(),
+        ));
+    }
     if let Some(outcome) = commit_scope(audit, json, report) {
         return outcome;
     }
-    if !worktree_scope(audit) {
-        return Err(refusal(audit).expect("a scope other than the worktree is not carried yet"));
+    if let Some(outcome) = push_scope(audit, json, report) {
+        return outcome;
+    }
+    if let Some(refused) = refusal(audit) {
+        return Err(refused);
     }
     let scope = if audit.staged {
         Scope::Index
     } else {
         Scope::Worktree
     };
-    crate::audit::begin(report, scope);
+    crate::audit::begin(report, scope, audit.history);
+    if audit.history
+        && let Some(code) = clean_tree(audit, json, report)
+    {
+        return Ok(code);
+    }
     // Both policies load before anything is judged: an invalid one refuses the audit.
     // The index audit reads relkit.toml from the index.
     let load = match scope {
@@ -291,10 +311,8 @@ fn judge(audit: &Audit, json: bool, report: &mut Report) -> Result<u8, (&'static
     };
     let policy = load(&audit.root, audit.owner)
         .map_err(|error| ("configuration_error", error.to_string()))?;
-    if let Some(refused) = refusal(audit) {
-        return Err(refused);
-    }
     let root = &policy.config.root;
+    let history = HistoryAudit { policy: &policy };
     let worktree = crate::audit::Worktree {
         root,
         scope,
@@ -303,6 +321,9 @@ fn judge(audit: &Audit, json: bool, report: &mut Report) -> Result<u8, (&'static
         strict: audit.strict,
         // The owner's guards are this workstation's set-up, which only --owner asks about.
         guards: guards(root, scope, &policy.config, audit),
+        history: audit
+            .history
+            .then_some(&history as &dyn crate::audit::HistoryScan),
         engines: &Provisioning::from_env(!audit.no_download),
         console: Console { json },
         cancel: process::interrupts(),
@@ -347,16 +368,103 @@ fn exit_code(verdict: Verdict, json: bool, report: &mut Report) -> u8 {
     }
 }
 
+/// The history audit's first condition (`publication._run`): a tracked tree that is the
+/// committed one. An untracked file cannot reach a remote and is only counted. The exit
+/// code when the audit ends here.
+fn clean_tree(audit: &Audit, json: bool, report: &mut Report) -> Option<u8> {
+    let root = owner::resolve(&audit.root);
+    let (tracked, untracked) = match history::worktree_changes(&root, process::interrupts()) {
+        Ok(changes) => changes,
+        Err(Fault::Interrupted) => return Some(exit_code(Verdict::Interrupted, json, report)),
+        Err(fault) => {
+            let _ = writeln!(std::io::stderr(), "relkit audit: {fault}");
+            report.error("check_error", fault.to_string());
+            return Some(2);
+        }
+    };
+    report
+        .data
+        .insert("untracked_present".into(), untracked.into());
+    if tracked.is_empty() {
+        return None;
+    }
+    let mut listed = tracked[..tracked.len().min(5)].join(", ");
+    if tracked.len() > 5 {
+        listed.push_str(", ...");
+    }
+    let message = format!(
+        "history audit requires a clean tracked tree ({} change(s): {listed}); commit or set \
+         them aside, or use --staged before committing",
+        tracked.len()
+    );
+    let _ = writeln!(std::io::stderr(), "relkit audit: {message}");
+    report.error("check_failed", message);
+    Some(1)
+}
+
+/// The push audit, when these arguments ask for it (`cli._audit_push`): its exit code, or
+/// the refusal of what it does not take. `--remote` without `--push` is refused here.
+fn push_scope(
+    audit: &Audit,
+    json: bool,
+    report: &mut Report,
+) -> Option<Result<u8, (&'static str, String)>> {
+    if !audit.push {
+        return (!audit.remote.is_empty()).then(|| {
+            Err((
+                "invalid_arguments",
+                "--remote is only valid with --push".to_owned(),
+            ))
+        });
+    }
+    let refused = if audit.remote.is_empty() {
+        Some("--push needs --remote, the name Git gives a pre-push hook as its first argument")
+    } else if audit.strict || audit.require_overlay {
+        Some(
+            "--push judges the pushed commits only; it does not take --strict or \
+             --require-overlay",
+        )
+    } else if std::io::stdin().is_terminal() {
+        Some("--push reads the lines Git writes to a pre-push hook; pipe them in")
+    } else {
+        None
+    };
+    if let Some(message) = refused {
+        return Some(Err(("invalid_arguments", message.to_owned())));
+    }
+    let mut input = Vec::new();
+    if let Err(error) = std::io::stdin().lock().read_to_end(&mut input) {
+        return Some(Err((
+            "invalid_arguments",
+            format!("--push could not read standard input: {error}"),
+        )));
+    }
+    let updates = match push::parse_updates(&String::from_utf8_lossy(&input)) {
+        Ok(updates) => updates,
+        Err(message) => return Some(Err(("invalid_arguments", message))),
+    };
+    let run = PushAudit {
+        root: &audit.root,
+        remote: &audit.remote,
+        updates,
+        owner_required: audit.owner,
+        engines: &Provisioning::from_env(!audit.no_download),
+        console: Console { json },
+        cancel: process::interrupts(),
+    };
+    Some(Ok(exit_code(push::run(&run, report), json, report)))
+}
+
 /// The commit audit, when these arguments ask for it (`cli._audit_commit`): its exit
 /// code, or the refusal of what it does not take. `--message` without `--commit` is
-/// refused here too; beside `--push`, the push audit words the refusal.
+/// refused here too.
 fn commit_scope(
     audit: &Audit,
     json: bool,
     report: &mut Report,
 ) -> Option<Result<u8, (&'static str, String)>> {
     if !audit.commit {
-        return (!audit.message.is_empty() && !audit.push).then(|| {
+        return (!audit.message.is_empty()).then(|| {
             Err((
                 "invalid_arguments",
                 "--message is only valid with --commit".to_owned(),
@@ -386,36 +494,16 @@ fn commit_scope(
     Some(Ok(exit_code(commit::run(&run, report), json, report)))
 }
 
-/// Whether these arguments ask for the audit of the worktree or of the index, which
-/// read relkit.toml from what they audit; the other scopes read their policy their own
-/// way.
-fn worktree_scope(audit: &Audit) -> bool {
-    !(audit.require_overlay || audit.commit || audit.push || audit.history)
-        && audit.message.is_empty()
-        && audit.remote.is_empty()
-}
-
 /// Why this implementation does not run the audit these arguments ask for, if it does
-/// not: the error code and a message. A withdrawn flag is refused for good; a mode is
-/// refused until this implementation carries it, and never falls through to another
-/// mode.
+/// not: the error code and a message. A withdrawn flag is refused for good, and never
+/// falls through to another mode.
 fn refusal(audit: &Audit) -> Option<(&'static str, String)> {
-    if audit.require_overlay {
-        return Some((
+    audit.require_overlay.then(|| {
+        (
             "invalid_arguments",
             "--require-overlay is withdrawn: this implementation has no overlay check".into(),
-        ));
-    }
-    let modes = [
-        (audit.push, "--push", "the push audit"),
-        (!audit.remote.is_empty(), "--remote", "the push audit"),
-        (audit.history, "--history", "the history audit"),
-    ];
-    let (_, flag, mode) = modes.iter().find(|(given, _, _)| *given)?;
-    Some((
-        "not_implemented",
-        format!("{flag}: {mode} is not available in this implementation yet"),
-    ))
+        )
+    })
 }
 
 /// `root` made absolute against the working directory as Python's `Path.absolute`
@@ -536,32 +624,20 @@ mod tests {
     }
 
     #[test]
-    fn a_mode_not_carried_yet_is_refused_and_never_runs_another_mode() {
-        for (flag, value, mode) in [
-            ("--push", None, "the push audit"),
-            ("--remote", Some("origin"), "the push audit"),
-            ("--history", None, "the history audit"),
-        ] {
-            let arguments: Vec<&str> = std::iter::once(flag).chain(value).collect();
-            let (code, message) = refusal(&audit(&arguments)).expect("refused");
-            assert_eq!(code, "not_implemented", "{flag}");
-            assert_eq!(
-                message,
-                format!("{flag}: {mode} is not available in this implementation yet")
-            );
-        }
+    fn a_withdrawn_flag_is_refused_and_never_runs_another_mode() {
         let (code, message) = refusal(&audit(&["--require-overlay", "--staged"])).expect("refused");
         assert_eq!(code, "invalid_arguments");
         assert!(message.contains("withdrawn"), "{message}");
         // The worktree audit runs, --no-download only governs provisioning, and the
         // baseline check, the owner audit and its sandbox run in the worktree; the index
-        // audit runs, with them too.
+        // audit runs, with them too, and so does the history audit.
         for arguments in [
             &[][..],
             &["--no-download"],
             &["--strict"],
             &["--owner", "--sandbox"],
             &["--staged", "--owner", "--strict"],
+            &["--history"],
         ] {
             assert_eq!(refusal(&audit(arguments)), None, "{arguments:?}");
         }

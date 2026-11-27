@@ -49,6 +49,65 @@ pub fn betterleaks(
     scope: Scope,
     context: &mut Context,
 ) -> Result<i64, Fault> {
+    let mut command = betterleaks_command(executable, config, scope, context)?;
+    match scope {
+        Scope::Worktree => {
+            command
+                .arg("dir")
+                .arg(context.snapshot)
+                .current_dir(context.root);
+        }
+        Scope::Index => {
+            command
+                .arg("git")
+                .arg(canonical(context.root))
+                .args(["--pre-commit", "--staged"])
+                .current_dir(context.snapshot);
+        }
+    }
+    let deadline = Instant::now() + TIMEOUT;
+    run_owned(
+        context,
+        command,
+        BETTERLEAKS_FINDINGS_EXIT,
+        "runtime-betterleaks",
+        deadline,
+    )
+}
+
+/// Scan the commits `log_opts` selects, as `git log` options, with Betterleaks in its
+/// Git mode, under the worktree's policy `config` or the engine's default rules.
+/// Returns the engine's exit code. The snapshot is not read.
+pub fn betterleaks_git(
+    executable: &Path,
+    config: &str,
+    log_opts: &str,
+    context: &mut Context,
+) -> Result<i64, Fault> {
+    let mut command = betterleaks_command(executable, config, Scope::Worktree, context)?;
+    command
+        .arg("git")
+        .arg(context.root)
+        .arg(format!("--log-opts={log_opts}"))
+        .current_dir(context.root);
+    let deadline = Instant::now() + TIMEOUT;
+    run_owned(
+        context,
+        command,
+        BETTERLEAKS_FINDINGS_EXIT,
+        "runtime-betterleaks",
+        deadline,
+    )
+}
+
+/// Betterleaks with relkit's options, its environment and the policy of `scope` it
+/// scans under, before its mode.
+fn betterleaks_command(
+    executable: &Path,
+    config: &str,
+    scope: Scope,
+    context: &mut Context,
+) -> Result<Command, Fault> {
     let environment = git_environment(context.root)?;
     let policy_root = match scope {
         Scope::Worktree => context.root,
@@ -80,31 +139,9 @@ pub fn betterleaks(
         ])
         .arg(BETTERLEAKS_FINDINGS_EXIT.to_string())
         .arg("--config")
-        .arg(&policy);
-    match scope {
-        Scope::Worktree => {
-            command
-                .arg("dir")
-                .arg(context.snapshot)
-                .current_dir(context.root);
-        }
-        Scope::Index => {
-            command
-                .arg("git")
-                .arg(canonical(context.root))
-                .args(["--pre-commit", "--staged"])
-                .current_dir(context.snapshot);
-        }
-    }
-    command.envs(environment);
-    let deadline = Instant::now() + TIMEOUT;
-    run_owned(
-        context,
-        command,
-        BETTERLEAKS_FINDINGS_EXIT,
-        "runtime-betterleaks",
-        deadline,
-    )
+        .arg(&policy)
+        .envs(environment);
+    Ok(command)
 }
 
 /// What Betterleaks's environment adds to relkit's: replace objects off, and the audited
