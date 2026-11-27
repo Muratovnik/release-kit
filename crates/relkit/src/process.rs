@@ -133,6 +133,25 @@ pub enum RunError {
     CleanupUnconfirmed(String),
 }
 
+/// Start `wrapped`, again for a moment while its program is busy. On Linux a program
+/// that a file handle has open for writing does not start (`ETXTBSY`); an engine written
+/// just before it runs stays so while a process another thread is starting still holds
+/// that handle, until the process starts its own program. Waits grow from 5 ms, about
+/// 1.3 s in all.
+fn spawn(wrapped: &mut CommandWrap) -> io::Result<Box<dyn ChildWrapper>> {
+    let mut wait = Duration::from_millis(5);
+    for _ in 0..8 {
+        match wrapped.spawn() {
+            Err(error) if error.kind() == io::ErrorKind::ExecutableFileBusy => {
+                thread::sleep(wait);
+                wait *= 2;
+            }
+            started => return started,
+        }
+    }
+    wrapped.spawn()
+}
+
 /// Run `command` to its end as `options` say. Standard input, output and error are
 /// relkit's to set: whatever `command` set for them is replaced.
 pub fn run(mut command: Command, options: Options) -> Result<Finished, RunError> {
@@ -146,7 +165,7 @@ pub fn run(mut command: Command, options: Options) -> Result<Finished, RunError>
         .stderr(Stdio::piped());
     let mut wrapped = CommandWrap::from(command);
     platform::contain(&mut wrapped);
-    let mut child = wrapped.spawn().map_err(RunError::Spawn)?;
+    let mut child = spawn(&mut wrapped).map_err(RunError::Spawn)?;
     let deadline = Instant::now() + options.timeout;
     let input = child.stdin().take().zip(options.stdin);
     let writer = input.map(|(mut pipe, bytes)| {
@@ -720,5 +739,32 @@ mod tests {
             Options::capture(Duration::from_secs(5), &cancel),
         );
         assert!(matches!(outcome, Err(RunError::Spawn(_))), "{outcome:?}");
+    }
+
+    /// Linux refuses to start a program that a file handle still has open for writing
+    /// (`ETXTBSY`): an engine written just before it runs is in that state while a process
+    /// another thread is starting still holds the handle. The run starts it once the
+    /// handle is gone. A shell script, because the test executable is too large to copy.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_program_still_open_for_writing_starts_once_it_is_closed() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir().expect("directory");
+        let path = directory.path().join("busy");
+        let mut file = std::fs::File::create(&path).expect("create");
+        file.write_all(b"#!/bin/sh\necho started\n").expect("write");
+        file.set_permissions(std::fs::Permissions::from_mode(0o755))
+            .expect("mode");
+        let closer = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            drop(file);
+        });
+        let cancel = Cancel::new();
+        let outcome = run(
+            Command::new(&path),
+            Options::capture(Duration::from_secs(10), &cancel),
+        );
+        closer.join().expect("closer");
+        assert_eq!(outcome.expect("started").stdout, b"started\n");
     }
 }
