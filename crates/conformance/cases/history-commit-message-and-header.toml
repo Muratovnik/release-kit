@@ -1,0 +1,50 @@
+description = """
+Commits are judged beyond their files: a message naming a private value is a
+commit-message finding, and an author identity naming it is a commit-metadata finding
+of the commit's raw header. Both refuse audit --history with exit 1."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[[fixture.commits]]
+message = "docs: describe Someservice"
+[fixture.commits.files]
+"docs/notes.md" = "Nothing private.\n"
+
+[[fixture.commits]]
+message = "chore: an automated update"
+author = "Someservice Bot <bot@example.invalid>"
+[fixture.commits.files]
+"docs/more.md" = "Nothing private either.\n"
+
+[run]
+args = ["audit", "--history", "--no-download", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {"scope": "history"},
+  "errors": [
+    "<any order>",
+    {"code": "check_failed", "message": "history ${short:HEAD~1}: commit-message: private-value"},
+    {"code": "check_failed", "message": "history ${short:HEAD}: commit-metadata: private-value"}
+  ]
+}
+"""

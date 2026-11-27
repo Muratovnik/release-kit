@@ -1,0 +1,26 @@
+description = """
+--remote names the destination of a push, so it is refused with exit 2 as invalid
+arguments without --push, rather than ignored by another audit."""
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[run]
+args = ["audit", "--remote", "origin", "--no-download", "--json"]
+
+[expect]
+exit = 2
+stderr = ["relkit audit: --remote is only valid with --push"]
+json = """
+{
+  "errors": [
+    {"code": "invalid_arguments", "message": "--remote is only valid with --push"}
+  ]
+}
+"""

@@ -1,0 +1,50 @@
+description = """
+exclude takes a path out of the public rules in history as in the worktree, never out
+of the owner policy. In an excluded directory a home path in a file's content is not a
+finding, while the private value beside it is, by blob and by line; a path name carrying
+the value and an owner policy file are still refused."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: vendor a tool"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+exclude = ["vendor/**"]
+"""
+"README.md" = "# Example\n"
+"vendor/tool.txt" = "built in /home/alice/tool for Someservice\n"
+"vendor/Someservice.txt" = "a vendored page\n"
+"vendor/.publication-private-values" = "a copied policy file\n"
+
+[[fixture.commits]]
+message = "chore: drop the vendored tool"
+remove = ["vendor/tool.txt", "vendor/Someservice.txt", "vendor/.publication-private-values"]
+
+[run]
+args = ["audit", "--history", "--no-download", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {"scope": "history"},
+  "errors": [
+    "<any order>",
+    {"code": "check_failed", "message": "history blob ${short:HEAD~1:vendor/tool.txt}:vendor/tool.txt: private-value"},
+    {"code": "check_failed", "message": "history ${short:HEAD~1}:vendor/tool.txt:1: private-value"},
+    {"code": "check_failed", "message": "history vendor/Someservice.txt: private-value"},
+    {"code": "check_failed", "message": "history vendor/.publication-private-values: private-path"}
+  ]
+}
+"""

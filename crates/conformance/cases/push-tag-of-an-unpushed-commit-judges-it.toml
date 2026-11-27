@@ -1,0 +1,56 @@
+description = """
+A lightweight tag of a commit the remote does not hold publishes that commit: the push
+of the tag alone judges it, refusing its private value with exit 1, and the secret
+scanner runs over it."""
+
+[fixture]
+remote = true
+refs = [
+  ["refs/tags/v1.0.0", "${rev:HEAD}"],
+]
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[[fixture.commits]]
+message = "docs: add notes"
+[fixture.commits.files]
+"docs/notes.md" = "Someservice\n"
+
+[run]
+args = ["audit", "--push", "--remote", "origin", "--no-download", "--json"]
+stdin = "refs/tags/v1.0.0 ${rev:v1.0.0} refs/tags/v1.0.0 ${zero}\n"
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {
+    "scope": "push",
+    "pushed_commits": 1,
+    "engines": {"betterleaks": 0, "lychee": null}
+  },
+  "errors": [
+    "<any order>",
+    {"code": "check_failed", "message": "history blob ${short:HEAD:docs/notes.md}:docs/notes.md: private-value"},
+    {"code": "check_failed", "message": "history ${short:HEAD}:docs/notes.md:1: private-value"}
+  ]
+}
+"""

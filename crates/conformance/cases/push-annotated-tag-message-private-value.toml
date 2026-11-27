@@ -1,0 +1,46 @@
+description = """
+Pushing an annotated tag publishes the tag object: its message naming a private value
+is refused with exit 1 as a tag finding, though the commit it tags is already on the
+remote and the push carries no new commit."""
+
+[fixture]
+remote = true
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[[fixture.tags]]
+name = "v1.0.0"
+message = "release for Someservice"
+
+[run]
+args = ["audit", "--push", "--remote", "origin", "--no-download", "--json"]
+stdin = "refs/tags/v1.0.0 ${rev:v1.0.0} refs/tags/v1.0.0 ${zero}\n"
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {"scope": "push", "pushed_commits": 0},
+  "errors": [
+    {"code": "check_failed", "message": "history tag ${short:v1.0.0}: private-value"}
+  ]
+}
+"""

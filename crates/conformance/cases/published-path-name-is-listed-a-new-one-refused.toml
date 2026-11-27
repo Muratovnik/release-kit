@@ -1,0 +1,59 @@
+description = """
+A path name the remote's trees hold is listed, not refused; the same value in a new
+path name is refused. audit --history fails with exit 1 for the new page alone and lists
+the published one."""
+
+[fixture]
+remote = true
+remote_url = "https://example.invalid/project.git"
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: add a page"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+"docs/Someservice.md" = "a page\n"
+
+[[fixture.commits]]
+message = "docs: add another page"
+[fixture.commits.files]
+"guides/Someservice.md" = "another page\n"
+
+[[fixture.commits]]
+message = "docs: drop both pages"
+remove = ["docs/Someservice.md", "guides/Someservice.md"]
+
+[run]
+args = ["audit", "--history", "--no-download", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {
+    "scope": "history",
+    "already_published": {
+      "remote": "origin",
+      "commits": 1,
+      "findings": [{"subject": "docs/Someservice.md", "kind": "private-value", "count": 1}]
+    }
+  },
+  "errors": [
+    {"code": "check_failed", "message": "history guides/Someservice.md: private-value"}
+  ]
+}
+"""

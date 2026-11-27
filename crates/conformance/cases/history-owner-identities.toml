@@ -1,0 +1,47 @@
+description = """
+With owner_identities and forbid_ai_attribution, history judges attribution in the
+owners' commits only: the owner's commit crediting an agent is refused, an outside
+contributor's commit crediting one is not. audit --history fails with exit 1 for the
+owner's commit alone."""
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+forbid_ai_attribution = true
+owner_identities = ["Example Maintainer <maintainer@example.invalid>"]
+"""
+"README.md" = "# Example\n"
+
+[[fixture.commits]]
+message = "feat: an outside change\n\nCo-Authored-By: Clau\u0064e <bot@example.invalid>\n"
+author = "Outside Contributor <contributor@example.invalid>"
+[fixture.commits.files]
+"contributed.txt" = "from outside\n"
+
+[[fixture.commits]]
+message = "feat: the owner's change\n\nCo-Authored-By: Clau\u0064e <bot@example.invalid>\n"
+[fixture.commits.files]
+"owned.txt" = "from the owner\n"
+
+[run]
+args = ["audit", "--history", "--no-download", "--json"]
+
+[run.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {"scope": "history"},
+  "errors": [
+    {"code": "check_failed", "message": "history ${short:HEAD}: commit-message: ai-attribution"}
+  ]
+}
+"""

@@ -1,0 +1,66 @@
+description = """
+Only remote-tracking refs count as published: a tag does not, because a release creates
+its tag before it pushes and a checkout cannot tell a fetched tag from a local one. A
+private value in a commit only an annotated tag reaches is refused by audit --history
+with exit 1, and nothing is listed."""
+
+[fixture]
+remote = true
+remote_url = "https://example.invalid/project.git"
+refs = [["refs/heads/candidate", ""]]
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[[fixture.commits]]
+message = "docs: the candidate's note"
+branch = "candidate"
+[fixture.commits.files]
+"notes.md" = "names Someservice\n"
+
+[[fixture.commits]]
+message = "chore: back on main"
+branch = "main"
+[fixture.commits.files]
+"clean.txt" = "clean\n"
+
+[[fixture.tags]]
+name = "v1.0.0"
+message = "release v1.0.0"
+target = "candidate"
+
+[run]
+args = ["audit", "--history", "--no-download", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {
+    "scope": "history",
+    "already_published": {"remote": "origin", "commits": 1, "findings": []}
+  },
+  "errors": [
+    "<any order>",
+    {"code": "check_failed", "message": "history blob ${short:v1.0.0:notes.md}:notes.md: private-value"},
+    {"code": "check_failed", "message": "history ${short:v1.0.0^0}:notes.md:1: private-value"}
+  ]
+}
+"""

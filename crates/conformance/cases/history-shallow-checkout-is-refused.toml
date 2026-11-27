@@ -1,0 +1,44 @@
+description = """
+A shallow checkout cannot show the whole history, so audit --history refuses it with
+exit 1, naming the command that completes it. push-shallow-checkout-is-not-refused is
+the counterpart for a push."""
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[[fixture.commits]]
+message = "docs: add notes"
+[fixture.commits.files]
+"docs/notes.md" = "Notes.\n"
+
+[fixture.git_files]
+"shallow" = "${rev:HEAD}\n"
+
+[run]
+args = ["audit", "--history", "--no-download", "--json"]
+
+[run.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {"scope": "history"},
+  "errors": [
+    {
+      "code": "check_failed",
+      "message": "Git history audit requires a complete non-shallow repository; run `git fetch --unshallow` in ${root}"
+    }
+  ]
+}
+"""

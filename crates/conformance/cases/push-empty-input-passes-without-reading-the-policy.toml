@@ -1,0 +1,30 @@
+description = """
+Git runs the pre-push hook with nothing on standard input when every ref is up to date.
+That is a push of nothing, not a broken hook: it passes with exit 0 and zero pushed
+commits before any policy is read, so even a relkit.toml that does not parse cannot
+refuse it."""
+
+[fixture]
+remote = true
+
+[[fixture.commits]]
+message = "chore: start the project"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = "this is not toml [\n"
+"README.md" = "# Example\n"
+
+[run]
+args = ["audit", "--push", "--remote", "origin", "--no-download", "--json"]
+stdin = ""
+
+[expect]
+exit = 0
+stderr = ["relkit audit: nothing is being pushed; passed"]
+json = """
+{
+  "data": {"scope": "push", "remote": "origin", "pushed_commits": 0},
+  "errors": []
+}
+"""

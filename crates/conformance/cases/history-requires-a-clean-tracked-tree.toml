@@ -1,0 +1,40 @@
+description = """
+A history verdict is about the commits, so the worktree must agree with them: a tracked
+change refuses audit --history with exit 1, naming the change and how to proceed. An
+untracked file does not, since it cannot reach a remote; it is only counted."""
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[fixture.worktree.files]
+"README.md" = "# Edited\n"
+"scratch.txt" = "untracked\n"
+
+[run]
+args = ["audit", "--history", "--no-download", "--json"]
+
+[run.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {"scope": "history", "untracked_present": 1},
+  "errors": [
+    {
+      "code": "check_failed",
+      "message": "history audit requires a clean tracked tree (1 change(s):  M README.md); commit or set them aside, or use --staged before committing"
+    }
+  ]
+}
+"""

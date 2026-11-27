@@ -1,0 +1,78 @@
+description = """
+Listing is by object, not by commit. Unpushed commits that carry a file origin holds
+unchanged, a later commit on main and a merge that brings main into a side branch, are
+not refused for the published blob: audit --history passes with exit 0 and lists it."""
+
+[fixture]
+remote = true
+remote_url = "https://example.invalid/project.git"
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[[fixture.commits]]
+message = "docs: mention the service"
+push = true
+[fixture.commits.files]
+"notes.md" = "first line\nnames Someservice\n"
+
+[[fixture.commits]]
+message = "feat: change something else"
+[fixture.commits.files]
+"other.txt" = "an unrelated change\n"
+
+[[fixture.commits]]
+message = "feat: a side change"
+branch = "side"
+start = "HEAD~2"
+[fixture.commits.files]
+"side.txt" = "a side change\n"
+
+# The merge's tree is the index: what main brings, written again byte for byte.
+[[fixture.commits]]
+message = "Merge branch 'main' into side"
+merge = ["main"]
+[fixture.commits.files]
+"notes.md" = "first line\nnames Someservice\n"
+"other.txt" = "an unrelated change\n"
+
+[[fixture.commits]]
+message = "docs: drop the mention"
+[fixture.commits.files]
+"notes.md" = "first line\n"
+
+[run]
+args = ["audit", "--history", "--no-download", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 0
+json = """
+{
+  "data": {
+    "scope": "history",
+    "already_published": {
+      "remote": "origin",
+      "commits": 2,
+      "findings": [{"subject": "notes.md", "kind": "private-value", "count": 4}]
+    }
+  },
+  "errors": [],
+  "warnings": [{"code": "already_published", "message": "4 owner-policy finding(s) in history origin already holds are listed, not refused"}]
+}
+"""

@@ -1,0 +1,72 @@
+description = """
+Rewriting what a remote already holds cannot take it back, so audit --history lists the
+owner policy's findings in that history instead of refusing them. origin, named by a
+hosted URL, holds a commit whose message and file name a private value; the tree drops
+the value later. The audit passes with exit 0 and an already_published warning, and
+reports the remote, how many commits it holds and each listed subject with its count:
+the file by its blob and its line, the message by its commit."""
+
+[fixture]
+remote = true
+remote_url = "https://example.invalid/project.git"
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: mention Someservice"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+"notes.md" = "first line\nnames Someservice\n"
+
+[[fixture.commits]]
+message = "docs: drop the mention"
+[fixture.commits.files]
+"notes.md" = "first line\n"
+
+[run]
+args = ["audit", "--history", "--no-download", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 0
+stderr = [
+  "relkit audit: published history: 1 commit(s) reachable from refs/remotes/origin/",
+  "relkit audit: 3 owner-policy finding(s) in history origin already holds are listed, not refused:",
+  "  commit message: private-value (1)",
+  "  notes.md: private-value (2)",
+  "relkit audit: passed (including history) (owner policy enforced)",
+]
+json = """
+{
+  "data": {
+    "scope": "history",
+    "already_published": {
+      "remote": "origin",
+      "commits": 1,
+      "findings": [
+        {"subject": "commit message", "kind": "private-value", "count": 1},
+        {"subject": "notes.md", "kind": "private-value", "count": 2}
+      ]
+    }
+  },
+  "errors": [],
+  "warnings": [
+    {
+      "code": "already_published",
+      "message": "3 owner-policy finding(s) in history origin already holds are listed, not refused"
+    }
+  ]
+}
+"""

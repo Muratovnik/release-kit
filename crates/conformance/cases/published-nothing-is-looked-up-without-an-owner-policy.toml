@@ -1,0 +1,45 @@
+description = """
+Only the owner policy's findings are ever listed, so without an owner policy nothing is
+looked up: already_published is null and no line says what counts as published, though
+origin is hosted and holds the history."""
+
+[fixture]
+remote = true
+remote_url = "https://example.invalid/project.git"
+
+[[fixture.commits]]
+message = "chore: start the project"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[[fixture.commits]]
+message = "feat: the clean change"
+[fixture.commits.files]
+"clean.txt" = "clean\n"
+
+[run]
+args = ["audit", "--push", "--remote", "origin", "--no-download", "--json"]
+stdin = "refs/heads/main ${rev:HEAD} refs/heads/main ${rev:refs/remotes/origin/main}\n"
+
+[run.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 0
+stderr = ["relkit audit: passed (1 pushed commit(s) checked)"]
+stderr_absent = ["published", "owner policy enforced"]
+json = """
+{
+  "data": {"scope": "push", "pushed_commits": 1, "already_published": null},
+  "errors": [],
+  "warnings": []
+}
+"""

@@ -1,0 +1,48 @@
+description = """
+A push that creates a remote branch names no remote tip, so what the remote already
+holds is taken from its remote-tracking refs: the commit with a private value that
+origin/main holds is subtracted, the one new commit is judged, and the push passes.
+push-to-a-remote-without-tracking-refs-judges-every-commit is the control: with no
+remote-tracking ref, the same history is judged whole."""
+
+[fixture]
+remote = true
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: an early draft"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+"docs/notes.md" = "An early draft about Someservice.\n"
+
+[[fixture.commits]]
+message = "feat: a clean topic"
+[fixture.commits.files]
+"docs/notes.md" = "Rewritten.\n"
+
+[run]
+args = ["audit", "--push", "--remote", "origin", "--no-download", "--json"]
+stdin = "refs/heads/main ${rev:HEAD} refs/heads/topic ${zero}\n"
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 0
+json = """
+{
+  "data": {"scope": "push", "remote": "origin", "pushed_commits": 1},
+  "errors": []
+}
+"""

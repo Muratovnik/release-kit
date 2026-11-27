@@ -1,0 +1,49 @@
+description = """
+Listing covers history only. A private value origin holds that is still in the tree is
+refused by audit --history with exit 1 as a worktree finding, since a release of this
+tree would publish it anew, while its history is listed."""
+
+[fixture]
+remote = true
+remote_url = "https://example.invalid/project.git"
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: mention the service"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+"notes.md" = "first line\nnames Someservice\n"
+
+[run]
+args = ["audit", "--history", "--no-download", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {
+    "scope": "history",
+    "exposure": {"new": [{"path": "notes.md", "kind": "private-value"}]},
+    "already_published": {
+      "remote": "origin",
+      "commits": 1,
+      "findings": [{"subject": "notes.md", "kind": "private-value", "count": 2}]
+    }
+  },
+  "errors": [{"code": "check_failed", "message": "notes.md: private-value"}]
+}
+"""

@@ -1,0 +1,33 @@
+description = """
+A push that carries commits reads relkit.toml, so one that does not parse refuses it
+with exit 2 as a configuration error. push-empty-input-passes-without-reading-the-policy
+is the counterpart: a push of nothing reads no policy."""
+
+[fixture]
+remote = true
+
+[[fixture.commits]]
+message = "chore: start the project"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = "this is not toml [\n"
+"README.md" = "# Example\n"
+
+[[fixture.commits]]
+message = "feat: the clean change"
+[fixture.commits.files]
+"clean.txt" = "clean\n"
+
+[run]
+args = ["audit", "--push", "--remote", "origin", "--no-download", "--json"]
+stdin = "refs/heads/main ${rev:HEAD} refs/heads/main ${rev:refs/remotes/origin/main}\n"
+
+[expect]
+exit = 2
+json = """
+{
+  "data": {"scope": "push", "pushed_commits": 0},
+  "errors": [{"code": "configuration_error", "message": "${any}"}]
+}
+"""

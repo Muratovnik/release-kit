@@ -1,0 +1,55 @@
+description = """
+Only the owner policy's findings are listed. A home path and a declared private path in
+history origin already holds are still refused by audit --history with exit 1, and
+nothing is listed."""
+
+[fixture]
+remote = true
+remote_url = "https://example.invalid/project.git"
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: describe the setup"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+private_paths = [".someclient"]
+"""
+"README.md" = "# Example\n"
+"setup.md" = "run /home/alice/project/start.sh\n"
+".someclient/settings.json" = "{}\n"
+
+[[fixture.commits]]
+message = "docs: drop the setup notes"
+remove = ["setup.md", ".someclient/settings.json"]
+
+[run]
+args = ["audit", "--history", "--no-download", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {
+    "scope": "history",
+    "already_published": {"remote": "origin", "commits": 1, "findings": []}
+  },
+  "errors": [
+    "<any order>",
+    {"code": "check_failed", "message": "history blob ${short:HEAD~1:setup.md}:setup.md: home-directory"},
+    {"code": "check_failed", "message": "history ${short:HEAD~1}:setup.md:1: home-directory"},
+    {"code": "check_failed", "message": "history .someclient/settings.json: private-path"}
+  ]
+}
+"""

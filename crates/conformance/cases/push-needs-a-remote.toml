@@ -1,0 +1,30 @@
+description = """
+--push judges what goes to one remote, which Git names as the hook's first argument, so
+--push without --remote is refused with exit 2 as invalid arguments."""
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[run]
+args = ["audit", "--push", "--no-download", "--json"]
+stdin = "refs/heads/main ${rev:HEAD} refs/heads/main ${zero}\n"
+
+[expect]
+exit = 2
+stderr = ["relkit audit: --push needs --remote"]
+json = """
+{
+  "errors": [
+    {
+      "code": "invalid_arguments",
+      "message": "--push needs --remote, the name Git gives a pre-push hook as its first argument"
+    }
+  ]
+}
+"""

@@ -1,0 +1,39 @@
+description = """
+Every object a push names must be in the checkout to be judged. A pushed object the
+repository does not have refuses the push with exit 2 as a check error, rather than
+judging nothing and passing it."""
+
+[fixture]
+remote = true
+
+[[fixture.commits]]
+message = "chore: start the project"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[run]
+args = ["audit", "--push", "--remote", "origin", "--no-download", "--json"]
+stdin = "refs/heads/main 2222222222222222222222222222222222222222 refs/heads/main ${rev:refs/remotes/origin/main}\n"
+
+[run.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 2
+stderr = ["relkit audit: a pushed object is not available in this repository"]
+json = """
+{
+  "data": {"scope": "push", "pushed_commits": 0},
+  "errors": [
+    {"code": "check_error", "message": "a pushed object is not available in this repository"}
+  ]
+}
+"""

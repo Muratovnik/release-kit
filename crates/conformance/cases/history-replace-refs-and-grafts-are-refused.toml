@@ -1,0 +1,55 @@
+description = """
+A replace ref or an info/grafts file changes what Git shows as history, so a verdict on
+the shown history would not hold for the published one: audit --history refuses each
+with exit 1, naming how to remove it."""
+
+[fixture]
+refs = [
+  ["refs/tags/start", "${rev:HEAD~1}"],
+  ["refs/replace/${rev:start}", "${rev:HEAD}"],
+]
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[[fixture.commits]]
+message = "docs: add notes"
+[fixture.commits.files]
+"docs/notes.md" = "Notes.\n"
+
+[fixture.git_files]
+"info/grafts" = "${rev:HEAD}\n"
+
+[run]
+args = ["audit", "--history", "--no-download", "--json"]
+
+[run.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {"scope": "history"},
+  "errors": [
+    "<any order>",
+    {
+      "code": "check_failed",
+      "message": "Git replace ref can alter the local history view: refs/replace/${rev:start}; delete it with `git replace -d ${rev:start}`"
+    },
+    {
+      "code": "check_failed",
+      "message": "Git info/grafts can alter the local history view: remove ${root}/.git/info/grafts"
+    }
+  ]
+}
+"""

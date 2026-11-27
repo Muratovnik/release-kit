@@ -1,0 +1,55 @@
+description = """
+A pushed blob that adds a line to a file origin holds, and keeps the published line
+naming a private value, is new content: the push is refused with exit 1 by that blob and
+that line."""
+
+[fixture]
+remote = true
+remote_url = "https://example.invalid/project.git"
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: mention the service"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+"notes.md" = "first line\nnames Someservice\n"
+
+[[fixture.commits]]
+message = "docs: add a line"
+[fixture.commits.files]
+"notes.md" = "first line\nnames Someservice\nthird line\n"
+
+[run]
+args = ["audit", "--push", "--remote", "origin", "--no-download", "--json"]
+stdin = "refs/heads/main ${rev:HEAD} refs/heads/main ${rev:refs/remotes/origin/main}\n"
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {
+    "scope": "push",
+    "pushed_commits": 1,
+    "already_published": {"remote": "origin", "commits": 1, "findings": []}
+  },
+  "errors": [
+    "<any order>",
+    {"code": "check_failed", "message": "history blob ${short:HEAD:notes.md}:notes.md: private-value"},
+    {"code": "check_failed", "message": "history ${short:HEAD}:notes.md:2: private-value"}
+  ]
+}
+"""

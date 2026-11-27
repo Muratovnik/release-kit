@@ -1,0 +1,53 @@
+description = """
+With --owner the push audit also requires the owner's pre-push guard. A clean push from
+a checkout without it is refused with exit 1 for the guard alone, and the hint to
+rewrite the pushed commits is not given: rewriting them would not cure it.
+push-stdin-private-value is the control that gives the hint."""
+
+[fixture]
+remote = true
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[[fixture.commits]]
+message = "docs: add notes"
+[fixture.commits.files]
+"notes.txt" = "nothing private\n"
+
+[run]
+args = ["audit", "--push", "--remote", "origin", "--owner", "--no-download", "--json"]
+stdin = "refs/heads/main ${rev:HEAD} refs/heads/main ${rev:refs/remotes/origin/main}\n"
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+stderr = ["pre-push guard is not installed"]
+stderr_absent = ["only the commits being pushed were checked", "git commit --amend"]
+json = """
+{
+  "data": {"scope": "push", "pushed_commits": 1},
+  "errors": [
+    {
+      "code": "check_failed",
+      "message": "owner pre-push guard is not installed at ${root}/.git/hooks/pre-push; run `relkit protect install`"
+    }
+  ]
+}
+"""

@@ -1,0 +1,80 @@
+description = """
+Every blob history holds is judged by the same content checks as a worktree file, after
+the file is gone: a ZIP whose deflated member names a private value, a PNG with a text
+chunk under forbid_png_metadata, and a symbolic link whose target leaves the repository.
+A submodule entry is reported as content history does not audit. Each refuses audit
+--history with exit 1, by its blob or its path, though the worktree is clean."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+forbid_png_metadata = true
+"""
+"README.md" = "# Example\n"
+
+# A ZIP with one deflated member, inner/readme.txt, holding "names Someservice " forty
+# times, and a PNG with a tEXt chunk.
+[[fixture.commits]]
+message = "chore: add assets"
+[fixture.commits.hex]
+"bundle.zip" = """
+504b03041400000008000000215c887a85181c000000d002000010000000696e6e65722f726561646d652e
+747874cb4bcc4d2d5608cecf4d2d4e2d2acb4c4e55c81b151915291baa2200504b01021400140000000800
+0000215c887a85181c000000d0020000100000000000000000000000800100000000696e6e65722f726561
+646d652e747874504b050600000000010001003e0000004a0000000000
+"""
+"fixture.png" = """
+89504e470d0a1a0a000000007445587400000000
+"""
+[fixture.commits.symlinks]
+"link" = "../../outside"
+[fixture.commits.gitlinks]
+"vendor/lib" = "1111111111111111111111111111111111111111"
+
+# Committing anything after them drops the index-only link and submodule entries.
+[[fixture.commits]]
+message = "chore: drop the assets"
+remove = ["bundle.zip", "fixture.png"]
+
+[run]
+args = ["audit", "--history", "--no-download", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {"scope": "history", "exposure": {"new": []}},
+  "errors": [
+    "<any order>",
+    {
+      "code": "check_failed",
+      "message": "history blob ${short:HEAD~1:bundle.zip}:bundle.zip: private-value (archive entry inner/readme.txt)"
+    },
+    {
+      "code": "check_failed",
+      "message": "history blob ${short:HEAD~1:fixture.png}:fixture.png: png-metadata (PNG tEXt chunk)"
+    },
+    {
+      "code": "check_failed",
+      "message": "history blob ${short:HEAD~1:link}:link: escapes-repository"
+    },
+    {
+      "code": "check_failed",
+      "message": "history vendor/lib: external-repository (Git submodule content is not audited)"
+    }
+  ]
+}
+"""

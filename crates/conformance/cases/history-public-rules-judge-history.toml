@@ -1,0 +1,51 @@
+description = """
+The public rules judge history without an owner policy. A home path in a removed file
+is a home-directory finding by blob and by line, a removed file below a declared private
+path a private-path finding by its name, and a removed file provenance_required names
+without a declaration provenance-missing. Each refuses audit --history with exit 1
+though the worktree is clean."""
+
+[[fixture.commits]]
+message = "docs: describe the setup"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+private_paths = [".someclient"]
+provenance_required = ["fixtures/*"]
+"""
+"README.md" = "# Example\n"
+"setup.md" = "run /home/alice/project/start.sh\n"
+".someclient/settings.json" = "{}\n"
+"fixtures/data.json" = "{}\n"
+
+[[fixture.commits]]
+message = "docs: drop the setup notes"
+remove = ["setup.md", ".someclient/settings.json", "fixtures/data.json"]
+
+[run]
+args = ["audit", "--history", "--no-download", "--json"]
+
+[run.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {"scope": "history"},
+  "errors": [
+    "<any order>",
+    {"code": "check_failed", "message": "history blob ${short:HEAD~1:setup.md}:setup.md: home-directory"},
+    {"code": "check_failed", "message": "history ${short:HEAD~1}:setup.md:1: home-directory"},
+    {"code": "check_failed", "message": "history .someclient/settings.json: private-path"},
+    {
+      "code": "check_failed",
+      "message": "history fixtures/data.json: provenance-missing (publication candidate has no provenance declaration)"
+    }
+  ]
+}
+"""

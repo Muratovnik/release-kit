@@ -1,0 +1,57 @@
+description = """
+The history is every publishable ref, not only the current branch: a commit reachable
+only from a pull-request ref (refs/pull/*), with a private value, refuses audit
+--history with exit 1. No local branch holds it any more."""
+
+[fixture]
+refs = [
+  ["refs/pull/1/head", "${rev:pull-request}"],
+  ["refs/heads/pull-request", ""],
+]
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[[fixture.commits]]
+message = "feat: a contributed change"
+branch = "pull-request"
+[fixture.commits.files]
+"side.txt" = "mentions Someservice\n"
+
+[[fixture.commits]]
+message = "feat: the clean change"
+branch = "main"
+[fixture.commits.files]
+"clean.txt" = "clean\n"
+
+[run]
+args = ["audit", "--history", "--no-download", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {"scope": "history"},
+  "errors": [
+    "<any order>",
+    {"code": "check_failed", "message": "history blob ${short:refs/pull/1/head:side.txt}:side.txt: private-value"},
+    {"code": "check_failed", "message": "history ${short:refs/pull/1/head}:side.txt:1: private-value"}
+  ]
+}
+"""

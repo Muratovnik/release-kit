@@ -1,0 +1,63 @@
+description = """
+A new blob is new content even when it keeps a line the remote holds: a commit origin
+does not have adds a line to a published file that still names a private value, and
+audit --history refuses that blob and its line with exit 1. The published blob itself
+stays listed."""
+
+[fixture]
+remote = true
+remote_url = "https://example.invalid/project.git"
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: mention the service"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+"notes.md" = "first line\nnames Someservice\n"
+
+[[fixture.commits]]
+message = "docs: add a line"
+[fixture.commits.files]
+"notes.md" = "first line\nnames Someservice\nthird line\n"
+
+[[fixture.commits]]
+message = "docs: drop the mention"
+[fixture.commits.files]
+"notes.md" = "first line\n"
+
+[run]
+args = ["audit", "--history", "--no-download", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {
+    "scope": "history",
+    "already_published": {
+      "remote": "origin",
+      "commits": 1,
+      "findings": [{"subject": "notes.md", "kind": "private-value", "count": 2}]
+    }
+  },
+  "errors": [
+    "<any order>",
+    {"code": "check_failed", "message": "history blob ${short:HEAD~1:notes.md}:notes.md: private-value"},
+    {"code": "check_failed", "message": "history ${short:HEAD~1}:notes.md:2: private-value"}
+  ]
+}
+"""

@@ -1,0 +1,52 @@
+description = """
+What a remote holds is read from its remote-tracking refs only, without asking it. A
+hosted origin this checkout never fetched holds nothing as far as the audit knows: a
+private value in history is refused by audit --history with exit 1, and the audit says
+which command records what the remote holds."""
+
+[fixture]
+remote = true
+remote_url = "https://example.invalid/project.git"
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: mention the service"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+"notes.md" = "names Someservice\n"
+
+[[fixture.commits]]
+message = "docs: drop the mention"
+remove = ["notes.md"]
+
+[run]
+args = ["audit", "--history", "--no-download", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+stderr = [
+  "relkit audit: no history counts as published: origin has no remote-tracking refs; `git fetch origin` records what it holds",
+]
+json = """
+{
+  "data": {"scope": "history", "already_published": null},
+  "errors": [
+    "<any order>",
+    {"code": "check_failed", "message": "history blob ${short:HEAD~1:notes.md}:notes.md: private-value"},
+    {"code": "check_failed", "message": "history ${short:HEAD~1}:notes.md:1: private-value"}
+  ]
+}
+"""

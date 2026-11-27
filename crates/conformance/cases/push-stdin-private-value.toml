@@ -2,7 +2,8 @@ description = """
 A pre-push audit reads the update lines Git writes to the hook's standard input. The
 pushed commit adds a private value, so the push is refused with exit 1, naming the
 blob and path and the commit and line, and the envelope reports the push scope and one
-pushed commit."""
+pushed commit. The hint says only the pushed commits were checked and asks to rewrite
+them."""
 
 [fixture]
 remote = true
@@ -41,8 +42,11 @@ exit = 1
 stderr = [
   "history blob ${short:HEAD:docs/notes.md}:docs/notes.md: private-value",
   "history ${short:HEAD}:docs/notes.md:1: private-value",
+  "relkit audit: only the commits being pushed were checked; remove the finding from them",
   "relkit audit: fail (exit 1, ",
 ]
+# The fix it names is a rewrite of the pushed commits, not the full audit's advice.
+stderr_absent = ["clean tracked tree", "--staged"]
 # One finding for the blob and one for the line the pushed commit adds.
 json = """
 {

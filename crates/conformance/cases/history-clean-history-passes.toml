@@ -1,0 +1,51 @@
+description = """
+audit --history judges the worktree and every publishable commit, runs both engines and
+passes a clean history with exit 0, saying so. With an owner policy and no origin
+configured, no history counts as already published, which it names; already_published
+is then null."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[[fixture.commits]]
+message = "docs: add notes"
+[fixture.commits.files]
+"docs/notes.md" = "Nothing private.\n"
+
+[run]
+args = ["audit", "--history", "--no-download", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 0
+stderr = [
+  "relkit audit: no history counts as published: origin is not a configured remote",
+  "relkit audit: passed (including history) (owner policy enforced)",
+]
+json = """
+{
+  "data": {
+    "scope": "history",
+    "untracked_present": 0,
+    "engines": {"betterleaks": 0, "lychee": 0},
+    "already_published": null
+  },
+  "errors": [],
+  "warnings": []
+}
+"""

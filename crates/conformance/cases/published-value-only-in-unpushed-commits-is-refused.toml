@@ -1,0 +1,58 @@
+description = """
+Only what the remote holds is listed. A private value in a commit origin does not hold
+is refused by audit --history with exit 1, by its blob and its line, while what origin
+holds is clean, so the listing is empty and no warning is given.
+published-history-lists-what-the-remote-holds is the control."""
+
+[fixture]
+remote = true
+remote_url = "https://example.invalid/project.git"
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[[fixture.commits]]
+message = "docs: an unpushed note"
+[fixture.commits.files]
+"notes.md" = "names Someservice\n"
+
+[[fixture.commits]]
+message = "docs: drop the note"
+remove = ["notes.md"]
+
+[run]
+args = ["audit", "--history", "--no-download", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {
+    "scope": "history",
+    "already_published": {"remote": "origin", "commits": 1, "findings": []}
+  },
+  "errors": [
+    "<any order>",
+    {"code": "check_failed", "message": "history blob ${short:HEAD~1:notes.md}:notes.md: private-value"},
+    {"code": "check_failed", "message": "history ${short:HEAD~1}:notes.md:1: private-value"}
+  ],
+  "warnings": []
+}
+"""

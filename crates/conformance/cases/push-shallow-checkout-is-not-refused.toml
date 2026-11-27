@@ -1,0 +1,55 @@
+description = """
+A shallow checkout can push: the pushed range ends where the remote's history starts,
+so a shallow boundary only makes more look new, never less. The push of one clean
+commit from a checkout made shallow at the commit origin holds passes with exit 0.
+history-shallow-checkout-is-refused is the control: the whole-history audit refuses
+the same checkout."""
+
+[fixture]
+remote = true
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[[fixture.commits]]
+message = "docs: add notes"
+push = true
+[fixture.commits.files]
+"docs/notes.md" = "Notes.\n"
+
+[[fixture.commits]]
+message = "feat: a topic"
+[fixture.commits.files]
+"topic.txt" = "clean\n"
+
+[fixture.git_files]
+"shallow" = "${rev:HEAD~1}\n"
+
+[run]
+args = ["audit", "--push", "--remote", "origin", "--no-download", "--json"]
+stdin = "refs/heads/main ${rev:HEAD} refs/heads/main ${rev:refs/remotes/origin/main}\n"
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 0
+json = """
+{
+  "data": {"scope": "push", "pushed_commits": 1},
+  "errors": []
+}
+"""

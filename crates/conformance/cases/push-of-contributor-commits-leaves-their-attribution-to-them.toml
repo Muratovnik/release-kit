@@ -1,0 +1,46 @@
+description = """
+Attribution is a statement its author makes. A push of an outside contributor's commit,
+whose message credits an agent, passes under forbid_ai_attribution with owner_identities
+set: the commit is not the owner's. That the push holds no owner commit is not taken
+for a misspelt identity, because the owner authored the history HEAD is on.
+push-owner-commit-may-not-credit-an-agent is the control."""
+
+[fixture]
+remote = true
+
+[[fixture.commits]]
+message = "chore: start the project"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+forbid_ai_attribution = true
+owner_identities = ["Example Maintainer <maintainer@example.invalid>"]
+"""
+"README.md" = "# Example\n"
+
+[[fixture.commits]]
+message = "feat: an outside change\n\nCo-Authored-By: Clau\u0064e <bot@example.invalid>\n"
+author = "Outside Contributor <contributor@example.invalid>"
+[fixture.commits.files]
+"contributed.txt" = "from outside\n"
+
+[run]
+args = ["audit", "--push", "--remote", "origin", "--no-download", "--json"]
+stdin = "refs/heads/main ${rev:HEAD} refs/heads/main ${rev:refs/remotes/origin/main}\n"
+
+[run.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 0
+json = """
+{
+  "data": {"scope": "push", "pushed_commits": 1},
+  "errors": []
+}
+"""

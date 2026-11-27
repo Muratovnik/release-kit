@@ -1,0 +1,35 @@
+description = """
+--sandbox skips the owner's guard checks for a disposable clone. A push publishes and
+its guard check is what judges it, so --push --sandbox is refused with exit 2 as invalid
+arguments, before standard input is read."""
+
+[fixture]
+remote = true
+
+[[fixture.commits]]
+message = "chore: start the project"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[run]
+args = ["audit", "--push", "--remote", "origin", "--sandbox", "--no-download", "--json"]
+stdin = ""
+
+[expect]
+exit = 2
+stderr = ["relkit audit: --sandbox is for a full audit of a disposable clone"]
+json = """
+{
+  "errors": [
+    {
+      "code": "invalid_arguments",
+      "message": "--sandbox is for a full audit of a disposable clone; --push publishes and keeps its guard check"
+    }
+  ]
+}
+"""

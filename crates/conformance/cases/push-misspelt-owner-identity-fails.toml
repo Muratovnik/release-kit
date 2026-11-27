@@ -1,0 +1,49 @@
+description = """
+owner_identities narrows the attribution rule to the owners' own commits. An identity
+that matches no author in the pushed commits or in the history HEAD is on would exempt
+every commit, so the push is refused with exit 1 naming that, though its commit is
+clean."""
+
+[fixture]
+remote = true
+
+[[fixture.commits]]
+message = "chore: start the project"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+forbid_ai_attribution = true
+owner_identities = ["Nobody <nobody@example.invalid>"]
+"""
+"README.md" = "# Example\n"
+
+[[fixture.commits]]
+message = "feat: the clean change"
+[fixture.commits.files]
+"clean.txt" = "clean\n"
+
+[run]
+args = ["audit", "--push", "--remote", "origin", "--no-download", "--json"]
+stdin = "refs/heads/main ${rev:HEAD} refs/heads/main ${rev:refs/remotes/origin/main}\n"
+
+[run.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {"scope": "push", "pushed_commits": 1},
+  "errors": [
+    {
+      "code": "check_failed",
+      "message": "history owner_identities match no commit author, so the attribution rule would judge no commit"
+    }
+  ]
+}
+"""

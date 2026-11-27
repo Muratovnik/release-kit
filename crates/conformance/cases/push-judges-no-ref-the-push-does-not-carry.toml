@@ -1,0 +1,65 @@
+description = """
+A push is judged by what it carries alone. A fetched branch of another pull request
+(origin/pr-9) and a local branch that is never pushed (scratch) both hold a private
+value, and the scratch commit credits an agent under forbid_ai_attribution; the push of
+one clean commit on main passes with exit 0 all the same."""
+
+[fixture]
+remote = true
+refs = [
+  ["refs/remotes/origin/pr-9", "${rev:pull-request}"],
+  ["refs/heads/pull-request", ""],
+]
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+forbid_ai_attribution = true
+"""
+"README.md" = "# Example\n"
+
+[[fixture.commits]]
+message = "feat: a different change"
+branch = "pull-request"
+[fixture.commits.files]
+"side.txt" = "mentions Someservice\n"
+
+[[fixture.commits]]
+message = "wip: scratch\n\nCo-Authored-By: Clau\u0064e <bot@example.invalid>\n"
+branch = "scratch"
+start = "main"
+[fixture.commits.files]
+"scratch.txt" = "mentions Someservice\n"
+
+[[fixture.commits]]
+message = "feat: the clean change"
+branch = "main"
+[fixture.commits.files]
+"clean.txt" = "clean\n"
+
+[run]
+args = ["audit", "--push", "--remote", "origin", "--no-download", "--json"]
+stdin = "refs/heads/main ${rev:HEAD} refs/heads/main ${rev:refs/remotes/origin/main}\n"
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 0
+json = """
+{
+  "data": {"scope": "push", "pushed_commits": 1},
+  "errors": []
+}
+"""

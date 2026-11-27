@@ -18,9 +18,9 @@ Status:
   Python unit tests named in the note keep it.
 
 This table covers `relkit audit` in the worktree scope (the default) with owner policy
-and engines, and the commit scope in its own section. The index (`--staged`), push and
-history scopes, `protect`, `update`, `notes` and `release` are later slices; their rows
-appear only where a worktree case also touches them.
+and engines; the commit, push and history scopes and published history have sections of
+their own. The index scope (`--staged`), `protect`, `update`, `notes` and `release` are
+later slices; their rows appear only where a case of these scopes also touches them.
 
 ## Commands and flags
 
@@ -63,7 +63,7 @@ appear only where a worktree case also touches them.
 | `forbid_machine_observations` | port | `audit-internal-planning-and-machine-observation` |
 | `[exposure.providers.*] role, allowed_surfaces` | port | `audit-provider-surface`, `audit-provider-cannot-be-an-owner-workflow` |
 | `provenance_required`, `[exposure.provenance]` | port | `audit-provenance` |
-| `owner_identities` | later slice (history) | — |
+| `owner_identities` | port | the push and history sections: `push-owner-commit-may-not-credit-an-agent`, `history-owner-identities` |
 | `check_secrets`, `check_links` | withdrawn | — (no case sets them; cases run the engine stand-ins instead, see below) |
 | `forbidden_suffixes`, `allowed_identities`, `include_candidates`, `inspect_archives` | withdrawn | the Rust implementation refuses them by name ([D6](DIFFERENCES.md#d6)): `audit-withdrawn-policy-key-refuses`; the behaviour of the last two defaults stays: `audit-untracked-candidate-is-scanned`, archive cases |
 | `[changelog]` and `[release]` read and validated by every audit | port | `audit-invalid-changelog-settings-refuse`, `audit-invalid-release-settings-refuse` |
@@ -184,7 +184,96 @@ harness stages changes with `[fixture.staged]` and writes a message file with
 | private paths mounted by the `install.conf.yaml` overlay manifest | withdrawn | — (the overlay manifest is withdrawn) |
 | the commit-msg hook `protect install` writes; `commit -a`, a pathspec, an amend, a merge and a linked worktree judged through it | later slice (`protect`) | — |
 
-## Cases of later slices
+## Push scope (`audit --push`)
 
-`push-stdin-judges-only-the-pushed-range` and `push-stdin-private-value` belong to the
-push scope; its slice adds them to this table.
+The push audit judges what one push publishes, as the pre-push hook runs it: the update
+lines Git writes to the hook arrive on standard input, `--remote` names the destination.
+It judges the commits the remote does not hold, the remote ref names and the objects
+pushed, by the history rules below, and runs the secret scanner over those commits.
+Cases give the updates in `run.stdin`; the harness sets fetched branches, tags and other
+refs with `fixture.refs` and `[[fixture.tags]]`, makes commits on other branches with
+`branch`, `start` and `merge`, and names a hosted `origin` with `remote_url`.
+
+| Behaviour | Status | Cases |
+| --- | --- | --- |
+| the update lines on standard input decide what is judged; `data` reports `scope`, `remote`, `pushed_commits` | port | `push-stdin-judges-only-the-pushed-range`, `push-stdin-private-value` |
+| an update subtracts the remote tip it names: the commits the remote holds are not judged | port | `push-stdin-judges-only-the-pushed-range` |
+| a private value in a pushed commit: named by blob and path and by commit and line, exit 1 | port | `push-stdin-private-value` |
+| the refusal says only the pushed commits were checked and asks to rewrite them, not the full audit's advice | port | `push-stdin-private-value` |
+| a pushed commit's message | port | `push-commit-message-private-value` |
+| the remote ref name a push creates | port | `push-remote-ref-name-private-value` |
+| an annotated tag object a push carries | port | `push-annotated-tag-message-private-value` |
+| a tag of a commit the remote holds pushes no commit and passes; no secret scan then | port | `push-tag-of-a-published-commit-pushes-no-commit` |
+| a tag of an unpushed commit judges that commit | port | `push-tag-of-an-unpushed-commit-judges-it` |
+| a ref aimed at a tree: the tree's files are read | port | `push-tree-object-is-read` |
+| a new remote ref subtracts what the remote's tracking refs hold | port | `push-new-branch-judges-what-the-remote-does-not-hold`, `push-commit-another-tracking-ref-holds-is-not-judged-again` |
+| a remote tip this checkout never fetched falls back to the tracking refs | port | `push-unfetched-remote-tip-falls-back-to-the-tracking-refs` |
+| a remote with no tracking refs: every commit is judged | port | `push-to-a-remote-without-tracking-refs-judges-every-commit` |
+| a destination named by URL subtracts nothing | port | `push-to-a-url-subtracts-nothing` |
+| other branches, fetched or local, are outside the verdict | port | `push-judges-no-ref-the-push-does-not-carry` |
+| the worktree is not read: a dirty checkout does not block a clean push | port | `push-dirty-worktree-does-not-block-a-clean-push` |
+| a shallow checkout is not refused | port | `push-shallow-checkout-is-not-refused` |
+| nothing on standard input, or deletions only: exit 0 before any policy is read | port | `push-empty-input-passes-without-reading-the-policy`, `push-deletion-pushes-nothing` |
+| a push that carries commits reads relkit.toml: one that does not parse refuses with exit 2, `configuration_error` | port | `push-invalid-policy-refuses` |
+| a malformed input line: exit 2, `invalid_arguments`, naming the line | port | `push-malformed-input-is-refused` |
+| a pushed object the checkout lacks: exit 2, `check_error` | port | `push-of-an-object-this-checkout-lacks-refuses` |
+| `--push` without `--remote`, `--remote` without `--push`, `--push --strict`, `--push --sandbox`: exit 2, `invalid_arguments` | port | `push-needs-a-remote`, `push-remote-needs-the-push-scope`, `push-refuses-strict`, `push-refuses-sandbox` |
+| `--push --require-overlay` refused | withdrawn | — (`--require-overlay` is withdrawn) |
+| standard input from a terminal is refused | not black-box | a case's standard input is never a terminal; no Python test exercises it either |
+| `--owner` requires the pre-push guard; a guard problem alone gives no rewrite hint | port | `push-missing-guard-alone-asks-no-rewrite` |
+| `owner_identities`: an owner commit may not credit an agent; a contributor's commit may; a push of contributors' commits only is no misspelt identity; an identity matching nobody fails | port | `push-owner-commit-may-not-credit-an-agent`, `push-of-contributor-commits-leaves-their-attribution-to-them`, `push-misspelt-owner-identity-fails` |
+| the secret scanner runs over the pushed commits: its finding exit refuses with exit 1, another failure with exit 2, `engine_error` | port | `push-secret-finding-refuses`, `push-secret-scanner-failure-refuses` |
+| the scanner is given exactly the pushed range as its log options | not black-box | the engine stand-in does not read Git objects; `tests/test_push_audit.py` (`test_the_secret_scanner_is_given_the_pushed_range_and_no_other_ref`) keeps it |
+| the pre-push hook `protect install` writes runs `audit --push --owner --remote "$1"`; a real `git push` through it, a tag push and a deletion, a changed pinned projection | later slice (`protect`) | — |
+| an older whole-history guard is recognised, refreshable and named with its adoption command; a pinned projection without `--push` refuses the guard | later slice (`protect`) | — |
+
+## History scope (`audit --history`)
+
+The history audit judges the worktree as the default audit does, then every commit, blob,
+path name, ref name and annotated tag that the publishable refs reach (`HEAD`, branches,
+remote-tracking refs, tags and `refs/pull`, `refs/merge-requests`, `refs/changes`,
+`refs/notes`), and runs both engines.
+
+| Behaviour | Status | Cases |
+| --- | --- | --- |
+| a clean history passes; `data` reports `scope`, `untracked_present`, both engines | port | `history-clean-history-passes` |
+| a tracked change refuses with exit 1, naming it; an untracked file is only counted | port | `history-requires-a-clean-tracked-tree` |
+| a value a later commit removed: by blob and by commit and line | port | `history-removed-value-is-still-refused` |
+| commit messages and raw commit headers | port | `history-commit-message-and-header` |
+| path names in history | port | `history-path-name-carries-the-value` |
+| public ref names and annotated tag messages | port | `history-ref-names-and-tag-messages` |
+| every publishable ref is read, such as a pull-request ref | port | `history-reads-every-publishable-ref` |
+| the content checks over every blob: archive members, PNG metadata, a symbolic link leaving the repository; a submodule entry is `external-repository` | port | `history-blob-content-checks` |
+| the public rules (home paths by blob and line, declared private paths by name, `provenance_required` by path) | port | `history-public-rules-judge-history` |
+| `exclude` suppresses the public rules in history, never the owner policy, owner-policy file names or path names carrying an owner value | port | `history-exclusions-keep-the-owner-kinds` |
+| a shallow checkout is refused, naming `git fetch --unshallow` | port | `history-shallow-checkout-is-refused` |
+| a replace ref and an `info/grafts` file are refused, naming how to remove them | port | `history-replace-refs-and-grafts-are-refused` |
+| `owner_identities` narrows attribution to the owners' commits | port | `history-owner-identities` |
+| `allowed_identities`: commit and tag identities outside the list | withdrawn | — (the key is withdrawn, see `audit-withdrawn-policy-key-refuses`) |
+| a Git inventory that fails refuses with exit 2, `check_error` | not black-box | needs a Git that misbehaves; `test_history_inventory_failure_is_an_operational_error` in `tests/test_publication.py` keeps it |
+| `--history` with `--staged`, `--push` or `--commit` refused as two scopes | port | the Rust unit tests in `crates/relkit/src/cli.rs` |
+
+## Published history
+
+What a remote already holds cannot be taken back by rewriting it, so the push and history
+audits list the owner policy's findings in that history instead of refusing them (the
+`already_published` warning and `data.already_published`). Published means reachable from
+`refs/remotes/<remote>/` of a remote whose URL is not a path on this machine: `origin`,
+or `[release] remote` for the history audit, the pushed-to remote for a push.
+
+| Behaviour | Status | Cases |
+| --- | --- | --- |
+| an owner finding in published history is listed, not refused: the warning, `remote`, `commits`, and each subject, kind and count, in data and as lines | port | `published-history-lists-what-the-remote-holds` |
+| a finding only in unpushed commits is refused; the listing is empty and no warning is given | port | `published-value-only-in-unpushed-commits-is-refused` |
+| listing is by object: unpushed commits and merges that inherit a published blob unchanged are listed | port | `published-blob-an-unpushed-merge-inherits-is-listed`, `published-push-inheriting-a-published-file-passes`, `published-push-merge-bringing-published-blobs-passes`, `published-push-revert-restoring-a-published-blob-passes` |
+| a new blob that keeps a published line is refused | port | `published-new-blob-keeping-a-published-line-is-refused`, `published-push-new-blob-keeping-a-published-line-is-refused` |
+| a published path name is listed; a new path name is refused | port | `published-path-name-is-listed-a-new-one-refused` |
+| a tag does not publish its commit | port | `published-local-tag-does-not-publish` |
+| public rules are never listed | port | `published-public-rules-still-refuse` |
+| `machine-observation` is listed only while `forbid_machine_observations` is off | port | `published-observation-is-listed-while-the-public-rule-is-off`, `published-observation-is-refused-while-the-public-rule-is-on` |
+| the worktree a release ships is still judged | port | `published-tree-a-release-ships-is-still-judged` |
+| `[release] remote` decides which remote's history counts | port | `published-release-remote-decides-what-is-published` |
+| nothing counts as published, saying why: a remote at a local path, no tracking refs, an unconfigured remote, a name that cannot be a remote | port | `published-remote-at-a-local-path-publishes-nothing`, `published-remote-without-tracking-refs-publishes-nothing`, `history-clean-history-passes`, `push-to-a-url-subtracts-nothing` |
+| which URLs Git reaches on this machine (`file://`, a path, `C:/` only on Windows) | not black-box | the Python unit test `test_urls_are_read_as_git_reads_them` in `tests/test_published_history.py` keeps the table |
+| without an owner policy nothing is looked up: `already_published` is null | port | `published-nothing-is-looked-up-without-an-owner-policy` |
+| `release prepare` names the listing and where its log is | later slice (`release`) | — |

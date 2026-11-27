@@ -1,0 +1,47 @@
+description = """
+A push can aim a ref at a tree instead of a commit. It carries no commit, yet the
+tree's files are published, so they are read: the private value in one of them is
+refused with exit 1 as a blob finding, with zero pushed commits."""
+
+[fixture]
+remote = true
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[[fixture.commits]]
+message = "docs: add notes"
+[fixture.commits.files]
+"docs/notes.md" = "Someservice\n"
+
+[run]
+args = ["audit", "--push", "--remote", "origin", "--no-download", "--json"]
+stdin = "refs/tags/tree-tag ${rev:HEAD:} refs/tags/tree-tag ${zero}\n"
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {"scope": "push", "pushed_commits": 0},
+  "errors": [
+    {"code": "check_failed", "message": "history blob ${short:HEAD:docs/notes.md}:docs/notes.md: private-value"}
+  ]
+}
+"""

@@ -1,0 +1,69 @@
+description = """
+A merge lists the other parent's blobs as changed. Pushing a new branch whose merge
+brings in a file origin already holds, unchanged, does not publish it again: the push
+passes with exit 0 and lists the published file."""
+
+[fixture]
+remote = true
+remote_url = "https://example.invalid/project.git"
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[[fixture.commits]]
+message = "docs: mention the service"
+push = true
+[fixture.commits.files]
+"notes.md" = "first line\nnames Someservice\n"
+
+[[fixture.commits]]
+message = "feat: a topic change"
+branch = "topic"
+start = "HEAD~1"
+[fixture.commits.files]
+"topic.txt" = "a topic change\n"
+
+# The merge's tree is the index: what main brings, written again byte for byte.
+[[fixture.commits]]
+message = "Merge branch 'main' into topic"
+merge = ["main"]
+[fixture.commits.files]
+"notes.md" = "first line\nnames Someservice\n"
+
+[run]
+args = ["audit", "--push", "--remote", "origin", "--no-download", "--json"]
+stdin = "refs/heads/topic ${rev:HEAD} refs/heads/topic ${zero}\n"
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 0
+stderr = ["  notes.md: private-value ("]
+json = """
+{
+  "data": {
+    "scope": "push",
+    "pushed_commits": 2,
+    "already_published": {
+      "remote": "origin",
+      "commits": 2,
+      "findings": [{"subject": "notes.md", "kind": "private-value", "count": 2}]
+    }
+  },
+  "errors": []
+}
+"""

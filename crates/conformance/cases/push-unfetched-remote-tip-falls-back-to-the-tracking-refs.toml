@@ -1,0 +1,47 @@
+description = """
+When the remote tip a push names is an object this checkout never fetched, the commits
+the remote holds are taken from its remote-tracking refs instead: the commit with a
+private value under origin/main is subtracted and the one new commit passes. The unknown
+tip is not an error."""
+
+[fixture]
+remote = true
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: an early draft"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+"docs/notes.md" = "An early draft about Someservice.\n"
+
+[[fixture.commits]]
+message = "docs: rewrite the notes"
+[fixture.commits.files]
+"docs/notes.md" = "Rewritten.\n"
+
+[run]
+args = ["audit", "--push", "--remote", "origin", "--no-download", "--json"]
+stdin = "refs/heads/main ${rev:HEAD} refs/heads/main 1111111111111111111111111111111111111111\n"
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 0
+json = """
+{
+  "data": {"scope": "push", "remote": "origin", "pushed_commits": 1},
+  "errors": []
+}
+"""

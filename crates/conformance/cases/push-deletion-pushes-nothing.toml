@@ -1,0 +1,43 @@
+description = """
+A push that only deletes a remote branch publishes nothing: it passes with exit 0 and
+zero pushed commits without reading any policy, even though the deleted branch holds a
+private value and relkit.toml does not parse."""
+
+[fixture]
+remote = true
+refs = [
+  ["refs/remotes/origin/other", "${rev:HEAD}"],
+]
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = "this is not toml [\n"
+"README.md" = "# Example\n"
+
+[[fixture.commits]]
+message = "docs: mention Someservice"
+[fixture.commits.files]
+"docs/notes.md" = "Someservice\n"
+
+[run]
+args = ["audit", "--push", "--remote", "origin", "--no-download", "--json"]
+stdin = "(delete) ${zero} refs/heads/other ${rev:refs/remotes/origin/other}\n"
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+
+[expect]
+exit = 0
+stderr = ["relkit audit: nothing is being pushed; passed"]
+json = """
+{
+  "data": {"scope": "push", "remote": "origin", "pushed_commits": 0},
+  "errors": []
+}
+"""

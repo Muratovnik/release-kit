@@ -1,0 +1,42 @@
+description = """
+A path name in history is judged as a name: a file once committed under a name carrying
+a private value refuses audit --history with exit 1 as a path finding, though its
+content is clean and a later commit removed it."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: add a page"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+"docs/Someservice.md" = "A page.\n"
+
+[[fixture.commits]]
+message = "docs: drop the page"
+remove = ["docs/Someservice.md"]
+
+[run]
+args = ["audit", "--history", "--no-download", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {"scope": "history"},
+  "errors": [
+    {"code": "check_failed", "message": "history docs/Someservice.md: private-value"}
+  ]
+}
+"""

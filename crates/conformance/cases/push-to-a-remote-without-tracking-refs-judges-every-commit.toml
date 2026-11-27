@@ -1,0 +1,52 @@
+description = """
+The first push to a remote this checkout holds no remote-tracking refs of judges every
+commit it carries. origin already holds the first commit, with a private value, but the
+push goes to another remote, fresh: both commits count and the value is refused with
+exit 1. What origin holds is not subtracted from a push to another remote."""
+
+[fixture]
+remote = true
+config = [["remote.fresh.url", "${scratch}/fresh.git"]]
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: an early draft"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+"docs/notes.md" = "An early draft about Someservice.\n"
+
+[[fixture.commits]]
+message = "docs: rewrite the notes"
+[fixture.commits.files]
+"docs/notes.md" = "Rewritten.\n"
+
+[run]
+args = ["audit", "--push", "--remote", "fresh", "--no-download", "--json"]
+stdin = "refs/heads/main ${rev:HEAD} refs/heads/main ${zero}\n"
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {"scope": "push", "remote": "fresh", "pushed_commits": 2},
+  "errors": [
+    "<any order>",
+    {"code": "check_failed", "message": "history blob ${short:HEAD~1:docs/notes.md}:docs/notes.md: private-value"},
+    {"code": "check_failed", "message": "history ${short:HEAD~1}:docs/notes.md:1: private-value"}
+  ]
+}
+"""

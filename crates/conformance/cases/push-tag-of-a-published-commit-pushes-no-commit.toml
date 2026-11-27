@@ -1,0 +1,50 @@
+description = """
+A clean annotated tag of a commit the remote already holds pushes no commit: it passes
+with exit 0 and zero pushed commits, and the secret scanner, which reads commits, does
+not run, so its result is null. push-annotated-tag-message-private-value is the control:
+the tag object itself is judged."""
+
+[fixture]
+remote = true
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[[fixture.tags]]
+name = "v1.0.0"
+message = "release 1.0.0"
+
+[run]
+args = ["audit", "--push", "--remote", "origin", "--no-download", "--json"]
+stdin = "refs/tags/v1.0.0 ${rev:v1.0.0} refs/tags/v1.0.0 ${zero}\n"
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 0
+stderr = ["relkit audit: passed (0 pushed commit(s) checked) (owner policy enforced)"]
+json = """
+{
+  "data": {
+    "scope": "push",
+    "pushed_commits": 0,
+    "engines": {"betterleaks": null, "lychee": null}
+  },
+  "errors": []
+}
+"""

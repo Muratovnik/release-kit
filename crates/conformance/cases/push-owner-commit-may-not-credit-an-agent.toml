@@ -1,0 +1,45 @@
+description = """
+Under forbid_ai_attribution with owner_identities set, a pushed commit by the owner
+whose message credits an agent is refused with exit 1, named by the commit's message.
+push-of-contributor-commits-leaves-their-attribution-to-them is the counterpart."""
+
+[fixture]
+remote = true
+
+[[fixture.commits]]
+message = "chore: start the project"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+forbid_ai_attribution = true
+owner_identities = ["Example Maintainer <maintainer@example.invalid>"]
+"""
+"README.md" = "# Example\n"
+
+[[fixture.commits]]
+message = "feat: the clean change\n\nCo-Authored-By: Clau\u0064e <bot@example.invalid>\n"
+[fixture.commits.files]
+"clean.txt" = "clean\n"
+
+[run]
+args = ["audit", "--push", "--remote", "origin", "--no-download", "--json"]
+stdin = "refs/heads/main ${rev:HEAD} refs/heads/main ${rev:refs/remotes/origin/main}\n"
+
+[run.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {"scope": "push", "pushed_commits": 1},
+  "errors": [
+    {"code": "check_failed", "message": "history ${short:HEAD}: commit-message: ai-attribution"}
+  ]
+}
+"""

@@ -1,0 +1,63 @@
+description = """
+With forbid_machine_observations on, the public rule reports machine-observation too,
+and a finding cannot say which rule made it, so none is listed: the owner pattern's
+finding in history origin holds is refused by audit --history with exit 1.
+published-observation-is-listed-while-the-public-rule-is-off is the counterpart."""
+
+[fixture]
+remote = true
+remote_url = "https://example.invalid/project.git"
+
+[fixture.private]
+".publication-private-values" = "# no exact values\n"
+".publication-owner.toml" = '''
+version = 1
+
+[[patterns]]
+name = "owner-observation"
+kind = "machine-observation"
+expression = "seen on the maintainer's desk"
+'''
+
+[[fixture.commits]]
+message = "docs: keep a journal"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+forbid_machine_observations = true
+"""
+"README.md" = "# Example\n"
+"journal.md" = "This was seen on the maintainer's desk.\n"
+
+[[fixture.commits]]
+message = "docs: drop the journal"
+remove = ["journal.md"]
+
+[run]
+args = ["audit", "--history", "--no-download", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {
+    "scope": "history",
+    "already_published": {"remote": "origin", "commits": 1, "findings": []}
+  },
+  "errors": [
+    {
+      "code": "check_failed",
+      "message": "history blob ${short:HEAD~1:journal.md}:journal.md: machine-observation (matched a private owner rule)"
+    }
+  ]
+}
+"""
