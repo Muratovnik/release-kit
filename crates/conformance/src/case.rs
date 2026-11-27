@@ -63,6 +63,11 @@ pub struct Fixture {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Worktree {
+    /// Tracked paths marked skip-worktree, as a sparse checkout marks them, before the
+    /// changes below are made: Git then keeps their indexed bytes whatever the worktree
+    /// holds.
+    #[serde(default)]
+    pub skip_worktree: Vec<String>,
     #[serde(default)]
     pub files: BTreeMap<String, String>,
     /// Files given as hexadecimal bytes, for content that is not text.

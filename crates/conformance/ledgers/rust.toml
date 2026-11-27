@@ -19,6 +19,10 @@
 "audit-gitlink-is-an-unaudited-external-repository" = "the baseline, exclusions and file content checks"
 "audit-exclusions-never-suppress-external-lfs-content" = "the baseline, exclusions and file content checks"
 "audit-unsupported-compressed-file-is-external-content" = "the baseline, exclusions and file content checks"
+"audit-skip-worktree-path-is-judged-by-its-indexed-bytes" = "the baseline, exclusions and file content checks"
+"audit-recorded-private-value-with-owner-values-goes-stale" = "the baseline, exclusions and file content checks"
+"audit-configured-owner-pattern-in-file-content" = "the baseline, exclusions and file content checks"
+"audit-owner-policy-files-cannot-be-excluded-or-baselined" = "the baseline, exclusions and file content checks"
 
 # Archives and the hosted CI check
 "audit-archive-entries-cannot-escape-the-artifact" = "archives and the hosted CI check"

@@ -1,0 +1,58 @@
+description = """
+A skip-worktree path, as a sparse checkout leaves it, is published from the index, so
+the audit judges its indexed bytes and not the worktree file: a private value only in
+the indexed version is found, a machine path only in the worktree file is not, and a
+skip-worktree path absent from the worktree is read from the index too, not reported as
+unreadable."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+"edited.md" = "The indexed text talks to Someservice.\n"
+"sparse.md" = "The indexed text talks to Someservice.\n"
+
+[fixture.worktree]
+skip_worktree = ["edited.md", "sparse.md"]
+remove = ["sparse.md"]
+[fixture.worktree.files]
+"edited.md" = '''
+command = "python C:\\Users\\someone\\adapter.py"
+'''
+
+[run]
+args = ["audit", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+stderr = ["edited.md: private-value", "sparse.md: private-value"]
+json = """
+{
+  "data": {
+    "exposure": {
+      "new": [
+        {"path": "edited.md", "kind": "private-value", "detail": ""},
+        {"path": "sparse.md", "kind": "private-value", "detail": ""}
+      ],
+      "baselined": [],
+      "stale": [],
+      "unreadable": [],
+      "excluded": []
+    }
+  }
+}
+"""

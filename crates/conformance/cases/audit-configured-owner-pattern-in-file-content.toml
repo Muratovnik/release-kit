@@ -52,7 +52,9 @@ json = """
         "<any order>",
         {"path": "docs/notes.md", "kind": "personal-data"},
         {"path": "tests/test_notify.py", "kind": "personal-data"}
-      ]
+      ],
+      "baselined": [],
+      "excluded": ["tests/test_notify.py"]
     }
   }
 }

@@ -1,0 +1,37 @@
+description = """
+A clone without the owner policy declares no private values, so it cannot tell whether a
+recorded private-value finding is still there: the record is not stale, the audit passes
+and prints no stale line, and the structural rules still run. The same record goes stale
+once values are declared (audit-recorded-private-value-with-owner-values-goes-stale)."""
+
+[[fixture.commits]]
+message = "chore: adopt the gate"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+
+[exposure.baseline]
+"notes.md" = ["private-value"]
+"""
+"notes.md" = "Nothing private here.\n"
+
+[run]
+args = ["audit", "--json"]
+
+[run.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 0
+json = """
+{
+  "data": {
+    "exposure": {"new": [], "baselined": [], "stale": [], "unreadable": [], "excluded": []}
+  },
+  "errors": []
+}
+"""

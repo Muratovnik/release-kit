@@ -207,6 +207,13 @@ impl Scratch {
         }
         self.index_entries(&staged.index, &staged.gitlinks)?;
         let worktree = &fixture.worktree;
+        for relative in &worktree.skip_worktree {
+            self.git(
+                &self.root,
+                &["update-index", "--skip-worktree", "--", relative],
+                None,
+            )?;
+        }
         self.change(&worktree.files, &worktree.hex, &worktree.remove)?;
         Ok(())
     }

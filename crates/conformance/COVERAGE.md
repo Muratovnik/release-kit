@@ -49,7 +49,7 @@ appear only where a worktree case also touches them.
 | --- | --- | --- |
 | a key `[exposure]` does not know is refused by name | port | `audit-unknown-exposure-key-refuses` |
 | `exclude` | port | `audit-excluded-path-is-not-scanned`, `audit-exclude-glob-is-case-sensitive`, `audit-configured-owner-pattern-in-file-content`, `audit-exclusions-never-suppress-external-lfs-content`, `audit-owner-policy-files-cannot-be-excluded-or-baselined` |
-| `baseline` | port, simplified | `audit-recorded-finding-passes-and-is-reported`, `audit-second-kind-in-a-recorded-file-still-fails`, `audit-record-that-no-longer-matches-fails`, `audit-strict-fails-on-a-remaining-baseline`, `audit-owner-privacy-cannot-be-baseline-debt` |
+| `baseline` | port, simplified | `audit-recorded-finding-passes-and-is-reported`, `audit-second-kind-in-a-recorded-file-still-fails`, `audit-record-that-no-longer-matches-fails`, `audit-strict-fails-on-a-remaining-baseline`, `audit-owner-privacy-cannot-be-baseline-debt`; a recorded `private-value` is stale only while private values are declared: `audit-recorded-private-value-with-owner-values-goes-stale`, `audit-recorded-private-value-without-owner-values-is-not-stale` |
 | `private_paths` | port | `audit-private-path-surfaces`, `audit-declared-private-paths-keep-structural-exceptions` |
 | `private_files` | port | `audit-private-path-surfaces` |
 | `private_suffixes` | port | `audit-private-path-surfaces`, `audit-untracked-candidate-is-scanned` |
@@ -132,6 +132,7 @@ case that exercises a real engine sets only the other engine's stand-in.
 | --- | --- | --- |
 | untracked, unignored candidates are judged; ignored files are not | port | `audit-untracked-candidate-is-scanned` |
 | the worktree is read, not the index: an unstaged edit or deletion counts | port | `audit-worktree-reads-the-worktree-not-the-index` |
+| a skip-worktree path is judged by its indexed bytes, present in the worktree or not | port | `audit-skip-worktree-path-is-judged-by-its-indexed-bytes` |
 | symlinks, junctions and reparse points in the worktree | not black-box | portable fixtures cannot make them on every host; the Python scope tests keep them |
 | engine scratch cleanup, `engine_cleanup_unconfirmed` | not black-box | needs an engine that cannot be stopped; the Python engine tests keep it |
 | engine provisioning from a verified local archive | port | `engine-local-archive`, `engine-tampered-archive`, `audit-no-download-without-a-cached-engine-refuses` |

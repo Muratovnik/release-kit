@@ -36,7 +36,10 @@ json = """
         "<any order>",
         {"path": ".publication-owner.toml", "kind": "private-path"},
         {"path": "archive/.publication-private-values", "kind": "private-path"}
-      ]
+      ],
+      "baselined": [],
+      "stale": [],
+      "excluded": [".publication-owner.toml"]
     }
   }
 }

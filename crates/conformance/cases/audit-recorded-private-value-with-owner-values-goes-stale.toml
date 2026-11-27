@@ -1,0 +1,50 @@
+description = """
+With private values declared, a recorded private-value finding whose value is gone from
+the file is stale like any other record and fails the audit. Without declared values the
+same record is not stale (audit-recorded-private-value-without-owner-values-is-not-stale)."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: adopt the gate"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+
+[exposure.baseline]
+"notes.md" = ["private-value"]
+"""
+"notes.md" = "Nothing private here.\n"
+
+[run]
+args = ["audit", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+stderr = ["notes.md: no longer carries 'private-value'; remove it from the baseline"]
+json = """
+{
+  "data": {
+    "exposure": {
+      "new": [],
+      "baselined": [],
+      "stale": ["notes.md: no longer carries 'private-value'; remove it from the baseline"]
+    }
+  },
+  "errors": [
+    {
+      "code": "check_failed",
+      "message": "notes.md: no longer carries 'private-value'; remove it from the baseline"
+    }
+  ]
+}
+"""
