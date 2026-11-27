@@ -511,7 +511,7 @@ fn is_empty(path: &Path) -> io::Result<bool> {
 
 /// A new directory below `parent` named `prefix` and eight random characters, readable
 /// by its owner only.
-fn make_unique_directory(parent: &Path, prefix: &str) -> io::Result<PathBuf> {
+pub fn make_unique_directory(parent: &Path, prefix: &str) -> io::Result<PathBuf> {
     unique(parent, prefix, "", |path| {
         #[cfg_attr(not(unix), allow(unused_mut))]
         let mut builder = std::fs::DirBuilder::new();

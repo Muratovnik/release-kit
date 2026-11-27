@@ -4,7 +4,7 @@ pub mod download;
 pub mod provision;
 pub mod run;
 pub mod snapshot;
-mod unpack;
+pub(crate) mod unpack;
 
 /// An engine relkit runs at a pinned version, and the official release archives it is
 /// provisioned from.

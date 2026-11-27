@@ -258,7 +258,7 @@ fn temporary_file(directory: &Path, prefix: &str, suffix: &str) -> Result<(PathB
 }
 
 #[cfg(unix)]
-fn make_executable(path: &Path) -> Result<(), Fault> {
+pub(crate) fn make_executable(path: &Path) -> Result<(), Fault> {
     use std::os::unix::fs::PermissionsExt;
     let failed = |error: std::io::Error| Fault::Failed(format!("{}: {error}", path.display()));
     let mode = std::fs::metadata(path)
@@ -269,7 +269,7 @@ fn make_executable(path: &Path) -> Result<(), Fault> {
 }
 
 #[cfg(not(unix))]
-fn make_executable(_path: &Path) -> Result<(), Fault> {
+pub(crate) fn make_executable(_path: &Path) -> Result<(), Fault> {
     Ok(())
 }
 

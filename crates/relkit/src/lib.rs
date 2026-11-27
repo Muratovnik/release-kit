@@ -4,6 +4,7 @@
 //! never edits a manifest another depends on.
 
 pub mod audit;
+pub mod binary_cache;
 pub mod cli;
 pub mod config;
 pub mod engines;
@@ -14,6 +15,7 @@ pub mod guard;
 pub mod inventory;
 pub mod output;
 pub mod owner;
+pub mod pin;
 pub mod process;
 pub mod rules;
 pub mod storage;

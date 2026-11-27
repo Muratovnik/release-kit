@@ -1,7 +1,8 @@
 //! The one executable a release archive carries, written out and hashed in one pass.
 //!
-//! Only the member whose base name is the executable's is read; nothing else in the
-//! archive is unpacked, and no path the archive names is ever created.
+//! Only the one member asked for is read: for an engine, the member whose base name is
+//! the executable's; for a pinned relkit, the member at the place its release puts it.
+//! Nothing else in the archive is unpacked, and no path the archive names is created.
 
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -83,20 +84,36 @@ fn base_name(member: &str) -> &str {
 /// digest of what was written. An archive without that member, or with more than one
 /// of it, is refused by name; `.zip` names a ZIP archive, anything else a gzipped tar.
 pub fn executable(archive: &Path, executable: &str, output: &mut File) -> Result<String, Fault> {
+    member(
+        archive,
+        executable,
+        |member| base_name(member) == executable,
+        output,
+    )
+}
+
+/// Write the one member of `archive` that `wanted` accepts by its full name into
+/// `output` and return the digest of what was written; `shown` names that member in a
+/// refusal. Only regular files of a tar are considered.
+pub fn member(
+    archive: &Path,
+    shown: &str,
+    wanted: impl Fn(&str) -> bool,
+    output: &mut File,
+) -> Result<String, Fault> {
     let name = archive
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
     let failed = |error: &dyn std::fmt::Display| Fault::Failed(format!("{name}: {error}"));
-    let copies =
-        |count: usize| Fault::Failed(format!("{name} contains {count} copies of {executable}"));
+    let copies = |count: usize| Fault::Failed(format!("{name} contains {count} copies of {shown}"));
     let source = File::open(archive).map_err(|error| failed(&error))?;
     let mut writer = Hashing::new(output);
     if name.ends_with(".zip") {
         let mut zip = zip::ZipArchive::new(source).map_err(|error| failed(&error))?;
         let mut candidates = Vec::new();
         for (index, member) in zip.file_names().enumerate() {
-            if base_name(&member.map_err(|error| failed(&error))?) == executable {
+            if wanted(&member.map_err(|error| failed(&error))?) {
                 candidates.push(index);
             }
         }
@@ -117,7 +134,7 @@ pub fn executable(archive: &Path, executable: &str, output: &mut File) -> Result
                 continue;
             }
             let path = entry.path_bytes();
-            if base_name(&String::from_utf8_lossy(&path)) != executable {
+            if !wanted(&String::from_utf8_lossy(&path)) {
                 continue;
             }
             count += 1;
