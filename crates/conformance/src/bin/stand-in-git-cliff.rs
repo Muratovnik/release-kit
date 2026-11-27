@@ -98,7 +98,7 @@ fn stream(name: &str) -> Result<Vec<u8>, String> {
         .bytes()
         .filter(|byte| !byte.is_ascii_whitespace())
         .collect();
-    if digits.len() % 2 != 0 {
+    if !digits.len().is_multiple_of(2) {
         return Err(format!("{hex_name} has an odd number of digits"));
     }
     digits
