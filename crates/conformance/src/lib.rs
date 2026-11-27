@@ -16,7 +16,10 @@
 //! directory), `${private}` (the owner-policy directory), `${remote}` (the bare
 //! `origin`), `${engine_cache}`, `${home}`, `${stand_in_betterleaks}` and
 //! `${stand_in_lychee}` (the engine stand-ins, for `RELKIT_BETTERLEAKS` and
-//! `RELKIT_LYCHEE`), `${zero}` (the null object name), `${rev:SPEC}` and `${short:SPEC}`
+//! `RELKIT_LYCHEE`), `${bin_cache}` (the case's cache of pinned relkit builds), with
+//! `fixture.mirror` `${mirror}`, `${archive}`, `${archive_size}` and `${archive_sha256}`
+//! (the release mirror serving the relkit under test; see [`mirror::Served`]), `${zero}`
+//! (the null object name), `${rev:SPEC}` and `${short:SPEC}`
 //! (a full and a 12-character object name in the repository). Paths are expanded in the
 //! run section and written back as placeholders in the output; revisions are expanded on
 //! both sides. Fixture values that say so expand both as the fixture is built. A
@@ -28,8 +31,12 @@
 
 pub mod case;
 pub mod fixture;
+pub mod inspect;
+pub mod isolation;
 pub mod ledger;
 pub mod matching;
+pub mod mirror;
+pub mod pack;
 pub mod parity;
 pub mod process;
 pub mod sha256;
@@ -39,7 +46,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use case::Case;
+use case::{Case, Program};
 use fixture::Scratch;
 use matching::Normaliser;
 
@@ -115,8 +122,14 @@ pub fn run_case(path: &Path, relkit: &Path, tools: &Tools) -> Result<Verdict, St
     let case = Case::read(path)?;
     let scratch = Scratch::new()?;
     scratch.build(&case.fixture)?;
+    let served = if case.fixture.mirror {
+        Some(mirror::Served::start(relkit, &scratch.base.join("mirror"))?)
+    } else {
+        None
+    };
+    let bin_cache = isolation::binary_cache(&scratch.home);
 
-    let paths: [(&str, &Path); 8] = [
+    let paths: [(&str, &Path); 9] = [
         ("scratch", &scratch.base),
         ("root", &scratch.root),
         ("private", &scratch.private),
@@ -125,6 +138,7 @@ pub fn run_case(path: &Path, relkit: &Path, tools: &Tools) -> Result<Verdict, St
         ("home", &scratch.home),
         ("stand_in_betterleaks", &tools.stand_in_betterleaks),
         ("stand_in_lychee", &tools.stand_in_lychee),
+        ("bin_cache", &bin_cache),
     ];
     let mut revisions = |name: &str, argument: Option<&str>| -> Result<Option<String>, String> {
         match (name, argument) {
@@ -138,6 +152,11 @@ pub fn run_case(path: &Path, relkit: &Path, tools: &Tools) -> Result<Verdict, St
                 }))
             }
             _ if argument.is_none() && paths.iter().any(|(known, _)| *known == name) => Ok(None),
+            _ if argument.is_none() && mirror::PLACEHOLDERS.contains(&name) => served
+                .as_ref()
+                .and_then(|served| served.placeholder(name))
+                .map(Some)
+                .ok_or_else(|| format!("${{{name}}} needs fixture.mirror = true")),
             _ if name == "any" => Ok(None),
             _ => Err(format!("unknown placeholder ${{{name}}}")),
         }
@@ -163,12 +182,30 @@ pub fn run_case(path: &Path, relkit: &Path, tools: &Tools) -> Result<Verdict, St
         .map(|text| matching::expand(text, &mut inputs))
         .transpose()?;
     let mut environment = scratch.environment().to_vec();
+    if case.fixture.without_python {
+        isolation::with_path(
+            &mut environment,
+            isolation::python_free_path(&scratch.base)?,
+        );
+        isolation::assert_without_python(&environment)?;
+    }
     for (name, value) in &case.run.env {
         environment.push((name.into(), matching::expand(value, &mut inputs)?.into()));
     }
+    let program = match case.run.program {
+        Program::Relkit => relkit.to_path_buf(),
+        Program::Git => {
+            let path = environment
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("PATH"))
+                .map(|(_, value)| value.clone())
+                .unwrap_or_default();
+            isolation::find("git", &path).ok_or("no git on the case's PATH")?
+        }
+    };
 
     let output = process::run(
-        relkit,
+        &program,
         &arguments,
         &scratch.root,
         &environment,
@@ -196,6 +233,11 @@ pub fn run_case(path: &Path, relkit: &Path, tools: &Tools) -> Result<Verdict, St
             differences.push(format!("file {name}: exists"));
         }
     }
+    inspect::index(&scratch, &case.expect.index, &mut differences)?;
+    if let Some(staged) = &case.expect.staged {
+        inspect::staged(&scratch, staged, &mut differences)?;
+    }
+    inspect::modes(&scratch.root, &case.expect.modes, &mut differences);
     if output.code != case.expect.exit {
         differences.push(format!(
             "exit code: expected {}, got {}",

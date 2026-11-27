@@ -1,0 +1,74 @@
+description = """
+The suite's own ground for the native guard and its wrappers: a real `git push` to the
+fixture's bare origin, in the isolated Git configuration and with a PATH on which no
+Python can be found, runs a pre-push hook that downloads the release archive of the
+relkit under test from the suite's local mirror through RELKIT_DOWNLOAD_URL, checks its
+size and SHA-256 digest as a pin names them and against the mirror's sha256.sum, unpacks
+the executable from where the release puts it and runs it. The push lands only when
+all of that holds."""
+
+[fixture]
+remote = true
+mirror = true
+without_python = true
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"README.md" = "# Example\n"
+
+[fixture.git_dir."hooks/pre-push"]
+executable = true
+text = '''#!/bin/sh
+# Fetch the relkit under test as a pinned wrapper would, check it, and run it.
+set -eu
+work=$(mktemp -d)
+cd "$work"
+curl -fsS -o "$ARCHIVE" "$RELKIT_DOWNLOAD_URL/$ARCHIVE"
+curl -fsS -o sha256.sum "$RELKIT_DOWNLOAD_URL/sha256.sum"
+size=$(wc -c < "$ARCHIVE" | tr -d ' ')
+if [ "$size" != "$ARCHIVE_SIZE" ]; then
+  echo "hook: $ARCHIVE is $size bytes, the pin names $ARCHIVE_SIZE" >&2
+  exit 1
+fi
+sum=$(sha256sum "$ARCHIVE" | cut -d ' ' -f 1)
+if [ "$sum" != "$ARCHIVE_SHA256" ]; then
+  echo "hook: $ARCHIVE has SHA-256 $sum, the pin names $ARCHIVE_SHA256" >&2
+  exit 1
+fi
+if ! grep -qxF "$sum *$ARCHIVE" sha256.sum; then
+  echo "hook: sha256.sum does not list $ARCHIVE with $sum" >&2
+  exit 1
+fi
+echo "hook: the mirror's archive matches its size and SHA-256" >&2
+case "$ARCHIVE" in
+  *.zip)
+    "$SYSTEMROOT/System32/tar.exe" -xf "$ARCHIVE"
+    relkit=./relkit.exe
+    ;;
+  *)
+    tar -xzf "$ARCHIVE"
+    relkit="./$(basename "$ARCHIVE" .tar.gz)/relkit"
+    ;;
+esac
+"$relkit" --version >&2
+'''
+
+[run]
+program = "git"
+args = ["push", "origin", "main"]
+[run.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+ARCHIVE = "${archive}"
+ARCHIVE_SIZE = "${archive_size}"
+ARCHIVE_SHA256 = "${archive_sha256}"
+
+[expect]
+exit = 0
+stderr = [
+  "hook: the mirror's archive matches its size and SHA-256",
+  "release-kit ",
+  "To ${remote}",
+  "main -> main",
+]
+stderr_absent = ["hook: sha256.sum does not list"]

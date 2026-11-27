@@ -76,6 +76,17 @@ pub struct Fixture {
     /// named: what the pushes left under `refs/remotes/origin/` stays, and nothing the
     /// command does can reach it. Needs `remote`.
     pub remote_url: Option<String>,
+    /// Pack the relkit under test as its release archive for this host and serve it, with
+    /// its `sha256.sum`, from a local mirror for the case's lifetime. In the run and
+    /// expect sections `${mirror}` is the mirror's address, for `RELKIT_DOWNLOAD_URL`,
+    /// and `${archive}`, `${archive_size}` and `${archive_sha256}` name the archive as a
+    /// pin does.
+    #[serde(default)]
+    pub mirror: bool,
+    /// Run the command with a `PATH` on which no Python can be found, which the suite
+    /// asserts first: Git and the system's tools only.
+    #[serde(default)]
+    pub without_python: bool,
 }
 
 /// One file of [`Fixture::git_dir`]: exactly one of `text`, `guard` and `hex`.
@@ -214,12 +225,25 @@ pub struct Commit {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Run {
+    /// What runs: the relkit under test, or Git, for a command whose hooks run relkit.
+    #[serde(default)]
+    pub program: Program,
     pub args: Vec<String>,
     /// Standard input; absent means an empty, closed input.
     pub stdin: Option<String>,
     /// Variables added to the isolated environment.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+}
+
+/// The program a case runs.
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Program {
+    #[default]
+    Relkit,
+    /// `git`, found on the case's `PATH`.
+    Git,
 }
 
 #[derive(Debug, Deserialize)]
@@ -252,6 +276,16 @@ pub struct Expect {
     pub stderr_absent: Vec<String>,
     /// A JSON pattern standard output must match; see `matching::json`.
     pub json: Option<String>,
+    /// Index entries the command must leave, path to mode as `git ls-files -s` shows it
+    /// (`100755`).
+    #[serde(default)]
+    pub index: BTreeMap<String, String>,
+    /// Exactly the paths whose staged state differs from `HEAD` once the command has run.
+    pub staged: Option<Vec<String>>,
+    /// Files and their permission bits (`755`) by repository-relative path; on Windows,
+    /// which has no such bits, only that each is a regular file.
+    #[serde(default)]
+    pub modes: BTreeMap<String, String>,
 }
 
 impl Case {
