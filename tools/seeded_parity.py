@@ -10,25 +10,29 @@ audit reports into the copy, and runs `relkit-parity` in tree mode on the copies
 Each repository is only read: `git clone --no-hardlinks` copies it below `--work`. The
 copy is then changed in its working tree and index, never committed:
 
-- what the right side does not carry yet is taken out, so the comparison covers what
-  both carry: tracked archives, Git bundles, Git LFS pointers and submodules are
-  removed, and the `[exposure]` keys of the baseline, exclusions, required ignores,
-  provenance, hosted CI and PNG metadata are dropped from `relkit.toml`;
-- a provider is declared, and the copy's local `releasekit.privateRoot` names a
-  synthetic owner policy written below `--work`;
-- the seeds are written and staged, one left unstaged as an untracked candidate.
+- everything the copy tracks stays, archives, Git bundles, Git LFS pointers and
+  submodules included, and so do the `[exposure]` keys of its `relkit.toml`;
+- the seeds' declarations are added to `[exposure]`: an exclusion, a baseline entry for
+  a seeded finding and a stale one, required ignores (one the copy ignores, one it does
+  not), required and declared provenance, `forbid_png_metadata` and `hosted_ci`
+  switched on, and a provider;
+- the copy's local `releasekit.privateRoot` names a synthetic owner policy written
+  below `--work`;
+- the seeds are written and staged, one left unstaged as an untracked candidate, and
+  a submodule entry is added to the index.
 
 Every seed value is invented. The seeds of the attribution, planning and observation
 rules are written into every copy; they are findings only where the copy's
 `relkit.toml` switches the rule on, which is also what is compared.
 
-Besides what `relkit-parity` compares, this compares the order and the detail of
-`data.exposure.new` and the order of the error messages, which `relkit-parity`
-reduces to multisets, and it checks that the left side reports every seed, so a seed
-that stopped firing is visible. The `--owner` pair is expected to differ while the
-right side refuses `--owner` as not implemented yet; its fallback without `--owner` is
-the comparison. The result is in `--work/seeded-summary.json`; exit 0 when everything
-agrees, 1 when anything differs, 2 when the run could not be made.
+`relkit-parity` compares the tree audit with `--owner` and, where the left side fails
+it, the same audit without `--owner`. Besides what it compares, this compares the order
+and the detail of `data.exposure.new`, the order of `data.exposure.excluded` and
+`data.exposure.stale` and the order of the error messages, which `relkit-parity`
+reduces to multisets or leaves out, and it checks in each run that the left side
+reports every seed, so a seed that stopped firing is visible. The result is in
+`--work/seeded-summary.json`; exit 0 when everything agrees, 1 when anything differs, 2
+when the run could not be made.
 
 The inputs below are spelled with the tokens of `tools/python_tables.py`, so this file
 is not a finding of this repository's own audit.
@@ -37,6 +41,7 @@ is not a finding of this repository's own audit.
 from __future__ import annotations
 
 import argparse
+import gzip
 import io
 import json
 import os
@@ -45,13 +50,14 @@ import subprocess
 import sys
 import tomllib
 import zipfile
-from collections.abc import Sequence
+import zlib
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from releasekit.exposure import audit, rules
+from releasekit.exposure import audit, hosted_ci, rules
 
 TOKENS = {"%S%": "/", "%B%": "\\", "%_%": ""}
 
@@ -82,16 +88,41 @@ kind = "machine-observation"
 expression = "(?i)seen on the build box"
 """
 
-# The `[exposure]` keys the right side reads but does not apply yet.
-NOT_CARRIED_KEYS = (
-    "baseline",
-    "exclude",
-    "required_ignores",
-    "provenance",
-    "provenance_required",
-    "hosted_ci",
-    "forbid_png_metadata",
-)
+EXCLUDED = f"{SEED}/excluded"
+BASELINED = f"{SEED}/baselined"
+DECLARED = f"{SEED}/provenance"
+UNIGNORED = f"{SEED}-unignored"
+IGNORED = f"{SEED}-ignored"
+WORKFLOWS = ".github/workflows"
+GITLINK = f"{SEED}/vendor/module"
+
+
+def seeded_exposure() -> dict[str, object]:
+    """What the seeds declare in `[exposure]`: lists are appended to the copy's, tables
+    merged into its tables, and the switches set."""
+    return {
+        "exclude": [f"{EXCLUDED}/*"],
+        "required_ignores": [UNIGNORED, IGNORED],
+        "provenance_required": [f"{DECLARED}/*"],
+        "baseline": {
+            f"{BASELINED}/recorded.txt": [rules.HOME_DIRECTORY],
+            f"{BASELINED}/stale.txt": [rules.HOME_DIRECTORY],
+        },
+        "provenance": {
+            f"{DECLARED}/synthetic.json": "synthetic",
+            f"{DECLARED}/derived.json": "machine-derived",
+        },
+        "forbid_png_metadata": True,
+        "hosted_ci": hosted_ci.PUBLIC_ONLY,
+    }
+
+
+# What the left side must also report besides `data.exposure.new`: a baselined finding,
+# a stale entry (a message that starts with its path) and the excluded paths.
+EXPECTED_BASELINED = ([f"{BASELINED}/recorded.txt", rules.HOME_DIRECTORY],)
+EXPECTED_STALE = (f"{BASELINED}/stale.txt",)
+EXPECTED_EXCLUDED = (f"{EXCLUDED}/owner.md", f"{EXCLUDED}/builtin.md", f"{EXCLUDED}/model.bin")
+
 # Kinds a seed carries only where `relkit.toml` switches their rule on.
 SWITCHED = {
     rules.AI_ATTRIBUTION: "forbid_ai_attribution",
@@ -113,8 +144,40 @@ def large(lines: int, inserts: dict[int, str]) -> str:
     return "".join(parts)
 
 
-def seeds() -> list[tuple[str, bytes, tuple[str, ...] | None]]:
-    """Every seed: its path, its bytes and the kinds the left side must report there.
+def png(*chunks: tuple[bytes, bytes]) -> bytes:
+    """A one-pixel PNG with `chunks` between its header and its image data."""
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        crc = zlib.crc32(kind + data).to_bytes(4, "big")
+        return len(data).to_bytes(4, "big") + kind + data + crc
+
+    header = (1).to_bytes(4, "big") * 2 + bytes((8, 0, 0, 0, 0))
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + b"".join(chunk(kind, data) for kind, data in chunks)
+        + chunk(b"IDAT", zlib.compress(b"\x00\x00"))
+        + chunk(b"IEND", b"")
+    )
+
+
+def archive(members: dict[str, bytes]) -> bytes:
+    """A ZIP archive of `members`, the same bytes on every run."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as written:
+        for name, payload in members.items():
+            written.writestr(zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0)), payload)
+    return buffer.getvalue()
+
+
+# A seed's expected kinds: the kinds the left side must report at its path (more may be
+# reported), or, marked exact, all the kinds it may report there.
+Seed = tuple[str, bytes | None, tuple[str, ...] | None, bool]
+
+
+def seeds() -> list[Seed]:
+    """Every seed: its path, its bytes, the kinds the left side must report there and
+    whether those are all it may report.
 
     The non-ASCII traps carry no expectation (None): what the reference reports there
     is what the comparison holds the other side to.
@@ -215,9 +278,60 @@ def seeds() -> list[tuple[str, bytes, tuple[str, ...] | None]]:
     for number in range(18):
         line, kind = small[number % len(small)]
         entries.append((f"{SEED}/small/n{number:02d}.txt", line + "\n", (kind,)))
-    return [
-        (path, body if isinstance(body, bytes) else spell(body).encode("utf-8"), kinds)
-        for path, body, kinds in entries
+    inner = archive({"notes/codename.txt": b"The codename is zentrovale.\n"})
+    unguarded = "on: push\njobs:\n  seeded:\n    runs-on: ubuntu-latest\n"
+    guarded = (
+        "on: push\njobs:\n  seeded:\n"
+        "    if: ${{ github.event.repository && !github.event.repository.private }}\n"
+        "    runs-on: ubuntu-latest\n"
+    )
+    home = "cd %S%home%S%someone%S%seeded\n"
+    lfs = "version https://git-lfs.github.com/spec/v1\noid sha256:" + "0" * 64 + "\nsize 42\n"
+    exact: list[tuple[str, str | bytes | None, tuple[str, ...]]] = [
+        # Archives: a private value in a member and in a member of a nested archive.
+        (f"{SEED}/archive.zip", inner, (pv,)),
+        (f"{SEED}/nested.zip", archive({"plain.txt": b"clean\n", "inner.zip": inner}), (pv,)),
+        # An exclusion keeps the owner kinds and drops the builtin ones.
+        (f"{EXCLUDED}/owner.md", "Ask Quillmoor Vantage.\n" + home, (pv,)),
+        (f"{EXCLUDED}/builtin.md", home, ()),
+        # A baselined finding, and an entry whose file no longer carries its kind.
+        (f"{BASELINED}/recorded.txt", home, ()),
+        (f"{BASELINED}/stale.txt", "clean\n", ()),
+        # The required ignores are reported by their names, only where not ignored.
+        (UNIGNORED, None, (rules.NOT_IGNORED,)),
+        (IGNORED, None, ()),
+        # PNG metadata.
+        (
+            f"{SEED}/images/text.png",
+            png((b"tEXt", b"Comment\x00seeded note")),
+            (audit.PNG_METADATA,),
+        ),
+        (f"{SEED}/images/plain.png", png(), ()),
+        # Provenance: a gap, a declared synthetic file and a machine-derived one.
+        (f"{DECLARED}/gap.json", "{}\n", (audit.PROVENANCE_MISSING,)),
+        (f"{DECLARED}/synthetic.json", "{}\n", ()),
+        (f"{DECLARED}/derived.json", "{}\n", (audit.MACHINE_DERIVED,)),
+        # Hosted CI: an unguarded job and a guarded one.
+        (f"{WORKFLOWS}/{SEED}.yml", unguarded, (hosted_ci.HOSTED_CI,)),
+        (f"{WORKFLOWS}/{SEED}-guarded.yml", guarded, ()),
+        # Content the audit does not open: a Git LFS pointer, also where it is excluded,
+        # a Git bundle, a compressed archive and a submodule (written by `prepare`).
+        (f"{SEED}/model.bin", lfs, (audit.EXTERNAL_CONTENT,)),
+        (f"{EXCLUDED}/model.bin", lfs, (audit.EXTERNAL_CONTENT,)),
+        (
+            f"{SEED}/history.bundle",
+            "# v2 git bundle\n",
+            (audit.EXTERNAL_REPOSITORY, rules.FORBIDDEN_KIND),
+        ),
+        (f"{SEED}/data.tar.gz", gzip.compress(b"clean\n", mtime=0), (audit.EXTERNAL_CONTENT,)),
+        (GITLINK, None, (audit.EXTERNAL_REPOSITORY,)),
+    ]
+
+    def encoded(body: str | bytes | None) -> bytes | None:
+        return body if body is None or isinstance(body, bytes) else spell(body).encode("utf-8")
+
+    return [(path, encoded(body), kinds, False) for path, body, kinds in entries] + [
+        (path, encoded(body), kinds, True) for path, body, kinds in exact
     ]
 
 
@@ -242,33 +356,6 @@ def git(directory: Path, *arguments: str, check: bool = True) -> str:
     return completed.stdout
 
 
-def not_carried(copy: Path) -> list[str]:
-    """Remove what the right side does not inspect yet; return what was removed."""
-    removed = []
-    for line in git(copy, "ls-files", "-s", "-z").split("\0"):
-        if not line:
-            continue
-        meta, relative = line.split("\t", 1)
-        mode = meta.split()[0]
-        path = copy / relative
-        if mode == "160000":
-            git(copy, "rm", "-q", "--cached", "--", relative)
-            removed.append(f"{relative} (submodule)")
-            continue
-        if mode == "120000" or not path.is_file():
-            continue
-        payload = path.read_bytes()
-        reason = ""
-        if zipfile.is_zipfile(io.BytesIO(payload)):
-            reason = "ZIP archive"
-        elif audit._external_payload_details(relative, payload):
-            reason = "content the audit does not open"
-        if reason:
-            git(copy, "rm", "-q", "--", relative)
-            removed.append(f"{relative} ({reason})")
-    return removed
-
-
 HEADER = re.compile(r"^\[\[?\s*([A-Za-z0-9_.\"' -]+?)\s*\]\]?\s*(?:#.*)?$")
 
 
@@ -282,20 +369,55 @@ def toml_value(value: object) -> str:
     raise SystemExit(f"relkit.toml: cannot write {value!r}")
 
 
-def rewrite_config(copy: Path) -> tuple[dict[str, object], list[str]]:
-    """Keep what both sides apply, declare the provider; return the exposure and drops."""
-    path = copy / "relkit.toml"
-    source = path.read_text("utf-8") if path.exists() else ""
-    original = tomllib.loads(source)
-    exposure = dict(original.get("exposure", {}))
-    dropped = [key for key in NOT_CARRIED_KEYS if key in exposure]
-    for key in dropped:
-        del exposure[key]
-    providers = dict(exposure.pop("providers", {}))
+def merged_exposure(original: dict[str, object]) -> dict[str, object]:
+    """The copy's `[exposure]` with the seeds' declarations and the provider added."""
+    exposure = dict(original)
+    for key, value in seeded_exposure().items():
+        if isinstance(value, list):
+            exposure[key] = [*exposure.get(key, []), *value]
+        elif isinstance(value, dict):
+            exposure[key] = {**exposure.get(key, {}), **value}
+        else:
+            exposure[key] = value
+    providers = dict(exposure.get("providers", {}))
     providers[PROVIDER] = {
         "role": "product-data-provider",
         "allowed_surfaces": list(PROVIDER_SURFACES),
     }
+    exposure["providers"] = providers
+    return exposure
+
+
+def exposure_lines(exposure: dict[str, object]) -> list[str]:
+    """`[exposure]` as TOML: its values, then a table for each table it holds."""
+    lines = ["[exposure]"]
+    lines += [
+        f"{key} = {toml_value(value)}"
+        for key, value in exposure.items()
+        if not isinstance(value, dict)
+    ]
+    for key, value in exposure.items():
+        if not isinstance(value, dict):
+            continue
+        if key == "providers":
+            for name, table in value.items():
+                lines.append(f"[exposure.providers.{json.dumps(name, ensure_ascii=False)}]")
+                lines += [f"{field} = {toml_value(item)}" for field, item in table.items()]
+            continue
+        lines.append(f"[exposure.{key}]")
+        lines += [
+            f"{json.dumps(name, ensure_ascii=False)} = {toml_value(item)}"
+            for name, item in value.items()
+        ]
+    return lines
+
+
+def rewrite_config(copy: Path) -> dict[str, object]:
+    """Add the seeds' declarations to the copy's relkit.toml; return its `[exposure]`."""
+    path = copy / "relkit.toml"
+    source = path.read_text("utf-8") if path.exists() else ""
+    original = tomllib.loads(source)
+    exposure = merged_exposure(original.get("exposure", {}))
     kept = []
     skipping = False
     for line in source.splitlines():
@@ -305,19 +427,24 @@ def rewrite_config(copy: Path) -> tuple[dict[str, object], list[str]]:
             skipping = name == "exposure" or name.startswith("exposure.")
         if not skipping:
             kept.append(line)
-    lines = [*kept, "", "[exposure]"]
-    lines += [f"{key} = {toml_value(value)}" for key, value in exposure.items()]
-    for name, table in providers.items():
-        lines.append(f"[exposure.providers.{json.dumps(name)}]")
-        lines += [f"{key} = {toml_value(value)}" for key, value in table.items()]
-    written = "\n".join(lines) + "\n"
+    written = "\n".join([*kept, "", *exposure_lines(exposure)]) + "\n"
     rewritten = tomllib.loads(written)
     for key in set(original) | set(rewritten):
         if key != "exposure" and original.get(key) != rewritten.get(key):
             raise SystemExit(f"{path}: rewriting [exposure] changed [{key}]")
+    if rewritten.get("exposure") != exposure:
+        raise SystemExit(f"{path}: the rewritten [exposure] is not the one intended")
     path.write_bytes(written.encode("utf-8"))
-    exposure["providers"] = providers
-    return exposure, dropped
+    return exposure
+
+
+def ignore(copy: Path, surface: str) -> None:
+    """Append an ignore rule for `surface` to the copy's root .gitignore."""
+    path = copy / ".gitignore"
+    present = path.read_bytes() if path.exists() else b""
+    if present and not present.endswith(b"\n"):
+        present += b"\n"
+    path.write_bytes(present + f"/{surface}\n".encode())
 
 
 def write_policy(work: Path) -> Path:
@@ -351,27 +478,40 @@ def prepare(source: Path, copy: Path, private: Path) -> dict[str, object]:
         raise SystemExit(f"{copy} exists; name a new --work directory")
     copy.parent.mkdir(parents=True, exist_ok=True)
     git(copy.parent, "clone", "-q", "--no-hardlinks", str(source), str(copy))
-    removed = not_carried(copy)
-    exposure, dropped = rewrite_config(copy)
+    exposure = rewrite_config(copy)
+    ignore(copy, IGNORED)
     git(copy, "config", "releasekit.privateRoot", str(private))
     expected: dict[str, list[str] | None] = {}
-    for relative, payload, kinds in seeds():
+    exact: list[str] = []
+    written: list[str] = []
+    for relative, payload, kinds, complete in seeds():
+        expected[relative] = expected_kinds(kinds, exposure)
+        if complete:
+            exact.append(relative)
+        if payload is None:
+            continue
         target = copy / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(payload)
-        expected[relative] = expected_kinds(kinds, exposure)
+        written.append(relative)
     # Forced: a copy's ignore rules must not keep a seed out of the inventory.
-    git(copy, "add", "-f", "--", "relkit.toml", *expected)
+    git(copy, "add", "-f", "--", "relkit.toml", ".gitignore", *written)
+    # A submodule entry pointing at a commit, its directory present as a checkout
+    # leaves it.
+    head = git(copy, "rev-parse", "HEAD").strip()
+    git(copy, "update-index", "--add", "--cacheinfo", f"160000,{head},{GITLINK}")
+    (copy / GITLINK).mkdir(parents=True)
+    (copy / GITLINK / "README.md").write_bytes(b"submodule content\n")
     untracked, body = UNTRACKED
     (copy / untracked).write_bytes(spell(body).encode("utf-8"))
     expected[untracked] = [rules.DECLARED_NAME]
     return {
-        "source_head": git(source, "rev-parse", "--short", "HEAD").strip(),
-        "removed": removed,
-        "dropped_keys": dropped,
+        "source": str(source),
+        "source_head": git(source, "rev-parse", "HEAD").strip(),
         "switched": {key: bool(exposure.get(key)) for key in sorted(set(SWITCHED.values()))}
         | {"forbid_machine_observations": bool(exposure.get("forbid_machine_observations"))},
         "expected": expected,
+        "exact": exact,
     }
 
 
@@ -404,9 +544,21 @@ def messages(envelope: dict) -> list[str]:
     return [item.get("message", "") for item in envelope.get("errors", [])]
 
 
+def exposure_list(name: str) -> Callable[[dict], list]:
+    def extract(envelope: dict) -> list:
+        return list(((envelope.get("data") or {}).get("exposure") or {}).get(name, []))
+
+    return extract
+
+
 def compare_order(left: dict, right: dict) -> list[str]:
     problems = []
-    for name, extract in (("data.exposure.new", new_findings), ("errors", messages)):
+    for name, extract in (
+        ("data.exposure.new", new_findings),
+        ("data.exposure.excluded", exposure_list("excluded")),
+        ("data.exposure.stale", exposure_list("stale")),
+        ("errors", messages),
+    ):
         ours, theirs = extract(left), extract(right)
         if ours == theirs:
             continue
@@ -422,22 +574,36 @@ def compare_order(left: dict, right: dict) -> list[str]:
     return problems
 
 
-def missing_seeds(envelope: dict, expected: dict[str, list[str] | None]) -> list[str]:
+def missing_seeds(envelope: dict, record: dict[str, object]) -> list[str]:
+    """What the left side's envelope lacks of the seeds, or reports beyond an exact one."""
     reported: dict[str, set[str]] = {}
     for path, kind, _ in new_findings(envelope):
         reported.setdefault(path, set()).add(kind)
+    exact = set(record["exact"])
     problems = []
-    for path, kinds in expected.items():
+    for path, kinds in record["expected"].items():
         if kinds is None:
             continue
         got = reported.get(path, set())
-        if set(kinds) - got or (not kinds and got):
+        if set(kinds) - got or ((path in exact or not kinds) and got - set(kinds)):
             problems.append(f"{path}: expected {kinds}, left reports {sorted(got)}")
+    baselined = [
+        [item.get("path"), item.get("kind")] for item in exposure_list("baselined")(envelope)
+    ]
+    problems += [
+        f"baselined: {item} is missing" for item in EXPECTED_BASELINED if item not in baselined
+    ]
+    stale = exposure_list("stale")(envelope)
+    problems += [
+        f"stale: no entry for {path}"
+        for path in EXPECTED_STALE
+        if not any(entry.startswith(f"{path}:") for entry in stale)
+    ]
+    excluded = exposure_list("excluded")(envelope)
+    problems += [
+        f"excluded: {path} is missing" for path in EXPECTED_EXCLUDED if path not in excluded
+    ]
     return problems
-
-
-def is_refusal(envelope: dict) -> bool:
-    return any(item.get("code") == "not_implemented" for item in envelope.get("errors", []))
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -495,11 +661,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             mode = run["mode"]
             left, right = pairs.get(mode, ({}, {}))
             problems = list(run["differences"]) + list(run["problems"])
-            if mode == "tree" and is_refusal(right):
-                verdicts[mode] = {"not_carried": "the right side refuses --owner"}
-                continue
             problems += compare_order(left, right)
-            problems += [f"seed: {line}" for line in missing_seeds(left, record["expected"])]
+            problems += [f"seed: {line}" for line in missing_seeds(left, record)]
             verdicts[mode] = {
                 "left_exit": run["left"]["outcome"]["exit"] if run["left"]["outcome"] else None,
                 "right_exit": run["right"]["outcome"]["exit"] if run["right"]["outcome"] else None,
@@ -507,6 +670,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "problems": problems,
             }
             failing += bool(problems)
+        # The seeds fail the owner audit, so both pairs run: with `--owner` and without.
+        absent = sorted({"tree", "tree-no-owner"} - set(verdicts))
+        if absent:
+            verdicts["absent"] = {"problems": [f"no {mode} run" for mode in absent]}
+            failing += 1
         record["verdicts"] = verdicts
         print(f"{copy.name}: {json.dumps(verdicts, ensure_ascii=False)}")
     (work / "seeded-summary.json").write_bytes(
