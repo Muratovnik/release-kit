@@ -211,6 +211,9 @@ pub enum Effect {
     LoseResponse,
     /// Wait `seconds`, then fail without applying anything.
     Timeout,
+    /// Answer as if the call was applied, and keep none of its changes: a write GitHub
+    /// accepted that a later read does not show.
+    Ignore,
 }
 
 /// The state the stand-in serves and changes.
@@ -296,7 +299,7 @@ pub struct Call {
     pub operation: String,
     pub arguments: Vec<String>,
     /// `ok`, `http-404` and other answers, `fault-error`, `fault-lose-response`,
-    /// `fault-timeout`, `refused`.
+    /// `fault-timeout`, `fault-ignore`, `refused`.
     pub outcome: String,
     /// What the call changed, in the vocabulary `[expect.github]` names:
     /// `create-draft TAG`, `upload TAG NAME`, `publish TAG`, `edit-notes TAG`.

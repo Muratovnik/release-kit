@@ -1,0 +1,145 @@
+description = """
+A release whose artifacts verified while its CI failed, or a required job of it did,
+is published but not accepted: release status shows the artifacts passed, CI failed and
+acceptance incomplete, and names no next action, since a failed CI run needs review
+first."""
+
+[fixture]
+
+[[fixture.commits]]
+message = "feat: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"VERSION" = "1.0.0\n"
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[release]
+publisher = "github-actions"
+repository = "example/project"
+version_file = "VERSION"
+version_pattern = "^([0-9]+[.][0-9]+[.][0-9]+)$"
+assets = []
+checks = [["relkit-case-command", "expect-file", "VERSION"]]
+smoke = [["relkit-case-command", "expect-file", "VERSION"]]
+smoke_platforms = ["linux", "darwin", "win32"]
+workflow = ".github/workflows/release.yml"
+required_jobs = ["publish"]
+"""
+"CHANGELOG.md" = """
+## [1.0.0] (2026-09-02)
+
+### Highlights
+
+- First useful release.
+"""
+
+[[fixture.tags]]
+name = "v1.0.0"
+message = "Release 1.0.0"
+target = "HEAD"
+
+[fixture.receipts."v1.0.0"]
+state = '''
+{
+  "schema": 1,
+  "publication": "published",
+  "verification": "passed",
+  "cleanup": "passed",
+  "ci_verdict": "failed",
+  "release_id": 1,
+  "pushed": true,
+  "ci_problems": [
+    "required CI job did not pass for this exact commit: publish"
+  ],
+  "ci": {
+    "id": 101,
+    "attempt": 1
+  },
+  "tag_intent": true,
+  "tag_oid": "${rev:refs/tags/v1.0.0}",
+  "plan": {
+    "schema": 1,
+    "tool_version": "0.37.0",
+    "root": "${root}",
+    "repository_id": 4242,
+    "settings": {
+      "version_file": "VERSION",
+      "version_pattern": "^([0-9]+[.][0-9]+[.][0-9]+)$",
+      "assets": [],
+      "checks": [
+        [
+          "relkit-case-command",
+          "expect-file",
+          "VERSION"
+        ]
+      ],
+      "smoke": [
+        [
+          "relkit-case-command",
+          "expect-file",
+          "VERSION"
+        ]
+      ],
+      "smoke_platforms": [
+        "linux",
+        "darwin",
+        "win32"
+      ],
+      "repository": "example/project",
+      "workflow": ".github/workflows/release.yml",
+      "required_jobs": [
+        "publish"
+      ],
+      "publisher": "github-actions",
+      "build": [],
+      "directory": ".cache/releases",
+      "remote": "origin",
+      "branch": "",
+      "changelog": "CHANGELOG.md",
+      "checksum_file": "",
+      "require_guard": false,
+      "owner_audit": false,
+      "require_provenance": true,
+      "timeout": 1800,
+      "command_timeout": 600,
+      "candidate_jobs": [],
+      "candidate_artifact": "release-candidate"
+    },
+    "sha": "${rev:HEAD}",
+    "version": "1.0.0",
+    "tag": "v1.0.0",
+    "previous": null,
+    "previous_source": "published-release",
+    "workflow_id": 7,
+    "notes": "## [1.0.0] (2026-09-02)\n\n### Highlights\n\n- First useful release.",
+    "assets": [],
+    "checksum_file": "",
+    "workflow_jobs": {
+      "declared": {},
+      "unverified": [],
+      "optional": []
+    },
+    "host": "linux",
+    "pushes": [
+      "refs/tags/v1.0.0:refs/tags/v1.0.0"
+    ],
+    "source_config_sha256": "${sha256:relkit.toml}"
+  }
+}
+'''
+
+[run]
+args = ["release", "status", "v1.0.0", "--json"]
+
+[expect]
+exit = 0
+stderr = ["tag=pushed, publication=published, CI=failed, artifacts=passed, acceptance=incomplete, cleanup=passed"]
+json = """
+{
+  "data": {"release": {"verification": "passed", "ci_verdict": "failed", "acceptance": "incomplete", "ci_problems": ["required CI job did not pass for this exact commit: publish"]}},
+  "next_action": null
+}
+"""

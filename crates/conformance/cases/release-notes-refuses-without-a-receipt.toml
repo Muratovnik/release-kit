@@ -1,0 +1,62 @@
+description = """
+release notes refuses, exit 2 with release_error, a release this checkout has no
+receipt for, naming the missing receipt. It calls nothing on GitHub (the case configures
+no GitHub, so any call would fail it) and leaves no release lock."""
+
+[fixture]
+remote = true
+remote_url = "git@github.com:example/project.git"
+
+[[fixture.commits]]
+message = "feat: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"VERSION" = "1.0.0\n"
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[release]
+publisher = "github"
+repository = "example/project"
+version_file = "VERSION"
+version_pattern = "^([0-9]+[.][0-9]+[.][0-9]+)$"
+assets = []
+checks = [["relkit-case-command", "expect-file", "VERSION"]]
+smoke = [["relkit-case-command", "expect-file", "VERSION"]]
+smoke_platforms = ["linux", "darwin", "win32"]
+"""
+"CHANGELOG.md" = """
+## [1.0.0] (2026-09-02)
+
+### Highlights
+
+- First useful release.
+"""
+
+[[fixture.commits]]
+message = "docs(changelog): describe 1.0.0 for its readers"
+[fixture.commits.files]
+"CHANGELOG.md" = """
+## [1.0.0] (2026-09-02)
+
+### Highlights
+
+- First useful release, now described for its readers.
+"""
+
+[[fixture.tags]]
+name = "v1.0.0"
+message = "Release 1.0.0"
+target = "HEAD~1"
+
+[[steps]]
+args = ["release", "notes", "v1.0.0", "--publish", "--json"]
+[steps.expect]
+exit = 2
+stderr = ["no release receipt for v1.0.0 in this checkout"]
+json = """
+{"errors": [{"code": "release_error"}]}
+"""
+files_absent = [".git/relkit/release.lock"]

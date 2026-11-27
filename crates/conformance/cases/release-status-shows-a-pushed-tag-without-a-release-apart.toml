@@ -1,0 +1,132 @@
+description = """
+A receipt whose tag was pushed but whose release was never created shows the two facts
+apart: tag pushed, publication absent, acceptance incomplete, and the next action is
+to resume the release."""
+
+[fixture]
+
+[[fixture.commits]]
+message = "feat: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"VERSION" = "1.0.0\n"
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[release]
+publisher = "github"
+repository = "example/project"
+version_file = "VERSION"
+version_pattern = "^([0-9]+[.][0-9]+[.][0-9]+)$"
+assets = []
+checks = [["relkit-case-command", "expect-file", "VERSION"]]
+smoke = [["relkit-case-command", "expect-file", "VERSION"]]
+smoke_platforms = ["linux", "darwin", "win32"]
+"""
+"CHANGELOG.md" = """
+## [1.0.0] (2026-09-02)
+
+### Highlights
+
+- First useful release.
+"""
+
+[[fixture.tags]]
+name = "v1.0.0"
+message = "Release 1.0.0"
+target = "HEAD"
+
+[fixture.receipts."v1.0.0"]
+state = '''
+{
+  "schema": 1,
+  "publication": "not-pushed",
+  "verification": "not-run",
+  "cleanup": "not-run",
+  "ci_verdict": "not-required",
+  "pushed": true,
+  "tag_intent": true,
+  "tag_oid": "${rev:refs/tags/v1.0.0}",
+  "plan": {
+    "schema": 1,
+    "tool_version": "0.37.0",
+    "root": "${root}",
+    "repository_id": 4242,
+    "settings": {
+      "version_file": "VERSION",
+      "version_pattern": "^([0-9]+[.][0-9]+[.][0-9]+)$",
+      "assets": [],
+      "checks": [
+        [
+          "relkit-case-command",
+          "expect-file",
+          "VERSION"
+        ]
+      ],
+      "smoke": [
+        [
+          "relkit-case-command",
+          "expect-file",
+          "VERSION"
+        ]
+      ],
+      "smoke_platforms": [
+        "linux",
+        "darwin",
+        "win32"
+      ],
+      "repository": "example/project",
+      "workflow": "",
+      "required_jobs": [],
+      "publisher": "github",
+      "build": [],
+      "directory": ".cache/releases",
+      "remote": "origin",
+      "branch": "",
+      "changelog": "CHANGELOG.md",
+      "checksum_file": "",
+      "require_guard": false,
+      "owner_audit": false,
+      "require_provenance": false,
+      "timeout": 1800,
+      "command_timeout": 600,
+      "candidate_jobs": [],
+      "candidate_artifact": "release-candidate"
+    },
+    "sha": "${rev:HEAD}",
+    "version": "1.0.0",
+    "tag": "v1.0.0",
+    "previous": null,
+    "previous_source": "published-release",
+    "workflow_id": null,
+    "notes": "## [1.0.0] (2026-09-02)\n\n### Highlights\n\n- First useful release.",
+    "assets": [],
+    "checksum_file": "",
+    "workflow_jobs": {
+      "declared": {},
+      "unverified": [],
+      "optional": []
+    },
+    "host": "linux",
+    "pushes": [
+      "refs/tags/v1.0.0:refs/tags/v1.0.0"
+    ],
+    "source_config_sha256": "${sha256:relkit.toml}"
+  }
+}
+'''
+
+[run]
+args = ["release", "status", "v1.0.0", "--json"]
+
+[expect]
+exit = 0
+stderr = ["relkit release: recorded v1.0.0: tag=pushed, publication=absent, CI=not-required, artifacts=not-run, acceptance=incomplete, cleanup=not-run; no remote check performed"]
+json = """
+{
+  "data": {"release": {"tag_state": "pushed", "publication_state": "absent", "ci_verdict": "not-required", "acceptance": "incomplete"}},
+  "next_action": ["relkit", "release", "resume", "v1.0.0", "--publish", "--root", "${root}"]
+}
+"""

@@ -1,0 +1,144 @@
+description = """
+A receipt written before receipts recorded a CI verdict, and before they named a
+publisher, keeps the Actions meaning: its CI verdict comes from the CI stage it
+recorded, so a passed stage reads as CI passed and the published, verified release as
+accepted."""
+
+[fixture]
+
+[[fixture.commits]]
+message = "feat: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"VERSION" = "1.0.0\n"
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[release]
+repository = "example/project"
+version_file = "VERSION"
+version_pattern = "^([0-9]+[.][0-9]+[.][0-9]+)$"
+assets = []
+checks = [["relkit-case-command", "expect-file", "VERSION"]]
+smoke = [["relkit-case-command", "expect-file", "VERSION"]]
+smoke_platforms = ["linux", "darwin", "win32"]
+workflow = ".github/workflows/release.yml"
+required_jobs = ["publish"]
+"""
+"CHANGELOG.md" = """
+## [1.0.0] (2026-09-02)
+
+### Highlights
+
+- First useful release.
+"""
+
+[[fixture.tags]]
+name = "v1.0.0"
+message = "Release 1.0.0"
+target = "HEAD"
+
+[fixture.receipts."v1.0.0"]
+state = '''
+{
+  "schema": 1,
+  "publication": "published",
+  "verification": "passed",
+  "cleanup": "passed",
+  "release_id": 1,
+  "pushed": true,
+  "ci": {
+    "id": 101,
+    "attempt": 1
+  },
+  "stages": {
+    "local-checks": "passed",
+    "worktree-audit": "passed",
+    "history-audit": "passed",
+    "annotated-tag": "passed",
+    "push": "passed",
+    "ci": "passed",
+    "publication-verification": "passed",
+    "application-smoke": "passed"
+  },
+  "tag_intent": true,
+  "tag_oid": "${rev:refs/tags/v1.0.0}",
+  "plan": {
+    "schema": 1,
+    "tool_version": "0.18.0",
+    "root": "${root}",
+    "repository_id": 4242,
+    "settings": {
+      "version_file": "VERSION",
+      "version_pattern": "^([0-9]+[.][0-9]+[.][0-9]+)$",
+      "assets": [],
+      "checks": [
+        [
+          "relkit-case-command",
+          "expect-file",
+          "VERSION"
+        ]
+      ],
+      "smoke": [
+        [
+          "relkit-case-command",
+          "expect-file",
+          "VERSION"
+        ]
+      ],
+      "smoke_platforms": [
+        "linux",
+        "darwin",
+        "win32"
+      ],
+      "repository": "example/project",
+      "workflow": ".github/workflows/release.yml",
+      "required_jobs": [
+        "publish"
+      ],
+      "remote": "origin",
+      "branch": "",
+      "changelog": "CHANGELOG.md",
+      "checksum_file": "",
+      "require_guard": false,
+      "owner_audit": false,
+      "timeout": 1800,
+      "command_timeout": 600
+    },
+    "sha": "${rev:HEAD}",
+    "version": "1.0.0",
+    "tag": "v1.0.0",
+    "previous": null,
+    "previous_source": "published-release",
+    "workflow_id": 7,
+    "notes": "## [1.0.0] (2026-09-02)\n\n### Highlights\n\n- First useful release.",
+    "assets": [],
+    "checksum_file": "",
+    "workflow_jobs": {
+      "declared": {},
+      "unverified": [],
+      "optional": []
+    },
+    "host": "linux",
+    "pushes": [
+      "refs/tags/v1.0.0:refs/tags/v1.0.0"
+    ],
+    "source_config_sha256": "${sha256:relkit.toml}"
+  }
+}
+'''
+
+[run]
+args = ["release", "status", "v1.0.0", "--json"]
+
+[expect]
+exit = 0
+stderr = ["tag=pushed, publication=published, CI=passed, artifacts=passed, acceptance=accepted, cleanup=passed"]
+json = """
+{
+  "data": {"release": {"tool_version": "0.18.0", "resume_version_matches": false, "ci_verdict": "passed", "acceptance": "accepted"}},
+  "next_action": null
+}
+"""

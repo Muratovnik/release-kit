@@ -1,0 +1,105 @@
+description = """
+release next with the github publisher takes the boundary from GitHub's releases, with
+no local receipt needed: a draft, a release GitHub marks as a prerelease and a higher
+tag without a release are not boundaries, so the next patch follows the one stable
+published release, whose identity GitHub reports."""
+
+[fixture]
+remote = true
+remote_url = "git@github.com:example/project.git"
+# The maintainer's identity, which annotated tags are made with.
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+pushes = ["refs/tags/v0.9.0"]
+
+[[fixture.commits]]
+message = "feat: start the project"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"VERSION" = "1.0.0\n"
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[release]
+publisher = "github"
+repository = "example/project"
+version_file = "VERSION"
+version_pattern = "^([0-9]+[.][0-9]+[.][0-9]+)$"
+assets = []
+checks = [["relkit-case-command", "expect-file", "VERSION"]]
+smoke = [["relkit-case-command", "expect-file", "VERSION"]]
+smoke_platforms = ["linux", "darwin", "win32"]
+"""
+"CHANGELOG.md" = """
+## [1.0.0] (2026-09-02)
+
+### Highlights
+
+- First useful release.
+"""
+
+[[fixture.tags]]
+name = "v0.9.0"
+message = "Release 0.9.0"
+target = "HEAD"
+
+[[fixture.tags]]
+name = "v99.0.0"
+message = "Release 99.0.0"
+target = "HEAD"
+
+[fixture.github]
+repository = "example/project"
+repository_id = 4242
+
+[[fixture.github.releases]]
+tag_name = "v0.9.0"
+body = """
+## [0.9.0] (2026-08-01)
+
+### Highlights
+
+- A release."""
+
+[[fixture.github.releases]]
+tag_name = "v0.10.0"
+body = """
+## [0.10.0] (2026-08-01)
+
+### Highlights
+
+- A release."""
+draft = true
+target_commitish = "${rev:HEAD}"
+
+[[fixture.github.releases]]
+tag_name = "v0.11.0"
+body = """
+## [0.11.0] (2026-08-01)
+
+### Highlights
+
+- A release."""
+prerelease = true
+target_commitish = "${rev:HEAD}"
+
+[[steps]]
+args = ["release", "next", "--bump", "patch", "--json"]
+[steps.expect]
+exit = 0
+json = """
+{
+  "data": {
+    "next": {
+      "version": "0.9.1",
+      "tag": "v0.9.1",
+      "tag_state": "available",
+      "previous": {"tag": "v0.9.0", "oid": "${rev:refs/tags/v0.9.0}", "sha": "${rev:HEAD}", "release_id": 1}
+    }
+  }
+}
+"""
+[steps.expect.github]
+mutations = []

@@ -1,0 +1,230 @@
+description = """
+release next with the github publisher counts a local receipt only for the repository
+it publishes to: a receipt of this repository's published release is consistent with
+GitHub, and one recorded for another destination is ignored even though GitHub does
+not list its release, so the next version follows the hosted release."""
+
+[fixture]
+remote = true
+remote_url = "git@github.com:example/project.git"
+# The maintainer's identity, which annotated tags are made with.
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+pushes = ["refs/tags/v0.9.0"]
+
+[[fixture.commits]]
+message = "feat: start the project"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"VERSION" = "1.0.0\n"
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[release]
+publisher = "github"
+repository = "example/project"
+version_file = "VERSION"
+version_pattern = "^([0-9]+[.][0-9]+[.][0-9]+)$"
+assets = []
+checks = [["relkit-case-command", "expect-file", "VERSION"]]
+smoke = [["relkit-case-command", "expect-file", "VERSION"]]
+smoke_platforms = ["linux", "darwin", "win32"]
+"""
+"CHANGELOG.md" = """
+## [1.0.0] (2026-09-02)
+
+### Highlights
+
+- First useful release.
+"""
+
+[[fixture.tags]]
+name = "v0.9.0"
+message = "Release 0.9.0"
+target = "HEAD"
+
+[[fixture.tags]]
+name = "v0.8.0"
+message = "Release 0.8.0"
+target = "HEAD"
+
+[fixture.github]
+repository = "example/project"
+repository_id = 4242
+
+[[fixture.github.releases]]
+tag_name = "v0.9.0"
+body = """
+## [0.9.0] (2026-08-01)
+
+### Highlights
+
+- A release."""
+
+[fixture.receipts."v0.9.0"]
+state = '''
+{
+  "schema": 1,
+  "publication": "published",
+  "verification": "passed",
+  "cleanup": "passed",
+  "ci_verdict": "not-required",
+  "release_id": 1,
+  "pushed": true,
+  "plan": {
+    "schema": 1,
+    "tool_version": "0.37.0",
+    "root": "${root}",
+    "repository_id": 4242,
+    "settings": {
+      "version_file": "VERSION",
+      "version_pattern": "^([0-9]+[.][0-9]+[.][0-9]+)$",
+      "assets": [],
+      "checks": [
+        [
+          "relkit-case-command",
+          "expect-file",
+          "VERSION"
+        ]
+      ],
+      "smoke": [
+        [
+          "relkit-case-command",
+          "expect-file",
+          "VERSION"
+        ]
+      ],
+      "smoke_platforms": [
+        "linux",
+        "darwin",
+        "win32"
+      ],
+      "repository": "example/project",
+      "workflow": "",
+      "required_jobs": [],
+      "publisher": "github",
+      "build": [],
+      "directory": ".cache/releases",
+      "remote": "origin",
+      "branch": "",
+      "changelog": "CHANGELOG.md",
+      "checksum_file": "",
+      "require_guard": false,
+      "owner_audit": false,
+      "require_provenance": false,
+      "timeout": 1800,
+      "command_timeout": 600,
+      "candidate_jobs": [],
+      "candidate_artifact": "release-candidate"
+    },
+    "sha": "${rev:HEAD}",
+    "version": "0.9.0",
+    "tag": "v0.9.0",
+    "previous": null,
+    "previous_source": "published-release",
+    "workflow_id": null,
+    "notes": "## [1.0.0] (2026-09-02)\n\n### Highlights\n\n- First useful release.",
+    "assets": [],
+    "checksum_file": "",
+    "workflow_jobs": {
+      "declared": {},
+      "unverified": [],
+      "optional": []
+    },
+    "host": "linux",
+    "pushes": [
+      "refs/tags/v0.9.0:refs/tags/v0.9.0"
+    ],
+    "source_config_sha256": "${sha256:relkit.toml}"
+  }
+}
+'''
+
+[fixture.receipts."v0.8.0"]
+state = '''
+{
+  "schema": 1,
+  "publication": "published",
+  "verification": "passed",
+  "cleanup": "passed",
+  "ci_verdict": "not-required",
+  "release_id": "elsewhere",
+  "export_started": true,
+  "plan": {
+    "schema": 1,
+    "tool_version": "0.37.0",
+    "root": "${root}",
+    "repository_id": "directory:1111111111111111111111111111111111111111111111111111111111111111",
+    "settings": {
+      "version_file": "VERSION",
+      "version_pattern": "^([0-9]+[.][0-9]+[.][0-9]+)$",
+      "assets": [],
+      "checks": [
+        [
+          "relkit-case-command",
+          "expect-file",
+          "VERSION"
+        ]
+      ],
+      "smoke": [
+        [
+          "relkit-case-command",
+          "expect-file",
+          "VERSION"
+        ]
+      ],
+      "smoke_platforms": [
+        "linux",
+        "darwin",
+        "win32"
+      ],
+      "repository": "",
+      "workflow": "",
+      "required_jobs": [],
+      "publisher": "directory",
+      "build": [],
+      "directory": ".cache/releases",
+      "remote": "origin",
+      "branch": "",
+      "changelog": "CHANGELOG.md",
+      "checksum_file": "",
+      "require_guard": false,
+      "owner_audit": false,
+      "require_provenance": false,
+      "timeout": 1800,
+      "command_timeout": 600,
+      "candidate_jobs": [],
+      "candidate_artifact": "release-candidate"
+    },
+    "sha": "${rev:HEAD}",
+    "version": "0.8.0",
+    "tag": "v0.8.0",
+    "previous": null,
+    "previous_source": "published-release",
+    "workflow_id": null,
+    "notes": "## [1.0.0] (2026-09-02)\n\n### Highlights\n\n- First useful release.",
+    "assets": [],
+    "checksum_file": "",
+    "workflow_jobs": {
+      "declared": {},
+      "unverified": [],
+      "optional": []
+    },
+    "host": "linux",
+    "pushes": [],
+    "source_config_sha256": "${sha256:relkit.toml}"
+  }
+}
+'''
+
+[[steps]]
+args = ["release", "next", "--bump", "patch", "--json"]
+[steps.expect]
+exit = 0
+json = """
+{"data": {"next": {"tag": "v0.9.1", "tag_state": "available", "previous": {"tag": "v0.9.0", "release_id": 1}}}}
+"""
+[steps.expect.github]
+mutations = []

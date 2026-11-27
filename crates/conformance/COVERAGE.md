@@ -362,8 +362,8 @@ worktree, and the annotated tag this checkout holds.
 | a publication whose tag is missing here, or outside this history, refused | port | `release-next-a-published-tag-missing-here-refuses`, `release-next-a-published-tag-outside-this-history-refuses` |
 | a publication directory without its manifest, or whose manifest names another version, refused | port | `release-next-a-publication-without-its-manifest-refuses`, `release-next-a-manifest-naming-another-version-refuses` |
 | without `--bump`, an unknown bump, a version argument, no `[release]` table, an invalid `version_pattern`: refused | port | `release-next-without-bump-refuses`, `release-next-unknown-bump-is-a-usage-error`, `release-next-takes-no-version`, `release-next-without-a-release-table-refuses`, `release-next-invalid-version-pattern-refuses` |
-| the `github` and `github-actions` publishers: releases listed by the hosting service, tags read from the remote | not black-box | needs the hosting service; `tests/test_release_versions.py` keeps it with a fake service |
-| a local publication receipt: one whose release disappeared refused, another destination's ignored | not black-box | a receipt carries a fingerprint of its plan that a fixture does not write; `tests/test_release_versions.py` keeps it |
+| the `github` publisher: releases listed by GitHub, tags read from the remote; a draft or a release GitHub marks as a prerelease is no boundary; a published tag missing here, or outside this history, refused | port | `release-next-on-github-only-a-stable-published-release-is-a-boundary`, `release-next-on-github-a-published-tag-missing-here-refuses`, `release-next-on-github-a-published-release-outside-this-history-refuses` |
+| a local publication receipt: one whose release disappeared refused, another destination's ignored | port | `release-next-a-receipt-whose-release-disappeared-refuses`, `release-next-a-receipt-of-another-destination-is-not-this-history` |
 | `--prerelease` | withdrawn | — |
 
 ## Release coordination (`release`)
@@ -395,8 +395,29 @@ Rows follow with the cases of this surface; the Python tests it replaces are in
 
 ## Receipts, republished notes and versions (`release status`, `release notes`)
 
-Rows follow with the cases of this surface; the Python tests it replaces are in
-[PYTHON-TESTS.md](PYTHON-TESTS.md).
+The cases seed receipts as the reference writes them, or publish through the `github`
+publisher first and then verify or republish. The previous and next version are in
+[Next release number](#next-release-number-release-next). The Python tests these cases
+replace are in [PYTHON-TESTS.md](PYTHON-TESTS.md).
+
+| Behaviour | Status | Cases |
+| --- | --- | --- |
+| `release notes VERSION`: the entry committed at HEAD against the hosted body, both fingerprints, whether a revision would be recorded; nothing edited, no revision, no lock | port | `release-notes-plan-shows-the-entry-and-changes-nothing` |
+| `release notes --publish`: the body replaced through a request file that is removed, read back, one revision recorded in the receipt (source commit, both fingerprints, edited, time, version) | port | `release-notes-publish-replaces-the-body-and-records-a-revision` |
+| a hosted body already equal to the entry: nothing edited, the revision recorded once, as not edited | port | `release-notes-a-rerun-edits-nothing-and-records-the-revision-once` |
+| an edit GitHub accepts that the read-back does not show: exit 2, no revision | port | `release-notes-a-body-that-does-not-read-back-records-nothing` |
+| refused, exit 2, with nothing edited: no receipt, a receipt that records no publication, a changelog with uncommitted or staged changes, HEAD not descending from the release commit, an entry the profile refuses, another release holding the lock, `--plan-hash`, `--no-download`, `--reason`, the `directory` publisher | port | `release-notes-refuses-without-a-receipt`, `release-notes-refuses-a-receipt-that-records-no-publication`, `release-notes-refuses-a-changelog-that-is-not-committed`, `release-notes-refuses-a-head-that-does-not-descend-from-the-tag`, `release-notes-refuses-an-entry-the-profile-refuses`, `release-notes-refuses-while-another-release-holds-the-lock`, `release-notes-refuses-the-flags-of-other-actions`, `release-notes-the-directory-publisher-refuses-to-rewrite-notes` |
+| an edit that times out names `release notes --publish` again, not `release resume` | not black-box | the `gh` call would have to outlast its 120-second timeout; `test_a_timed_out_edit_points_back_to_release_notes_and_records_nothing` in `tests/test_release_notes.py` keeps it |
+| `release verify` expects the plan's entry without a revision and, with one, the entry at the latest revision's commit, extracted again; a revision whose fingerprint is not that entry's, and a body changed by hand, refused | port | `release-verify-checks-a-recorded-notes-revision-against-git`, `release-verify-refuses-a-hosted-body-changed-without-release-notes` |
+| `release verify` checks the publication again: a corrupt download, a moved local tag and an unavailable signed release statement fail it; a release never created is refused, and nothing is prepared or published | port | `release-verify-refuses-a-corrupt-download-and-a-moved-tag`, `release-verify-checks-the-signed-release-statement-each-time`, `release-verify-refuses-a-release-that-was-never-published` |
+| `release verify` of a receipt an older version wrote, its settings lacking a later key: verified, the plan and its fingerprint kept, the current verifier version recorded | port | `release-verify-accepts-a-compatible-receipt-of-an-older-version` |
+| an older receipt without `require_provenance` reads as provenance required | later slice | needs `gh attestation verify` in the stand-in, with the `github-actions` cases |
+| `release status` shows a receipt's facts apart: a tag pushed without a release, failed CI beside verified artifacts, acceptance and the next action | port | `release-status-shows-a-pushed-tag-without-a-release-apart`, `release-status-shows-failed-ci-beside-verified-artifacts` |
+| `release status` of a receipt without `ci_verdict` and without `publisher`: the Actions meaning, the CI verdict from its recorded CI stage | port | `release-status-reads-an-old-receipt-without-a-ci-verdict` |
+| `release status` of a receipt with malformed notes revisions: refused, exit 2 | port | `release-status-refuses-a-malformed-notes-revision` |
+| `release status` re-checks saved notes with the current changelog rules, so a receipt published before a stricter markup rule is refused, exit 2: current behaviour, characterized, which a later decision may change | port | `release-status-refuses-saved-notes-a-later-markup-rule-rejects` |
+| `release plan` with the `github` publisher: no previous release when only a higher unpublished tag exists; the text plan says no command ran and names the JSON plan's fingerprint | port | `release-plan-ignores-an-unpublished-higher-tag-and-explains-itself` |
+| the changes of a skipped candidate are carried into the current entry | not black-box | a case would need a changelog naming fixture commit hashes; `test_skipped_candidate_changes_must_be_in_curated_current_entry` in `tests/test_release_versions.py` keeps it |
 
 ## CI candidates, cleanup and withdrawn release surfaces (`bundle`, `promote`, `draft`, `--ci-run`)
 

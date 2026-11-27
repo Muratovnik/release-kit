@@ -46,19 +46,53 @@ tests. [COVERAGE.md](COVERAGE.md) maps the same surfaces to cases.
 
 | Test | Where | Cases, module or surface |
 | --- | --- | --- |
-| (rows follow) | | |
+| `test_the_plan_shows_the_entry_and_changes_neither_the_release_nor_the_receipt` | case | `release-notes-plan-shows-the-entry-and-changes-nothing` |
+| `test_refuses_without_a_receipt` | case | `release-notes-refuses-without-a-receipt` |
+| `test_refuses_a_receipt_that_records_no_publication` | case | `release-notes-refuses-a-receipt-that-records-no-publication` |
+| `test_refuses_a_changelog_that_is_not_committed_and_clean` | case | `release-notes-refuses-a-changelog-that-is-not-committed` |
+| `test_refuses_a_head_that_does_not_descend_from_the_tag` | case | `release-notes-refuses-a-head-that-does-not-descend-from-the-tag` |
+| `test_refuses_an_entry_that_fails_the_configured_profile` | case | `release-notes-refuses-an-entry-the-profile-refuses` |
+| `test_publish_edits_the_body_reads_it_back_and_records_the_revision` | case | `release-notes-publish-replaces-the-body-and-records-a-revision` |
+| `test_a_body_that_does_not_read_back_as_the_entry_records_nothing` | case | `release-notes-a-body-that-does-not-read-back-records-nothing` |
+| `test_a_timed_out_edit_points_back_to_release_notes_and_records_nothing` | unit | `release::republish`: a case would have to outlast the 120-second timeout of a `gh` call |
+| `test_a_rerun_edits_nothing_and_records_the_revision_once` | case | `release-notes-a-rerun-edits-nothing-and-records-the-revision-once` |
+| `test_verify_accepts_the_recorded_revision` | case | `release-verify-checks-a-recorded-notes-revision-against-git` |
+| `test_verify_still_refuses_a_body_changed_without_the_command` | case | `release-verify-refuses-a-hosted-body-changed-without-release-notes` |
+| `test_verify_extracts_the_revision_again_instead_of_trusting_the_receipt` | case | `release-verify-checks-a-recorded-notes-revision-against-git` |
+| `test_a_receipt_without_revisions_verifies_against_the_tag_entry_as_before` | case | `release-verify-checks-a-recorded-notes-revision-against-git` |
+| `test_a_malformed_revision_makes_the_receipt_unreadable` | case | `release-status-refuses-a-malformed-notes-revision` |
+| `test_the_release_lock_is_held_while_publishing` | case | `release-notes-refuses-while-another-release-holds-the-lock` |
+| `test_flags_of_other_actions_are_refused` | case | `release-notes-refuses-the-flags-of-other-actions` |
+| `test_the_directory_publisher_refuses_to_rewrite_notes` | case | `release-notes-the-directory-publisher-refuses-to-rewrite-notes` |
+| `test_the_body_is_patched_through_a_request_file_that_is_removed` | case | `release-notes-publish-replaces-the-body-and-records-a-revision` (the `gh` stand-in models a body edit only as `--input FILE`) |
 
 ## `tests/test_release_feedback.py`
 
 | Test | Where | Cases, module or surface |
 | --- | --- | --- |
-| (rows follow) | | |
+| `test_pushed_tag_without_release_is_reported_separately` | case | `release-status-shows-a-pushed-tag-without-a-release-apart` |
+| `test_failed_ci_can_verify_artifacts_without_accepting_the_release` | case | `release-status-shows-failed-ci-beside-verified-artifacts`; verify of a `github-actions` release belongs to the cases of the release run on GitHub, with the stand-in's Actions runs |
+| `test_compatible_old_receipt_can_be_verified_without_rewriting_plan` | case | `release-verify-accepts-a-compatible-receipt-of-an-older-version` |
+| `test_human_plan_explains_actions_without_losing_json_contract` | case | `release-plan-ignores-an-unpublished-higher-tag-and-explains-itself` |
+| `test_verify_refuses_required_job_failure_even_if_workflow_is_green` | case | `release-status-shows-failed-ci-beside-verified-artifacts`; the required-job verdict of a `github-actions` run belongs to the cases of the release run on GitHub, with the stand-in's Actions runs |
+| `test_verify_does_not_accept_corrupt_downloads_or_a_changed_tag` | case | `release-verify-refuses-a-corrupt-download-and-a-moved-tag` |
+| `test_verify_refuses_unpublished_tag_and_never_prepares_it` | case | `release-verify-refuses-a-release-that-was-never-published` |
+| `test_verify_still_refuses_invalid_signature_and_changed_ci_identity` | case | `release-verify-checks-the-signed-release-statement-each-time`; a changed CI run of a `github-actions` release belongs to the cases of the release run on GitHub, with the stand-in's Actions runs |
 
 ## `tests/test_release_versions.py`
 
 | Test | Where | Cases, module or surface |
 | --- | --- | --- |
-| (rows follow) | | |
+| `test_deleted_known_publication_cannot_become_a_failed_candidate` | case | `release-next-a-receipt-whose-release-disappeared-refuses` |
+| `test_skipped_candidate_changes_must_be_in_curated_current_entry` | unit | `release::versions`: the changes of a skipped candidate; a case would need a changelog that names fixture commit hashes |
+| `test_other_destination_receipt_does_not_redefine_current_history` | case | `release-next-a-receipt-of-another-destination-is-not-this-history` |
+| `test_failed_tag_does_not_consume_version_and_collision_is_reported` | case | `release-next-an-occupied-tag-is-reported-and-not-skipped`, `release-next-minor-resets-the-patch`, `release-next-major-resets-the-minor-and-the-patch` |
+| `test_draft_prerelease_and_unpublished_higher_tags_are_not_boundaries` | case | `release-next-on-github-only-a-stable-published-release-is-a-boundary`, `release-next-an-unpublished-higher-tag-is-not-a-boundary` |
+| `test_published_tag_requires_matching_local_and_remote_identity` | case | `release-next-on-github-a-published-tag-missing-here-refuses`, `release-next-a-published-tag-missing-here-refuses` |
+| `test_external_publication_is_used_without_a_local_receipt` | case | `release-next-on-github-only-a-stable-published-release-is-a-boundary` |
+| `test_first_release_is_explicit_and_invalid_bump_is_rejected` | case | `release-next-first-release-is-the-declared-first-version`, `release-next-unknown-bump-is-a-usage-error`, `release-next-without-a-first-version-refuses` |
+| `test_plan_ignores_unpublished_higher_tag` | case | `release-plan-ignores-an-unpublished-higher-tag-and-explains-itself` |
+| `test_unreachable_published_line_is_explicitly_rejected` | case | `release-next-on-github-a-published-release-outside-this-history-refuses`, `release-next-a-published-tag-outside-this-history-refuses` |
 
 ## `tests/test_release_candidate.py`
 

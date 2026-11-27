@@ -238,6 +238,33 @@ pub fn serve(arguments: &[String], scratch: &Path) -> Reply {
                 code: 1,
             };
         }
+        Some(Effect::Ignore) => {
+            // The state is never saved, so the changes `apply` made are dropped.
+            let answer = match repository.as_deref() {
+                Some(repository) if !same_repository(repository, &world.state.repository) => {
+                    Err(http(404, "Not Found"))
+                }
+                _ => apply(&op, &mut world, &mut Vec::new()),
+            };
+            return match answer {
+                Ok(stdout) => {
+                    append(&paths, name, arguments, "fault-ignore", &[]);
+                    Reply {
+                        stdout,
+                        stderr: String::new(),
+                        code: 0,
+                    }
+                }
+                Err(failure) => {
+                    append(&paths, name, arguments, &failure.outcome, &[]);
+                    Reply {
+                        stdout: failure.stdout,
+                        stderr: failure.stderr,
+                        code: 1,
+                    }
+                }
+            };
+        }
         Some(Effect::LoseResponse) | None => {
             let mut changes = Vec::new();
             let answer = match repository.as_deref() {
