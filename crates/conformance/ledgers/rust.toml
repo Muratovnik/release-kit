@@ -28,3 +28,21 @@
 # Release coordination
 "release-run-publishes-a-prepared-candidate-to-github" = "the release coordinator's prepare, plan and run actions with the github publisher (release prepare, plan, run --publish)"
 "release-status-reads-a-receipt-the-suite-wrote" = "the release coordinator's status action (release status)"
+
+# Release run on GitHub
+# (cases of this surface follow)
+
+# One invocation, stage lines and failures
+# (cases of this surface follow)
+
+# Local publishers and the release lock
+# (cases of this surface follow)
+
+# Receipts, republished notes and versions
+# (cases of this surface follow)
+
+# CI candidates, cleanup and withdrawn release surfaces
+# (cases of this surface follow)
+
+# Release-note drafts
+# (cases of this surface follow)

@@ -377,3 +377,33 @@ and publishers are later slices.
 | --- | --- | --- |
 | `release prepare`, `plan` and `run --publish --plan-hash` with `publisher = "github"`: the local candidate, the tag pushed over SSH, a draft, the upload, publication and its verification against the signed release statement, the receipt | port | `release-run-publishes-a-prepared-candidate-to-github` |
 | `release status` reads a receipt: its plan's fingerprint over the canonical JSON, checked against the committed configuration and changelog | port | `release-status-reads-a-receipt-the-suite-wrote` |
+
+## Release run on GitHub (`release plan`, `run`, `resume`, `verify`)
+
+Rows follow with the cases of this surface; the Python tests it replaces are in
+[PYTHON-TESTS.md](PYTHON-TESTS.md).
+
+## One invocation, stage lines and failures (`release run --prepare`)
+
+Rows follow with the cases of this surface; the Python tests it replaces are in
+[PYTHON-TESTS.md](PYTHON-TESTS.md).
+
+## Local publishers and the release lock (`release run`, `release unlock`)
+
+Rows follow with the cases of this surface; the Python tests it replaces are in
+[PYTHON-TESTS.md](PYTHON-TESTS.md).
+
+## Receipts, republished notes and versions (`release status`, `release notes`)
+
+Rows follow with the cases of this surface; the Python tests it replaces are in
+[PYTHON-TESTS.md](PYTHON-TESTS.md).
+
+## CI candidates, cleanup and withdrawn release surfaces (`bundle`, `promote`, `draft`, `--ci-run`)
+
+Rows follow with the cases of this surface; the Python tests it replaces are in
+[PYTHON-TESTS.md](PYTHON-TESTS.md).
+
+## Release-note drafts (`notes --draft`, `--from-tag`, `--write`)
+
+Rows follow with the cases of this surface; the Python tests it replaces are in
+[PYTHON-TESTS.md](PYTHON-TESTS.md).
