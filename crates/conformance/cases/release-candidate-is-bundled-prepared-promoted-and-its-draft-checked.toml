@@ -1,0 +1,235 @@
+description = """
+The Actions adapter end to end, with publisher = "github-actions". In the tagless
+workflow_dispatch run, release bundle writes relkit-candidate.json beside the built
+assets from the GITHUB_* identity of the run. release prepare --ci-run downloads that
+run's release-candidate artifact, checks the run, its required job and the manifest,
+runs the local gate and smoke on those bytes and records the candidate, creating no tag
+and pushing nothing; release plan then carries the candidate's fingerprint. Once the
+annotated tag names that candidate and is pushed, release promote in the tag's run
+downloads the artifact again, checks it against the tag annotation, writes
+promoted.json and drops the manifest from the assets, and release draft checks the
+draft the workflow created against those exact files and the committed notes."""
+
+[fixture]
+remote = true
+remote_url = "git@github.com:example/project.git"
+# The maintainer's identity, which the annotated tag is made with.
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[[fixture.commits]]
+message = "feat: start the project"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"VERSION" = "1.0.0\n"
+".github/workflows/release.yml" = "on: {push: {tags: ['v*']}}\njobs:\n  publish:\n    runs-on: ubuntu-latest\n"
+"relkit.toml" = """
+[changelog]
+profile = "strict"
+first_version = "1.0.0"
+
+[release]
+publisher = "github-actions"
+repository = "example/project"
+workflow = ".github/workflows/release.yml"
+required_jobs = ["publish"]
+candidate_jobs = ["publish"]
+version_file = "VERSION"
+version_pattern = "^([0-9]+[.][0-9]+[.][0-9]+)$"
+assets = ["app-{version}.txt", "SHA256SUMS"]
+checksum_file = "SHA256SUMS"
+checks = [["relkit-case-command", "expect-file", "VERSION"]]
+smoke = [["relkit-case-command", "expect-file", "{assets}/app-{version}.txt", "application {version}"]]
+smoke_platforms = ["linux", "darwin", "win32"]
+"""
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.0.0](https://github.com/example/project/releases/tag/v1.0.0) - 2026-11-27
+
+### Added
+
+- The first release.
+"""
+
+# What the candidate job built, before release bundle describes it.
+[fixture.worktree.files]
+".cache/bundle/app-1.0.0.txt" = "application 1.0.0"
+".cache/bundle/SHA256SUMS" = "806efab2581c77120846a2df047dd51ffa536149785f7cf9ee2cd40050e8640f  app-1.0.0.txt\n"
+
+[fixture.github]
+repository = "example/project"
+repository_id = 4242
+
+[[fixture.github.workflows]]
+id = 77
+path = ".github/workflows/release.yml"
+
+[[fixture.github.runs]]
+id = 35
+head_sha = "${rev:HEAD}"
+path = ".github/workflows/release.yml"
+jobs = [{ name = "publish" }]
+artifacts = [{ name = "release-candidate", directory = "${root}/.cache/bundle" }]
+
+# The draft the tag's run creates: seen only once the tag is on the remote.
+[[fixture.github.releases]]
+tag_name = "v1.0.0"
+target_commitish = "${rev:HEAD}"
+draft = true
+on_tag_push = true
+body = """
+## [1.0.0](https://github.com/example/project/releases/tag/v1.0.0) - 2026-11-27
+
+### Added
+
+- The first release."""
+
+[[fixture.github.releases.assets]]
+name = "app-1.0.0.txt"
+text = "application 1.0.0"
+
+[[fixture.github.releases.assets]]
+name = "SHA256SUMS"
+text = "806efab2581c77120846a2df047dd51ffa536149785f7cf9ee2cd40050e8640f  app-1.0.0.txt\n"
+
+[[steps]]
+args = ["release", "bundle", "v1.0.0", "--assets", ".cache/bundle", "--json"]
+[steps.env]
+GITHUB_EVENT_NAME = "workflow_dispatch"
+GITHUB_SHA = "${rev:HEAD}"
+GITHUB_REPOSITORY = "example/project"
+GITHUB_RUN_ID = "35"
+GITHUB_RUN_ATTEMPT = "1"
+[steps.expect]
+exit = 0
+json = """
+{
+  "data": {
+    "bundle": {
+      "schema": 1,
+      "sha": "${rev:HEAD}",
+      "version": "1.0.0",
+      "tag": "v1.0.0",
+      "repository": "example/project",
+      "workflow": ".github/workflows/release.yml",
+      "assets": ["app-1.0.0.txt", "SHA256SUMS"],
+      "checksum_file": "SHA256SUMS",
+      "ci": {"id": 35, "attempt": 1},
+      "files": [
+        {"name": "SHA256SUMS", "size": 80, "digest": "sha256:dbbe1b9240a70b7ff1cbeb916b78a2db29460936759ea5c6d6aa94192e5dad7c"},
+        {"name": "app-1.0.0.txt", "size": 17, "digest": "sha256:806efab2581c77120846a2df047dd51ffa536149785f7cf9ee2cd40050e8640f"}
+      ]
+    }
+  }
+}
+"""
+[steps.expect.files]
+".cache/bundle/relkit-candidate.json" = { json = """
+{"sha": "${rev:HEAD}", "version": "1.0.0", "ci": {"id": 35, "attempt": 1}}
+""" }
+[steps.expect.github]
+mutations = []
+
+[[steps]]
+args = ["release", "prepare", "v1.0.0", "--ci-run", "35", "--json"]
+capture = { digest = "/data/candidate/candidate_sha256" }
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 0
+json = """
+{
+  "data": {
+    "candidate": {
+      "status": "passed",
+      "ci_run": 35,
+      "plan": {"tag": "v1.0.0", "sha": "${rev:HEAD}"},
+      "candidate": {"sha": "${rev:HEAD}", "ci": {"id": 35, "attempt": 1}}
+    }
+  }
+}
+"""
+[steps.expect.files]
+".git/relkit/candidates/v1.0.0/ready.json" = { json = """
+{"schema": 1, "status": "passed", "ci_run": 35, "candidate": {"ci": {"id": 35, "attempt": 1}}}
+""" }
+[steps.expect.github]
+mutations = []
+[steps.expect.remote]
+absent = ["refs/tags/v1.0.0"]
+
+[[steps]]
+args = ["release", "plan", "v1.0.0", "--json"]
+[steps.expect]
+exit = 0
+json = """
+{
+  "data": {
+    "plan": {
+      "tag": "v1.0.0",
+      "sha": "${rev:HEAD}",
+      "workflow_id": 77,
+      "candidate": {"ci": {"id": 35, "attempt": 1}, "sha256": "${captured:digest}"}
+    }
+  }
+}
+"""
+[steps.expect.github]
+mutations = []
+
+# The tag release run would make, naming the prepared candidate, and its push.
+[[steps]]
+program = "git"
+args = ["tag", "--annotate", "v1.0.0", "--message", "Release 1.0.0\n\nRelease candidate: 35/1 ${captured:digest}"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["push", "origin", "refs/tags/v1.0.0"]
+[steps.expect]
+exit = 0
+[steps.expect.remote]
+refs = { "refs/tags/v1.0.0^{}" = "${rev:HEAD}" }
+
+[[steps]]
+args = ["release", "promote", "v1.0.0", "--assets", ".cache/promoted", "--json"]
+[steps.expect]
+exit = 0
+json = """
+{"data": {"promote": {"sha": "${rev:HEAD}", "ci": {"id": 35, "attempt": 1}}}}
+"""
+files_absent = [".cache/promoted/relkit-candidate.json"]
+[steps.expect.files]
+".git/relkit/candidates/v1.0.0/promoted.json" = { json = """
+{"sha": "${rev:HEAD}", "tag": "v1.0.0", "ci": {"id": 35, "attempt": 1}}
+""" }
+".cache/promoted/app-1.0.0.txt" = "application 1.0.0"
+[steps.expect.github]
+mutations = []
+
+[[steps]]
+args = ["release", "draft", "v1.0.0", "--assets", ".cache/promoted", "--json"]
+[steps.expect]
+exit = 0
+json = """
+{
+  "data": {
+    "draft": {
+      "release_id": 1,
+      "publication": "draft",
+      "verification": "passed",
+      "files": [
+        {"name": "SHA256SUMS", "size": 80, "digest": "sha256:dbbe1b9240a70b7ff1cbeb916b78a2db29460936759ea5c6d6aa94192e5dad7c"},
+        {"name": "app-1.0.0.txt", "size": 17, "digest": "sha256:806efab2581c77120846a2df047dd51ffa536149785f7cf9ee2cd40050e8640f"}
+      ]
+    }
+  }
+}
+"""
+[steps.expect.github]
+mutations = []

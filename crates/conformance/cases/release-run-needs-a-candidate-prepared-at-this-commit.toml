@@ -1,0 +1,146 @@
+description = """
+With candidate jobs declared, release run publishes only a candidate prepared for the
+reviewed plan: without one it refuses before any tag exists. A candidate prepared at
+an earlier commit does not count once HEAD has moved; the plan carries no candidate and
+run refuses the same way."""
+
+[fixture]
+remote = true
+remote_url = "git@github.com:example/project.git"
+# The maintainer's identity, which a commit or an annotated tag of a step is made with.
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[[fixture.commits]]
+message = "feat: start the project"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"VERSION" = "1.0.0\n"
+".github/workflows/release.yml" = "on: {push: {tags: ['v*']}}\njobs:\n  publish:\n    runs-on: ubuntu-latest\n"
+"relkit.toml" = """
+[changelog]
+profile = "strict"
+first_version = "1.0.0"
+
+[release]
+publisher = "github-actions"
+repository = "example/project"
+workflow = ".github/workflows/release.yml"
+required_jobs = ["publish"]
+candidate_jobs = ["publish"]
+version_file = "VERSION"
+version_pattern = "^([0-9]+[.][0-9]+[.][0-9]+)$"
+assets = ["app-{version}.txt", "SHA256SUMS"]
+checksum_file = "SHA256SUMS"
+checks = [["relkit-case-command", "expect-file", "VERSION"]]
+smoke = [["relkit-case-command", "expect-file", "{assets}/app-{version}.txt", "application {version}"]]
+smoke_platforms = ["linux", "darwin", "win32"]
+"""
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.0.0](https://github.com/example/project/releases/tag/v1.0.0) - 2026-11-27
+
+### Added
+
+- The first release.
+"""
+
+# What the candidate job built, before release bundle describes it.
+[fixture.worktree.files]
+".cache/bundle/app-1.0.0.txt" = "application 1.0.0"
+".cache/bundle/SHA256SUMS" = "806efab2581c77120846a2df047dd51ffa536149785f7cf9ee2cd40050e8640f  app-1.0.0.txt\n"
+
+[fixture.github]
+repository = "example/project"
+repository_id = 4242
+
+[[fixture.github.workflows]]
+id = 77
+path = ".github/workflows/release.yml"
+
+[[fixture.github.runs]]
+id = 35
+head_sha = "${rev:HEAD}"
+path = ".github/workflows/release.yml"
+[[fixture.github.runs.jobs]]
+name = "publish"
+[[fixture.github.runs.artifacts]]
+name = "release-candidate"
+directory = "${root}/.cache/bundle"
+
+[[steps]]
+args = ["release", "plan", "v1.0.0", "--json"]
+capture = { plan = "/data/plan/plan_sha256" }
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["release", "run", "v1.0.0", "--publish", "--plan-hash", "${captured:plan}"]
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 2
+stderr = ["no matching prepared candidate; run release prepare VERSION --ci-run ID"]
+[steps.expect.github]
+mutations = []
+[steps.expect.remote]
+absent = ["refs/tags/v1.0.0"]
+
+[[steps]]
+args = ["release", "bundle", "v1.0.0", "--assets", ".cache/bundle"]
+[steps.env]
+GITHUB_EVENT_NAME = "workflow_dispatch"
+GITHUB_SHA = "${rev:HEAD}"
+GITHUB_REPOSITORY = "example/project"
+GITHUB_RUN_ID = "35"
+GITHUB_RUN_ATTEMPT = "1"
+[steps.expect]
+exit = 0
+stdout = ["relkit release: bundle v1.0.0 passed"]
+
+[[steps]]
+args = ["release", "prepare", "v1.0.0", "--ci-run", "35", "--json"]
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 0
+json = """
+{"data": {"candidate": {"status": "passed"}}}
+"""
+
+[[steps]]
+program = "git"
+args = ["commit", "--allow-empty", "--message", "fix: a change after the preparation"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["release", "plan", "v1.0.0", "--json"]
+capture = { replanned = "/data/plan/plan_sha256" }
+[steps.expect]
+exit = 0
+json = """
+{"data": {"plan": {"sha": "${rev:HEAD}"}}}
+"""
+
+[[steps]]
+args = ["release", "run", "v1.0.0", "--publish", "--plan-hash", "${captured:replanned}"]
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 2
+stderr = ["no matching prepared candidate"]
+[steps.expect.github]
+mutations = []
+[steps.expect.remote]
+absent = ["refs/tags/v1.0.0"]

@@ -1,5 +1,6 @@
-//! GitHub as `stand-in-gh` models it: the state a case seeds with `[fixture.github]`,
-//! the calls the stand-in answers ([`serve`]), and what `[expect.github]` checks.
+//! GitHub as `stand-in-gh` models it: the state a case seeds with `[fixture.github]`
+//! (releases, and Actions workflows and runs with their jobs and artifacts), the calls
+//! the stand-in answers ([`serve`]), and what `[expect.github]` checks.
 //!
 //! The suite writes the seeded state to `${scratch}/github/state.json`; the stand-in
 //! reads it on every call, writes it back after a change and appends one line per call
@@ -40,6 +41,104 @@ pub struct Fixture {
     /// Calls answered with a failure instead, by operation and count.
     #[serde(default)]
     pub faults: Vec<Fault>,
+    /// The repository's Actions workflows.
+    #[serde(default)]
+    pub workflows: Vec<Workflow>,
+    /// Actions runs, each with its jobs and artifacts.
+    #[serde(default)]
+    pub runs: Vec<RunSeed>,
+}
+
+/// An Actions workflow, found by its file name.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Workflow {
+    pub id: u64,
+    /// Its path in the repository, such as `.github/workflows/release.yml`.
+    pub path: String,
+    #[serde(default = "active")]
+    pub state: String,
+}
+
+fn active() -> String {
+    "active".to_owned()
+}
+
+/// One Actions run of the fixture, as it stands: its latest attempt, finished unless
+/// it says otherwise. Text fields expand path and revision placeholders.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunSeed {
+    pub id: u64,
+    #[serde(default = "workflow_dispatch")]
+    pub event: String,
+    /// The commit it ran on, such as `${rev:HEAD}`.
+    pub head_sha: String,
+    /// The path of the workflow it ran.
+    pub path: String,
+    #[serde(default = "completed")]
+    pub status: String,
+    #[serde(default = "success")]
+    pub conclusion: String,
+    #[serde(default = "first")]
+    pub run_attempt: u32,
+    /// The jobs of its latest attempt.
+    #[serde(default)]
+    pub jobs: Vec<JobSeed>,
+    #[serde(default)]
+    pub artifacts: Vec<Artifact>,
+}
+
+/// One job of a run's latest attempt, at the run's commit.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct JobSeed {
+    pub name: String,
+    #[serde(default = "completed")]
+    pub status: String,
+    #[serde(default = "success")]
+    pub conclusion: String,
+}
+
+/// An artifact a run uploaded. `gh run download` gives the files of `directory` as
+/// they are when it is called (a directory a step before wrote, such as the output of
+/// `release bundle`), then `files`, which add to or replace them.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Artifact {
+    pub name: String,
+    /// A path placeholder such as `${root}/.cache/bundle`; expanded when seeded.
+    pub directory: Option<String>,
+    /// File name to text.
+    #[serde(default)]
+    pub files: BTreeMap<String, String>,
+}
+
+fn workflow_dispatch() -> String {
+    "workflow_dispatch".to_owned()
+}
+
+fn completed() -> String {
+    "completed".to_owned()
+}
+
+fn success() -> String {
+    "success".to_owned()
+}
+
+/// A run as the stand-in serves it.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Run {
+    pub id: u64,
+    pub event: String,
+    pub head_sha: String,
+    pub path: String,
+    pub status: String,
+    pub conclusion: String,
+    pub run_attempt: u32,
+    pub jobs: Vec<JobSeed>,
+    pub artifacts: Vec<Artifact>,
 }
 
 fn yes() -> bool {
@@ -126,6 +225,10 @@ pub struct State {
     pub faults: Vec<Fault>,
     /// The next release or asset identity.
     pub next_id: u64,
+    #[serde(default)]
+    pub workflows: Vec<Workflow>,
+    #[serde(default)]
+    pub runs: Vec<Run>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -274,6 +377,36 @@ pub fn seed(
             on_tag_push: seed.on_tag_push,
         });
     }
+    let mut runs = Vec::new();
+    for seed in &fixture.runs {
+        let mut artifacts = Vec::new();
+        for artifact in &seed.artifacts {
+            let mut files = BTreeMap::new();
+            for (name, text) in &artifact.files {
+                files.insert(name.clone(), expand(text)?);
+            }
+            artifacts.push(Artifact {
+                name: artifact.name.clone(),
+                directory: artifact
+                    .directory
+                    .as_deref()
+                    .map(&mut *expand)
+                    .transpose()?,
+                files,
+            });
+        }
+        runs.push(Run {
+            id: seed.id,
+            event: seed.event.clone(),
+            head_sha: expand(&seed.head_sha)?,
+            path: seed.path.clone(),
+            status: seed.status.clone(),
+            conclusion: seed.conclusion.clone(),
+            run_attempt: seed.run_attempt,
+            jobs: seed.jobs.clone(),
+            artifacts,
+        });
+    }
     let state = State {
         repository: fixture.repository.clone(),
         repository_id: fixture.repository_id,
@@ -282,6 +415,8 @@ pub fn seed(
         releases,
         faults: fixture.faults.clone(),
         next_id,
+        workflows: fixture.workflows.clone(),
+        runs,
     };
     save(paths, &state)
 }

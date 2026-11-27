@@ -1,0 +1,38 @@
+description = """
+--prerelease belongs to release next alone: an action that takes an explicit version,
+such as plan or prepare, refuses it as a usage error before it reads the plan."""
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[changelog]
+profile = "strict"
+first_version = "1.0.0"
+
+[release]
+version_file = "VERSION"
+version_pattern = "^([0-9]+[.][0-9]+[.][0-9]+)$"
+assets = []
+checks = [["relkit-case-command", "expect-file", "VERSION"]]
+smoke = [["relkit-case-command", "expect-file", "VERSION"]]
+smoke_platforms = ["linux", "darwin", "win32"]
+"""
+"VERSION" = "1.0.0\n"
+
+[[steps]]
+args = ["release", "plan", "v1.0.0", "--prerelease", "rc", "--json"]
+[steps.expect]
+exit = 2
+json = """
+{"errors": [{"code": "release_error", "message": "--prerelease is accepted only by release next; other actions take an explicit version"}]}
+"""
+files_absent = [".git/relkit/release.lock"]
+
+[[steps]]
+args = ["release", "prepare", "v1.0.0", "--prerelease", "rc"]
+[steps.expect]
+exit = 2
+stderr = ["--prerelease is accepted only by release next"]
+files_absent = [".git/relkit/release.lock", ".git/relkit/candidates"]

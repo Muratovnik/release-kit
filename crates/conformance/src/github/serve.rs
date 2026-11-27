@@ -17,11 +17,15 @@
 //! | `upload` | `gh release upload TAG FILE...` |
 //! | `verify` | `gh release verify TAG --format json`: GitHub's signed release statement |
 //! | `verify-asset` | `gh release verify-asset TAG FILE --format json` |
+//! | `workflow` | `gh api repos/R/actions/workflows/FILE`, by the workflow's file name |
+//! | `run` | `gh api repos/R/actions/runs/ID` |
+//! | `jobs` | `gh api repos/R/actions/runs/ID/attempts/N/jobs[?per_page=N] [--paginate [--slurp]]`: the jobs of the run's latest attempt; another attempt has none modelled (404) |
+//! | `run-download` | `gh run download ID --repo R --name NAME --dir DIR`: the artifact's files into DIR |
 //!
 //! `api` takes `--hostname github.com`, `--method`/`-X`, `--input`, `--paginate`,
-//! `--slurp` and that one `Accept` header; `release` commands take `--repo`/`-R` as
-//! `OWNER/REPO` or `github.com/OWNER/REPO`. Any other call, option or field is
-//! unmodelled: refused, so the suite fails the case.
+//! `--slurp` and that one `Accept` header; `release` and `run` commands take
+//! `--repo`/`-R` as `OWNER/REPO` or `github.com/OWNER/REPO`. Any other call, option or
+//! field is unmodelled: refused, so the suite fails the case.
 //!
 //! To model another call, add a variant to [`Op`], its name in [`Op::name`], its
 //! parsing in [`parse`] and its answer in [`apply`]; a change it makes is named in
@@ -94,6 +98,22 @@ enum Op {
         tag: String,
         file: PathBuf,
     },
+    Workflow {
+        file: String,
+    },
+    Run {
+        id: u64,
+    },
+    Jobs {
+        id: u64,
+        attempt: u32,
+        slurp: bool,
+    },
+    RunDownload {
+        id: u64,
+        name: String,
+        directory: PathBuf,
+    },
 }
 
 impl Op {
@@ -115,6 +135,10 @@ impl Op {
             Op::Upload { .. } => "upload",
             Op::Verify { .. } => "verify",
             Op::VerifyAsset { .. } => "verify-asset",
+            Op::Workflow { .. } => "workflow",
+            Op::Run { .. } => "run",
+            Op::Jobs { .. } => "jobs",
+            Op::RunDownload { .. } => "run-download",
         }
     }
 }
@@ -354,8 +378,39 @@ fn parse(arguments: &[String]) -> Result<(Op, Option<String>), String> {
         Some("--version") if arguments.len() == 1 => Ok((Op::Version, None)),
         Some("api") => parse_api(&arguments[1..]),
         Some("release") => parse_release(&arguments[1..]),
+        Some("run") => parse_run(&arguments[1..]),
         _ => Err("not a modelled gh command".to_owned()),
     }
+}
+
+fn parse_run(arguments: &[String]) -> Result<(Op, Option<String>), String> {
+    let Some(("download", rest)) = arguments.split_first().map(|(c, r)| (c.as_str(), r)) else {
+        return Err("only run download is modelled".to_owned());
+    };
+    let found = words(rest, &["--repo", "-R", "--name", "-n", "--dir", "-D"], &[])?;
+    let repository = found
+        .one(&["--repo", "-R"])?
+        .ok_or_else(|| "a run command names its repository with --repo".to_owned())?;
+    let [id] = found.positional.as_slice() else {
+        return Err("run download is modelled for one run identity".to_owned());
+    };
+    let name = found
+        .one(&["--name", "-n"])?
+        .ok_or_else(|| "run download is modelled for one artifact named with --name".to_owned())?;
+    let directory = found
+        .one(&["--dir", "-D"])?
+        .ok_or_else(|| "run download is modelled with an explicit --dir".to_owned())?;
+    let id = id
+        .parse::<u64>()
+        .map_err(|_| format!("{id:?} is not a run identity"))?;
+    Ok((
+        Op::RunDownload {
+            id,
+            name,
+            directory: PathBuf::from(directory),
+        },
+        Some(repository),
+    ))
 }
 
 fn parse_api(arguments: &[String]) -> Result<(Op, Option<String>), String> {
@@ -447,6 +502,17 @@ fn parse_api(arguments: &[String]) -> Result<(Op, Option<String>), String> {
         },
         ("GET", ["git", "ref", "tags", tag], false) => Op::TagRef {
             tag: (*tag).to_owned(),
+        },
+        ("GET", ["actions", "workflows", file], false) => Op::Workflow {
+            file: (*file).to_owned(),
+        },
+        ("GET", ["actions", "runs", run], false) => Op::Run { id: id(run)? },
+        ("GET", ["actions", "runs", run, "attempts", attempt, "jobs"], false) => Op::Jobs {
+            id: id(run)?,
+            attempt: attempt
+                .parse::<u32>()
+                .map_err(|_| format!("{attempt:?} is not an attempt"))?,
+            slurp,
         },
         ("POST", ["releases"], false) => {
             let request = request()?;
@@ -869,7 +935,124 @@ fn apply(op: &Op, world: &mut World, changes: &mut Vec<String>) -> Result<Vec<u8
                 ))),
             }
         }
+        Op::Workflow { file } => {
+            let found = world
+                .state
+                .workflows
+                .iter()
+                .find(|workflow| workflow.path.rsplit('/').next() == Some(file.as_str()));
+            match found {
+                Some(workflow) => Ok(body(&json!({
+                    "id": workflow.id,
+                    "name": file,
+                    "path": workflow.path,
+                    "state": workflow.state,
+                }))),
+                None => Err(http(404, "Not Found")),
+            }
+        }
+        Op::Run { id } => match world.state.runs.iter().find(|run| run.id == *id) {
+            Some(run) => Ok(body(&json!({
+                "id": run.id,
+                "event": run.event,
+                "head_sha": run.head_sha,
+                "path": run.path,
+                "status": run.status,
+                "conclusion": run.conclusion,
+                "run_attempt": run.run_attempt,
+                "repository": {
+                    "id": world.state.repository_id,
+                    "full_name": world.state.repository,
+                },
+            }))),
+            None => Err(http(404, "Not Found")),
+        },
+        Op::Jobs { id, attempt, slurp } => {
+            match world
+                .state
+                .runs
+                .iter()
+                .find(|run| run.id == *id && run.run_attempt == *attempt)
+            {
+                Some(run) => {
+                    let jobs: Vec<Value> = run
+                        .jobs
+                        .iter()
+                        .map(|job| {
+                            json!({
+                                "run_id": run.id,
+                                "run_attempt": run.run_attempt,
+                                "name": job.name,
+                                "head_sha": run.head_sha,
+                                "status": job.status,
+                                "conclusion": job.conclusion,
+                            })
+                        })
+                        .collect();
+                    let page = json!({"total_count": jobs.len(), "jobs": jobs});
+                    Ok(if *slurp {
+                        body(&json!([page]))
+                    } else {
+                        body(&page)
+                    })
+                }
+                None => Err(http(404, "Not Found")),
+            }
+        }
+        Op::RunDownload {
+            id,
+            name,
+            directory,
+        } => {
+            let Some(run) = world.state.runs.iter().find(|run| run.id == *id) else {
+                return Err(refused(&format!("HTTP 404: Not Found (run {id})")));
+            };
+            let Some(artifact) = run.artifacts.iter().find(|artifact| artifact.name == *name)
+            else {
+                return Err(refused("no valid artifacts found to download"));
+            };
+            // An artifact the case cannot deliver is the case's error, not GitHub's
+            // answer: recorded as a refusal, so the suite fails the case.
+            download(artifact, directory)
+                .map(|()| Vec::new())
+                .map_err(|problem| {
+                    if let Some(scratch) = world.paths.directory.parent() {
+                        record_refusal(scratch, &format!("stand-in gh: {problem}"));
+                    }
+                    refused(&problem)
+                })
+        }
     }
+}
+
+/// Write the files of `artifact` into `directory`, as `gh run download` extracts one.
+fn download(artifact: &super::Artifact, directory: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(directory)
+        .map_err(|error| format!("cannot create {}: {error}", directory.display()))?;
+    if let Some(source) = &artifact.directory {
+        let entries = std::fs::read_dir(source)
+            .map_err(|error| format!("the artifact directory {source} cannot be read: {error}"))?;
+        for entry in entries {
+            let entry = entry.map_err(|error| error.to_string())?;
+            if !entry
+                .file_type()
+                .map_err(|error| error.to_string())?
+                .is_file()
+            {
+                return Err(format!(
+                    "the artifact directory {source} holds more than files: {:?}",
+                    entry.file_name()
+                ));
+            }
+            std::fs::copy(entry.path(), directory.join(entry.file_name()))
+                .map_err(|error| format!("cannot copy {}: {error}", entry.path().display()))?;
+        }
+    }
+    for (name, text) in &artifact.files {
+        std::fs::write(directory.join(name), text)
+            .map_err(|error| format!("cannot write {name}: {error}"))?;
+    }
+    Ok(())
 }
 
 /// The published, immutable release GitHub has signed a statement for.
@@ -1001,8 +1184,63 @@ mod tests {
             ],
             &["release", "verify", "v1", "--repo", "example/project"],
             &["run", "download", "1", "--name", "release-candidate"],
+            &[
+                "run",
+                "download",
+                "1",
+                "--repo",
+                "example/project",
+                "--pattern",
+                "*",
+            ],
+            &["run", "list", "--repo", "example/project"],
         ] {
             assert!(parse(&strings(arguments)).is_err(), "{arguments:?}");
+        }
+    }
+
+    #[test]
+    fn the_references_actions_calls_parse_to_their_operations() {
+        let cases: [(&[&str], &str); 4] = [
+            (
+                &[
+                    "api",
+                    "--hostname",
+                    "github.com",
+                    "--method",
+                    "GET",
+                    "repos/example/project/actions/workflows/release.yml",
+                ],
+                "workflow",
+            ),
+            (&["api", "repos/example/project/actions/runs/35"], "run"),
+            (
+                &[
+                    "api",
+                    "repos/example/project/actions/runs/35/attempts/1/jobs?per_page=100",
+                    "--paginate",
+                    "--slurp",
+                ],
+                "jobs",
+            ),
+            (
+                &[
+                    "run",
+                    "download",
+                    "35",
+                    "--repo",
+                    "example/project",
+                    "--name",
+                    "release-candidate",
+                    "--dir",
+                    "assets",
+                ],
+                "run-download",
+            ),
+        ];
+        for (arguments, operation) in cases {
+            let (op, _) = parse(&strings(arguments)).unwrap_or_else(|problem| panic!("{problem}"));
+            assert_eq!(op.name(), operation, "{arguments:?}");
         }
     }
 

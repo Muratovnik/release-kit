@@ -400,8 +400,30 @@ Rows follow with the cases of this surface; the Python tests it replaces are in
 
 ## CI candidates, cleanup and withdrawn release surfaces (`bundle`, `promote`, `draft`, `--ci-run`)
 
-Rows follow with the cases of this surface; the Python tests it replaces are in
+The Actions adapter with `publisher = "github-actions"` and `candidate_jobs`: a step's
+`GITHUB_*` variables stand for the run `release bundle` runs in, and `stand-in-gh`
+serves the workflow, the runs with their jobs and the `release-candidate` artifact, whose
+files are what a step before wrote. The Python tests these cases replace are in
 [PYTHON-TESTS.md](PYTHON-TESTS.md).
+
+| Behaviour | Status | Cases |
+| --- | --- | --- |
+| `release bundle` in the tagless `workflow_dispatch` run writes `relkit-candidate.json` from the run's identity; `prepare --ci-run` downloads the run's artifact, checks it and records the candidate without a tag; `plan` carries its fingerprint; `promote` in the tag's run checks the artifact against the tag annotation and writes `promoted.json`; `draft` checks the draft's assets and notes | port, simplified | `release-candidate-is-bundled-prepared-promoted-and-its-draft-checked` |
+| `release draft`: a draft whose assets differ from the promoted candidate refused | port, simplified | `release-draft-with-an-asset-the-candidate-lacks-is-refused` |
+| `prepare --ci-run`: a run at another commit, of another event or of another attempt than the manifest names, a failed required job, an artifact with an extra file or a wrong checksum file: refused, no tag | port, simplified | `release-prepare-refuses-a-run-of-another-commit-event-or-attempt`, `release-prepare-refuses-a-failed-job-an-extra-file-or-a-wrong-checksum` |
+| a failed candidate run: the attempt recorded as failed and kept; the same version prepared again from another run | port, simplified | `release-prepare-after-a-failed-candidate-run-keeps-every-attempt` |
+| an unclean repository refused before preparation: untracked paths named with the fix, a staged rename counted once by its new path | port | `release-prepare-names-untracked-files-and-the-fix`, `release-prepare-counts-a-staged-rename-once-by-its-new-path` |
+| `release run` with candidate jobs needs a candidate prepared for the plan's commit | port, simplified | `release-run-needs-a-candidate-prepared-at-this-commit` |
+| assets colliding with the manifest's name, case folded: refused | port, simplified | `release-bundle-refuses-an-asset-named-like-the-candidate-manifest` |
+| a failed preparation's workspace: removed when the check wrote nothing; what a check left kept, named and recorded; a file the tool did not create never swept (Actions and `github` publishers) | port | `release-prepare-a-failed-candidate-check-that-wrote-nothing-leaves-no-workspace`, `release-prepare-keeps-and-names-what-a-failed-candidate-check-left`, `release-prepare-never-sweeps-a-file-it-did-not-create`, `release-prepare-a-failed-local-check-that-wrote-nothing-leaves-no-workspace`, `release-prepare-keeps-and-names-what-a-failed-local-check-left` |
+| an audit engine that ran and failed: `release_error`, the lock released | port | `release-prepare-a-failed-audit-engine-releases-the-lock` |
+| `release status` reads a receipt of unconfirmed process cleanup, with no next action | port | `release-status-reads-a-receipt-of-unconfirmed-process-cleanup` |
+| unconfirmed process cleanup: lock, receipt and scratch retained, `release_cleanup_unconfirmed`, `resume` refused while the lock stays | not black-box | only an injected cleanup failure reaches it; the unit tests of `release/run.rs`, `release/actions.rs`, `release/local.rs` and `storage.rs` keep it |
+| `--prerelease` outside `release next` refused | port | `release-prerelease-flag-is-accepted-only-by-release-next` |
+| a version that is not SemVer refused before the plan is read | port | `release-a-malformed-version-is-refused` |
+| `release next`: publications of equal SemVer precedence (build metadata only) refused | port | `release-next-equal-precedence-publications-refuse` |
+| prerelease versions, `release next --prerelease`, RC boundaries and prerelease drafts | withdrawn | — |
+| the build of release-kit's own wheel and zipapp from committed inputs | withdrawn | — |
 
 ## Release-note drafts (`notes --draft`, `--from-tag`, `--write`)
 

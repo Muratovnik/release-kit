@@ -42,7 +42,25 @@
 # (cases of this surface follow)
 
 # CI candidates, cleanup and withdrawn release surfaces
-# (cases of this surface follow)
+"release-a-malformed-version-is-refused" = "the release coordinator's version argument (release plan, prepare)"
+"release-bundle-refuses-an-asset-named-like-the-candidate-manifest" = "the release coordinator's Actions adapter (release bundle)"
+"release-candidate-is-bundled-prepared-promoted-and-its-draft-checked" = "the release coordinator's Actions adapter (release bundle, prepare --ci-run, plan, promote, draft)"
+"release-draft-with-an-asset-the-candidate-lacks-is-refused" = "the release coordinator's Actions adapter (release bundle, prepare --ci-run, promote, draft)"
+"release-next-equal-precedence-publications-refuse" = "the release coordinator's next action (release next)"
+"release-prepare-a-failed-audit-engine-releases-the-lock" = "the release coordinator's Actions adapter (release prepare --ci-run)"
+"release-prepare-a-failed-candidate-check-that-wrote-nothing-leaves-no-workspace" = "the release coordinator's Actions adapter (release prepare --ci-run)"
+"release-prepare-a-failed-local-check-that-wrote-nothing-leaves-no-workspace" = "the release coordinator's prepare action with the github publisher (release prepare)"
+"release-prepare-after-a-failed-candidate-run-keeps-every-attempt" = "the release coordinator's Actions adapter (release prepare --ci-run)"
+"release-prepare-counts-a-staged-rename-once-by-its-new-path" = "the release coordinator's Actions adapter (release prepare --ci-run)"
+"release-prepare-keeps-and-names-what-a-failed-candidate-check-left" = "the release coordinator's Actions adapter (release prepare --ci-run)"
+"release-prepare-keeps-and-names-what-a-failed-local-check-left" = "the release coordinator's prepare action with the github publisher (release prepare)"
+"release-prepare-names-untracked-files-and-the-fix" = "the release coordinator's Actions adapter (release prepare --ci-run, bundle)"
+"release-prepare-never-sweeps-a-file-it-did-not-create" = "the release coordinator's Actions adapter (release prepare --ci-run)"
+"release-prepare-refuses-a-failed-job-an-extra-file-or-a-wrong-checksum" = "the release coordinator's Actions adapter (release prepare --ci-run)"
+"release-prepare-refuses-a-run-of-another-commit-event-or-attempt" = "the release coordinator's Actions adapter (release prepare --ci-run)"
+"release-prerelease-flag-is-accepted-only-by-release-next" = "the release coordinator's plan and prepare actions (release plan, prepare)"
+"release-run-needs-a-candidate-prepared-at-this-commit" = "the release coordinator's Actions adapter (release plan, run --publish, prepare --ci-run)"
+"release-status-reads-a-receipt-of-unconfirmed-process-cleanup" = "the release coordinator's status action (release status)"
 
 # Release-note drafts
 # (cases of this surface follow)

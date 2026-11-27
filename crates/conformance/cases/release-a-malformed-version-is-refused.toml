@@ -1,0 +1,51 @@
+description = """
+A release action takes a SemVer version, optionally prefixed with v, and refuses
+anything else before it reads the plan: a digit outside ASCII, a numeric identifier
+with a leading zero, an underscore in an identifier, an empty identifier in the build
+metadata."""
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[changelog]
+profile = "strict"
+first_version = "1.0.0"
+
+[release]
+version_file = "VERSION"
+version_pattern = "^(.+)$"
+assets = []
+checks = [["relkit-case-command", "expect-file", "VERSION"]]
+smoke = [["relkit-case-command", "expect-file", "VERSION"]]
+smoke_platforms = ["linux", "darwin", "win32"]
+"""
+"VERSION" = "1.2.3\n"
+
+[[steps]]
+args = ["release", "plan", "1.2.3\u0661", "--json"]
+[steps.expect]
+exit = 2
+json = """
+{"errors": [{"code": "release_error"}]}
+"""
+
+[[steps]]
+args = ["release", "plan", "v1.2.3-rc.01"]
+[steps.expect]
+exit = 2
+stderr = ["release version must be SemVer"]
+
+[[steps]]
+args = ["release", "plan", "1.2.3-rc_1"]
+[steps.expect]
+exit = 2
+stderr = ["release version must be SemVer"]
+
+[[steps]]
+args = ["release", "prepare", "1.2.3+meta..1"]
+[steps.expect]
+exit = 2
+stderr = ["release version must be SemVer"]
+files_absent = [".git/relkit/release.lock"]
