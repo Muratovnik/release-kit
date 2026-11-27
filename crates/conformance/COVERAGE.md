@@ -127,7 +127,7 @@ case that exercises a real engine sets only the other engine's stand-in.
 | `external-content` | port | `audit-exclusions-never-suppress-external-lfs-content`, `audit-unsupported-compressed-file-is-external-content` |
 | `external-repository` | port | `audit-gitlink-is-an-unaudited-external-repository` |
 | `archive-path` | port | `audit-archive-entries-cannot-escape-the-artifact`, `audit-archive-symlinks` |
-| `archive-limit` | port | `audit-unreadable-archive-is-archive-limit`, `audit-archive-nested-deeper-than-the-limit`; a member that cannot be read: `audit-archive-with-a-corrupt-member-is-archive-limit` ([D9](DIFFERENCES.md#d9)); the member and size budgets: Rust unit tests held to the reference's table (`crates/relkit/tests/python/archives.json`) |
+| `archive-limit` | port | `audit-unreadable-archive-is-archive-limit`, `audit-archive-nested-deeper-than-the-limit`; a member that cannot be read: `audit-archive-with-a-corrupt-member-is-archive-limit` ([D9](DIFFERENCES.md#d9)); a central directory said to start before the file: `audit-archive-whose-directory-starts-before-it-is-archive-limit` ([D11](DIFFERENCES.md#d11)); the member and size budgets: Rust unit tests held to the reference's table (`crates/relkit/tests/python/archives.json`) |
 | archive contents (`private-value` in an entry, nested, by content) | port | `audit-private-values-inside-archives`, `audit-archive-nested-deeper-than-the-limit`; under an excluded path, by the owner's rules: `audit-excluded-archive-is-judged-by-the-owners-rules` |
 | `hosted-ci` | port | `audit-hosted-ci-public-only`; the workflow reading: Rust unit tests held to the reference's table (`crates/relkit/tests/python/hosted_ci.json`) |
 | overlay kinds | withdrawn | — |

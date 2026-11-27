@@ -1342,6 +1342,21 @@ def archive_fixtures() -> list[tuple[str, bytes, int]]:
     lzma_body = compressed(zipfile.ZIP_LZMA, secret)
     zstd_body = compressed(zipfile.ZIP_ZSTANDARD, secret)
     deep = build([entry("deep.txt", secret)])
+    # An end record that says its central directory starts before the payload does.
+    before = struct.pack("<4s4H2LH", b"PK\x05\x06", 0, 0, 1, 1, 100, 0, 0)
+    zip64 = build([entry("a.txt", secret, zip64=True)], zip64=True)
+    locator = len(zip64) - 22 - 20
+
+    def zip64_locator(at: int, packed: bytes) -> bytes:
+        """The ZIP64 archive with one field of its end locator replaced."""
+        return zip64[: locator + at] + packed + zip64[locator + at + len(packed) :]
+
+    corrupt_locators = [
+        zip64_locator(4, struct.pack("<L", 1)),  # the record is on another disk
+        zip64_locator(16, struct.pack("<L", 2)),  # the archive spans two disks
+        zip64_locator(8, struct.pack("<Q", 1 << 40)),  # the record is after the locator
+        zip64_locator(8, struct.pack("<Q", 0)),  # the record is not where it says
+    ]
     return [
         ("artifact.zip", build([entry("a.txt", secret)]), 1),
         ("artifact.zip", build([entry("a.txt", secret, method=zipfile.ZIP_STORED)]), 1),
@@ -1485,6 +1500,10 @@ def archive_fixtures() -> list[tuple[str, bytes, int]]:
             build([entry("a.txt", secret, method=zipfile.ZIP_ZSTANDARD, body=zstd_body[:-3])]),
             1,
         ),
+        ("report.bin", before, 1),
+        ("report.zip", before, 1),
+        *(("large.zip", payload, 1) for payload in corrupt_locators),
+        *(("report.bin", payload, 1) for payload in corrupt_locators),
     ]
 
 

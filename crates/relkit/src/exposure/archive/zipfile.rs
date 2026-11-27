@@ -84,6 +84,14 @@ struct End {
 
 /// `zipfile.is_zipfile`: an end record whose central directory starts where it says,
 /// with a directory entry's signature, or an empty archive.
+///
+/// An end record that places the directory before the payload's first byte makes the
+/// 3.15 `is_zipfile` raise instead of answering (`ValueError`, a negative seek), and the
+/// reference's audit stops; the 3.13 one answers yes. Such a payload is taken for an
+/// archive here: its members cannot be listed, so it is reported as an archive that
+/// cannot be read, and a file not named as an archive cannot pass by it
+/// (`crates/conformance/DIFFERENCES.md`). A ZIP64 locator that is corrupt or names
+/// another disk makes `is_zipfile` answer no, as here.
 pub fn is_zipfile(payload: &[u8]) -> bool {
     let Ok(Some(end)) = end_record(payload) else {
         return false;
@@ -96,6 +104,9 @@ pub fn is_zipfile(payload: &[u8]) -> bool {
     }
     // `_handle_prepended_data`: the directory sits `size` bytes before the end record.
     let start = end.location - i128::from(end.size);
+    if start < 0 {
+        return true;
+    }
     end.size >= DIRECTORY_SIZE as u64
         && at(payload, start, DIRECTORY_SIZE).is_some_and(|data| {
             data.len() == DIRECTORY_SIZE && data.starts_with(DIRECTORY_SIGNATURE)

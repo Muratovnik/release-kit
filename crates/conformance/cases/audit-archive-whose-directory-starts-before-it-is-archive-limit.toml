@@ -1,0 +1,44 @@
+description = """
+An end record that places its central directory before the file's first byte makes the
+file an archive that cannot be read: an archive-limit finding, whatever the file is
+named, and the audit goes on. A file not named as an archive cannot pass by it."""
+
+[[fixture.commits]]
+message = "chore: add damaged artifacts"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+[fixture.commits.hex]
+"report.bin" = "504b0506000000000100010064000000000000000000"
+"report.zip" = "504b0506000000000100010064000000000000000000"
+
+[run]
+args = ["audit", "--json"]
+
+[run.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+stderr = [
+  "report.bin: archive-limit (archive could not be inspected safely)",
+  "report.zip: archive-limit (archive could not be inspected safely)",
+]
+json = """
+{
+  "data": {
+    "exposure": {
+      "new": [
+        "<any order>",
+        {"path": "report.bin", "kind": "archive-limit", "detail": "archive could not be inspected safely"},
+        {"path": "report.zip", "kind": "archive-limit", "detail": "archive could not be inspected safely"}
+      ]
+    }
+  }
+}
+"""

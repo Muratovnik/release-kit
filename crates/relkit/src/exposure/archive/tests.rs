@@ -311,12 +311,21 @@ fn answers_as_python_3_15_is_zipfile() {
 }
 
 #[test]
-fn a_directory_that_would_start_before_the_payload_is_not_a_zip() {
-    // An end record that claims a central directory larger than what precedes it.
-    let mut end = b"PK\x05\x06".to_vec();
-    end.extend_from_slice(&[0, 0, 0, 0, 1, 0, 1, 0]);
-    end.extend_from_slice(&100u32.to_le_bytes());
-    end.extend_from_slice(&0u32.to_le_bytes());
-    end.extend_from_slice(&[0, 0]);
-    assert!(!is_zipfile(&end));
+fn a_directory_that_would_start_before_the_payload_is_an_archive_that_cannot_be_read() {
+    // An end record that claims a central directory larger than what precedes it, so
+    // the reference's `is_zipfile` raises (the table holds its verdict). However short
+    // the directory it claims, the payload is no file to pass.
+    for size in [100u32, 1] {
+        let mut end = b"PK\x05\x06".to_vec();
+        end.extend_from_slice(&[0, 0, 0, 0, 1, 0, 1, 0]);
+        end.extend_from_slice(&size.to_le_bytes());
+        end.extend_from_slice(&0u32.to_le_bytes());
+        end.extend_from_slice(&[0, 0]);
+        assert!(is_zipfile(&end), "directory of {size} bytes");
+        assert_eq!(
+            zipfile::members(&end),
+            Err(zipfile::Unreadable),
+            "directory of {size} bytes"
+        );
+    }
 }

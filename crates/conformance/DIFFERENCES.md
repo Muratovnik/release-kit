@@ -187,3 +187,25 @@ cannot send a console event, so no case pins this; the acceptance run that compa
 implementations under each event on Windows and Linux is the evidence.
 
 Made under the maintainer's direction of 2026-11-26 to improve the tool for its purpose.
+
+## <a id="d11"></a>D11. An archive whose central directory starts before it
+
+**What differs.** A file whose end of central directory record places the directory
+before the file's first byte is an `archive-limit` finding (`archive could not be
+inspected safely`) in the Rust implementation, whatever the file is named, and the audit
+goes on (`audit-archive-whose-directory-starts-before-it-is-archive-limit`). The
+reference's verdict depends on its interpreter's `zipfile`: under Python 3.13
+`is_zipfile` answers yes, the archive cannot be opened, and the reference reports the
+same finding, which the case holds. Under Python 3.15, whose `zipfile` the Rust
+implementation's ZIP reading is otherwise held to (`tools/python_tables.py`),
+`is_zipfile` raises `ValueError` from a negative seek instead of answering, and the
+reference's audit stops: it exits 2 with `internal_error` under `--json` and 1 with a
+traceback otherwise. The table of archives records that `ValueError`.
+
+**Why.** Answering that such a file is not an archive, as `is_zipfile` would without the
+seek, would let a file that is not named as one pass, where the reference refuses it
+under either interpreter. Reporting it as an archive that cannot be read keeps it from
+passing and keeps one damaged file from hiding the rest of a tree's findings, as for a
+member that cannot be read ([D9](#d9)).
+
+Made under the maintainer's direction of 2026-11-26 to improve the tool for its purpose.
