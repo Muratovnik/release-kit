@@ -15,6 +15,7 @@ use serde_json::{Map, Value};
 
 use crate::engines;
 use crate::output::{Report, VERSION, dumps};
+use crate::owner;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -243,7 +244,16 @@ fn version(json: bool) -> u8 {
 
 fn run_audit(audit: &Audit, json: bool) -> u8 {
     let mut report = Report::default();
-    let (code, message) = refusal(audit);
+    let (code, message) = if worktree_scope(audit) {
+        report.data.insert("scope".into(), "worktree".into());
+        // Both policies load before anything is judged: an invalid one refuses the audit.
+        match owner::load_policy(&audit.root, audit.owner) {
+            Err(error) => ("configuration_error", error.to_string()),
+            Ok(_policy) => refusal(audit),
+        }
+    } else {
+        refusal(audit)
+    };
     let _ = writeln!(std::io::stderr(), "relkit audit: {message}");
     report.error(code, message);
     let exit_code = 2;
@@ -252,6 +262,14 @@ fn run_audit(audit: &Audit, json: bool) -> u8 {
         print_envelope(report.envelope(&["audit"], Some(&root.to_string_lossy()), exit_code));
     }
     exit_code
+}
+
+/// Whether these arguments ask for the audit of the worktree, which reads relkit.toml
+/// from the worktree; the other scopes read their policy their own way.
+fn worktree_scope(audit: &Audit) -> bool {
+    !(audit.require_overlay || audit.staged || audit.commit || audit.push || audit.history)
+        && audit.message.is_empty()
+        && audit.remote.is_empty()
 }
 
 /// Why this implementation does not run the audit these arguments ask for: the error

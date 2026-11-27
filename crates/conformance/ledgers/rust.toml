@@ -6,20 +6,6 @@
 
 [pending]
 
-# Loading the repository and owner policies
-"audit-configured-missing-policy-refuses" = "loading the repository and owner policies"
-"audit-duplicate-local-setting-refuses" = "loading the repository and owner policies"
-"audit-owner-without-policy-refuses" = "loading the repository and owner policies"
-"audit-invalid-owner-pattern-is-refused" = "loading the repository and owner policies"
-"audit-provider-cannot-be-an-owner-workflow" = "loading the repository and owner policies"
-"audit-missing-repository-policy-refuses" = "loading the repository and owner policies"
-"audit-invalid-release-settings-refuse" = "loading the repository and owner policies"
-"audit-invalid-changelog-settings-refuse" = "loading the repository and owner policies"
-"audit-unknown-exposure-key-refuses" = "loading the repository and owner policies"
-"audit-withdrawn-policy-key-refuses" = "loading the repository and owner policies"
-"audit-owner-pattern-with-look-around-is-refused" = "loading the repository and owner policies"
-"audit-owner-pattern-with-ascii-flag-is-refused" = "loading the repository and owner policies"
-
 # The worktree audit's run: engines, stages and timing
 "audit-worktree-clean" = "the worktree audit's run: engines, stages and timing"
 "audit-summary-and-stage-lines-without-json" = "the worktree audit's run: engines, stages and timing"
