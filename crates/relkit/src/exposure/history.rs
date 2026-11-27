@@ -19,7 +19,7 @@ use rayon::prelude::*;
 
 use super::payload::{self, Checks, Details};
 use super::published::{Published, PublishedFindings};
-use super::push::{PushScope, is_object_id};
+use super::push::{PushScope, is_object_id, object_types};
 use super::scan::ExposureScan;
 use super::{EXTERNAL_REPOSITORY, OWNER_PRIVACY_KINDS};
 use crate::audit::{HistoryOutcome, HistoryScan};
@@ -580,41 +580,54 @@ impl<'p> History<'p> {
         }
         let options = self.message_options(self.policy.config.exposure.forbid_ai_attribution);
         let mut seen: HashSet<String> = HashSet::new();
-        while let Some(object) = tags.pop() {
-            if !seen.insert(object.clone()) {
-                continue;
-            }
-            let read = git::run(root, &["cat-file", "tag", &object], None, cancel)?;
-            if !read.success() {
-                failures.push(read.message(&format!(
-                    "Git annotated tag {} could not be read",
-                    short(&object)
-                )));
-                continue;
-            }
-            let tag = decode_text(&read.stdout);
-            for kind in rules::kinds_in_text(&tag, &options) {
-                if MESSAGE_KINDS.contains(&kind.as_str()) {
-                    failures.push(format!("history tag {}: {kind}", short(&object)));
+        // A tag may name another tag: each round reads the tags found so far with one Git
+        // process, and types their targets with one more.
+        while !tags.is_empty() {
+            let round: Vec<String> = std::mem::take(&mut tags)
+                .into_iter()
+                .filter(|object| seen.insert(object.clone()))
+                .collect();
+            let mut targets: Vec<String> = Vec::new();
+            for (object, read) in round.iter().zip(read_tags(root, &round, cancel)?) {
+                let tag = match read {
+                    Ok(content) => decode_text(&content),
+                    Err(message) => {
+                        failures.push(message);
+                        continue;
+                    }
+                };
+                for kind in rules::kinds_in_text(&tag, &options) {
+                    if MESSAGE_KINDS.contains(&kind.as_str()) {
+                        failures.push(format!("history tag {}: {kind}", short(object)));
+                    }
                 }
+                let target = tag.split('\n').find_map(|line| {
+                    line.strip_prefix("object ").filter(|target| {
+                        !target.is_empty()
+                            && target
+                                .bytes()
+                                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+                    })
+                });
+                targets.extend(target.map(str::to_owned));
             }
-            let target = tag.split('\n').find_map(|line| {
-                line.strip_prefix("object ").filter(|target| {
-                    !target.is_empty()
-                        && target
-                            .bytes()
-                            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-                })
-            });
-            if let Some(target) = target {
-                let kind = git::run(root, &["cat-file", "-t", target], None, cancel)?;
-                if !kind.success() {
-                    failures.push(kind.message(&format!(
-                        "Git annotated tag target {} could not be read",
-                        short(target)
-                    )));
-                } else if strip(&text(&kind.stdout)) == "tag" {
-                    tags.push(target.to_owned());
+            let kinds = object_types(root, &targets, "Git annotated tag inventory failed", cancel)?;
+            for (target, kind) in targets.into_iter().zip(kinds) {
+                match kind.as_str() {
+                    "tag" => tags.push(target),
+                    // Git's own words for a target it cannot read, as `cat-file -t` gives them.
+                    "missing" => {
+                        let kind = git::run(root, &["cat-file", "-t", &target], None, cancel)?;
+                        if !kind.success() {
+                            failures.push(kind.message(&format!(
+                                "Git annotated tag target {} could not be read",
+                                short(&target)
+                            )));
+                        } else if strip(&text(&kind.stdout)) == "tag" {
+                            tags.push(target);
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
@@ -1020,6 +1033,75 @@ impl<'p> History<'p> {
         }
         failures
     }
+}
+
+/// The content of each annotated tag in `objects`, in order, read with one Git process
+/// for each batch of them; a tag Git cannot read as one gets Git's own words for it, as
+/// `cat-file tag` gives them.
+fn read_tags(
+    root: &Path,
+    objects: &[String],
+    cancel: &Cancel,
+) -> Result<Vec<Result<Vec<u8>, String>>, Fault> {
+    let mut answer = Vec::with_capacity(objects.len());
+    for batch in objects.chunks(git::BATCH_OBJECTS) {
+        let mut input = batch.join("\n").into_bytes();
+        input.push(b'\n');
+        let output = git::run(root, &["cat-file", "--batch"], Some(input), cancel)?;
+        if !output.success() {
+            return Err(Fault::Failed(
+                output.message("Git annotated tag reader failed"),
+            ));
+        }
+        let stdout = &output.stdout;
+        let mut offset = 0;
+        for object in batch {
+            let line_end = stdout[offset..]
+                .iter()
+                .position(|byte| *byte == b'\n')
+                .map(|position| offset + position)
+                .ok_or_else(|| {
+                    Fault::failed("Git annotated tag reader returned a truncated header")
+                })?;
+            let header = String::from_utf8_lossy(&stdout[offset..line_end]).into_owned();
+            offset = line_end + 1;
+            let fields: Vec<&str> = header.split(' ').collect();
+            let size = match fields.as_slice() {
+                [_, "tag", size] => size.parse::<usize>().ok(),
+                _ => None,
+            };
+            match size {
+                Some(size) if offset + size < stdout.len() => {
+                    answer.push(Ok(stdout[offset..offset + size].to_vec()));
+                    offset += size + 1;
+                }
+                Some(_) => {
+                    return Err(Fault::failed(
+                        "Git annotated tag reader returned a truncated tag",
+                    ));
+                }
+                None => {
+                    // A missing object answers with its header alone; any other object
+                    // also comes with its content, which is skipped.
+                    if let [_, _, size] = fields.as_slice()
+                        && let Ok(size) = size.parse::<usize>()
+                    {
+                        offset += size + 1;
+                    }
+                    let read = git::run(root, &["cat-file", "tag", object], None, cancel)?;
+                    answer.push(if read.success() {
+                        Ok(read.stdout)
+                    } else {
+                        Err(read.message(&format!(
+                            "Git annotated tag {} could not be read",
+                            short(object)
+                        )))
+                    });
+                }
+            }
+        }
+    }
+    Ok(answer)
 }
 
 /// The size of each requested blob, in Git's order, checked to describe each requested

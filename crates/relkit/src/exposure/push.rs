@@ -118,8 +118,20 @@ impl PushScope {
     }
 }
 
-/// The type Git reports for each name, or `missing`, in order.
-fn object_types(root: &Path, names: &[String], cancel: &Cancel) -> Result<Vec<String>, Fault> {
+/// Why the pushed objects could not be typed.
+const INVENTORY: &str = "Git pushed object inventory failed";
+
+/// The type Git reports for each name, or `missing`, in order; `failure` says what
+/// failed when Git cannot answer at all.
+pub(super) fn object_types(
+    root: &Path,
+    names: &[String],
+    failure: &str,
+    cancel: &Cancel,
+) -> Result<Vec<String>, Fault> {
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
     let stdin: String = names.iter().map(|name| format!("{name}\n")).collect();
     let output = git::run(
         root,
@@ -128,9 +140,7 @@ fn object_types(root: &Path, names: &[String], cancel: &Cancel) -> Result<Vec<St
         cancel,
     )?;
     if !output.success() {
-        return Err(Fault::Failed(
-            output.message("Git pushed object inventory failed"),
-        ));
+        return Err(Fault::Failed(output.message(failure)));
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
     let kinds: Vec<String> = splitlines(&stdout)
@@ -177,9 +187,9 @@ pub fn push_scope(
     let mut local: Vec<String> = live.iter().map(|update| update.local_sha.clone()).collect();
     local.sort();
     local.dedup();
-    let direct = object_types(root, &local, cancel)?;
+    let direct = object_types(root, &local, INVENTORY, cancel)?;
     let peeled_names: Vec<String> = local.iter().map(|name| format!("{name}^{{}}")).collect();
-    let peeled = object_types(root, &peeled_names, cancel)?;
+    let peeled = object_types(root, &peeled_names, INVENTORY, cancel)?;
     if direct.iter().chain(&peeled).any(|kind| kind == "missing") {
         return Err(Fault::failed(
             "a pushed object is not available in this repository",
@@ -205,7 +215,7 @@ pub fn push_scope(
             .iter()
             .map(|name| format!("{name}^{{commit}}"))
             .collect();
-        object_types(root, &names, cancel)?
+        object_types(root, &names, INVENTORY, cancel)?
     };
     let mut negatives: Vec<String> = remote_ids
         .iter()
