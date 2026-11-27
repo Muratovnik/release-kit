@@ -124,6 +124,9 @@ set, run the suite alone, or the cases whose names contain a word, with:
 cargo test -p conformance --test cases -- push
 ```
 
+A focused rerun can run the already-built case executable (the path `cargo test` prints
+after `Running tests\cases.rs`) directly with the same filters, one or several.
+
 The cases describe the contract, not one implementation. What an implementation does
 not meet is listed in its ledger in `crates/conformance/ledgers/`, which
 `RELKIT_CONFORMANCE_LEDGER` selects by name: `rust.toml` lists under `[pending]` the
