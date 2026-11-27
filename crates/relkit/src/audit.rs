@@ -106,6 +106,8 @@ pub struct Worktree<'a> {
     pub betterleaks_config: &'a str,
     /// Whether an owner policy applies, which the passing line names.
     pub owner_policy: bool,
+    /// Whether the findings the baseline accepts fail too (`--strict`).
+    pub strict: bool,
     /// Where the engines come from.
     pub engines: &'a Provisioning,
     pub console: Console,
@@ -213,6 +215,9 @@ fn run_logged(
     };
     report.data.insert("exposure".into(), policy.exposure);
     let mut failures = policy.failures;
+    if audit.strict {
+        failures.extend(policy.baselined.iter().cloned());
+    }
     if !policy.baselined.is_empty() {
         audit.console.say(&format!(
             "relkit audit: {} baselined finding(s) remain",
@@ -408,11 +413,16 @@ mod tests {
     }
 
     fn audit(fixture: &Fixture, scan: &dyn PolicyScan) -> (Verdict, Report) {
+        audit_with(fixture, scan, false)
+    }
+
+    fn audit_with(fixture: &Fixture, scan: &dyn PolicyScan, strict: bool) -> (Verdict, Report) {
         let cancel = Cancel::new();
         let worktree = Worktree {
             root: &fixture.root,
             betterleaks_config: ".betterleaks.toml",
             owner_policy: false,
+            strict,
             engines: &fixture.engines,
             console: Console { json: true },
             cancel: &cancel,
@@ -512,6 +522,23 @@ mod tests {
         );
         // The engine's temporary directory stays as its diagnostic.
         assert_eq!(temporary_entries(&fixture.root), 1);
+    }
+
+    #[test]
+    fn strict_fails_on_the_findings_the_baseline_accepts() {
+        let fixture = fixture(0, 0);
+        let found = PolicyOutcome {
+            baselined: vec!["config.toml: home-directory".into()],
+            ..PolicyOutcome::nothing_found()
+        };
+        let (verdict, report) = audit(&fixture, &Found(Ok(found.clone())));
+        assert_eq!(verdict, Verdict::Exit(0), "{:?}", errors(&report));
+        let (verdict, report) = audit_with(&fixture, &Found(Ok(found)), true);
+        assert_eq!(verdict, Verdict::Exit(1));
+        assert_eq!(
+            errors(&report),
+            ["check_failed: config.toml: home-directory"]
+        );
     }
 
     #[test]

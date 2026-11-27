@@ -285,6 +285,7 @@ fn judge(audit: &Audit, json: bool, report: &mut Report) -> Result<u8, (&'static
         root: &policy.config.root,
         betterleaks_config: &policy.config.exposure.betterleaks_config,
         owner_policy: policy.owner.is_some(),
+        strict: audit.strict,
         engines: &Provisioning::from_env(!audit.no_download),
         console: Console { json },
         cancel: process::interrupts(),
@@ -375,7 +376,6 @@ fn refusal(audit: &Audit) -> Option<(&'static str, String)> {
         (audit.history, "--history", "the history audit"),
         (audit.owner, "--owner", "the owner audit"),
         (audit.sandbox, "--sandbox", "the owner audit"),
-        (audit.strict, "--strict", "the baseline check"),
     ];
     let (_, flag, mode) = modes.iter().find(|(given, _, _)| *given)?;
     Some((
@@ -525,6 +525,7 @@ mod tests {
         // The worktree audit runs, and --no-download only governs provisioning.
         assert_eq!(refusal(&audit(&[])), None);
         assert_eq!(refusal(&audit(&["--no-download"])), None);
+        assert_eq!(refusal(&audit(&["--strict"])), None);
     }
 
     #[test]

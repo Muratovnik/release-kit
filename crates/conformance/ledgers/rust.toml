@@ -6,24 +6,6 @@
 
 [pending]
 
-# The baseline, exclusions and file content checks
-"audit-declared-private-paths-keep-structural-exceptions" = "the baseline, exclusions and file content checks"
-"audit-excluded-path-is-not-scanned" = "the baseline, exclusions and file content checks"
-"audit-recorded-finding-passes-and-is-reported" = "the baseline, exclusions and file content checks"
-"audit-second-kind-in-a-recorded-file-still-fails" = "the baseline, exclusions and file content checks"
-"audit-record-that-no-longer-matches-fails" = "the baseline, exclusions and file content checks"
-"audit-strict-fails-on-a-remaining-baseline" = "the baseline, exclusions and file content checks"
-"audit-required-ignores" = "the baseline, exclusions and file content checks"
-"audit-png-metadata" = "the baseline, exclusions and file content checks"
-"audit-provenance" = "the baseline, exclusions and file content checks"
-"audit-gitlink-is-an-unaudited-external-repository" = "the baseline, exclusions and file content checks"
-"audit-exclusions-never-suppress-external-lfs-content" = "the baseline, exclusions and file content checks"
-"audit-unsupported-compressed-file-is-external-content" = "the baseline, exclusions and file content checks"
-"audit-skip-worktree-path-is-judged-by-its-indexed-bytes" = "the baseline, exclusions and file content checks"
-"audit-recorded-private-value-with-owner-values-goes-stale" = "the baseline, exclusions and file content checks"
-"audit-configured-owner-pattern-in-file-content" = "the baseline, exclusions and file content checks"
-"audit-owner-policy-files-cannot-be-excluded-or-baselined" = "the baseline, exclusions and file content checks"
-
 # Archives and the hosted CI check
 "audit-archive-entries-cannot-escape-the-artifact" = "archives and the hosted CI check"
 "audit-archive-symlinks" = "archives and the hosted CI check"

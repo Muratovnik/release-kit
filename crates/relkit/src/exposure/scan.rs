@@ -1,13 +1,18 @@
 //! The policy scan of the worktree (`audit.scan`): every inventoried file judged by the
 //! path and content rules, the files in parallel and the report in inventory order.
 //!
-//! The files are judged on the rayon pool, the largest first, so the longest one does
-//! not start last. Each file is read and decoded once, and a budget of bytes bounds how
-//! much file content the workers hold at once. Each result goes into the slot of its
-//! path, so nothing in the report depends on scheduling: the report is built by one
-//! sequential pass over the slots, in the order of the inventory.
+//! A path `exclude` names meets only the owner's checks. A skip-worktree path is judged
+//! by its indexed bytes, read before the worktree's files with one Git process per
+//! bounded piece; a submodule is reported without being read.
+//!
+//! The worktree's files are judged on the rayon pool, the largest first, so the longest
+//! one does not start last. Each file is read and decoded once, and a budget of bytes
+//! bounds how much file content the workers hold at once. Each result goes into the slot
+//! of its path, so nothing in the report depends on scheduling: the report is built by
+//! one sequential pass over the slots, in the order of the inventory, and the baseline
+//! is applied in that pass.
 
-use std::collections::BTreeMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -16,9 +21,13 @@ use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
 use rayon::prelude::*;
 use serde_json::{Value, json};
 
+use super::baseline::Ledger;
+use super::declarations::{self, Declarations};
+use super::index::{self, IndexPayloads};
+use super::payload::{self, Checks, Details};
+use super::{EXTERNAL_REPOSITORY, OWNER_PRIVACY_KINDS};
 use crate::audit::{PolicyOutcome, PolicyScan};
 use crate::config::Exposure;
-use crate::exposure::payload;
 use crate::fault::Fault;
 use crate::inventory::{GitPath, Inventory};
 use crate::owner::{OwnerRules, Policy};
@@ -105,6 +114,28 @@ impl Report {
     }
 }
 
+/// Where the scan reads one listed path from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Source {
+    /// The worktree: a file's content, or the target a symbolic link records.
+    Worktree,
+    /// The index: a skip-worktree path, published from the index whatever the worktree
+    /// holds. `symlink` is whether the index records a symbolic link.
+    Index { symlink: bool },
+    /// A submodule: another repository's commit, which this audit does not read.
+    Gitlink,
+}
+
+/// How the scan judges one listed path.
+struct Plan<'i> {
+    relative: &'i GitPath,
+    /// The path as the report names it.
+    path: String,
+    source: Source,
+    /// Whether `exclude` names it: then only the owner's checks apply.
+    excluded: bool,
+}
+
 /// What the scan established about one listed path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Judged {
@@ -113,12 +144,21 @@ struct Judged {
     found: Vec<(String, String)>,
     /// Whether the payload could not be read; the kinds of the path alone still count.
     unreadable: bool,
+    excluded: bool,
+    /// Whether its private-path finding is one no baseline accepts: the path has the
+    /// name of an owner-policy file.
+    owner_policy_file: bool,
 }
+
+/// The payload a path is judged by: its bytes and whether they are a symbolic link's
+/// target, or `Err` when they could not be read.
+type Read<'a> = Result<(&'a [u8], bool), ()>;
 
 /// The repository policy and the owner's rules over the worktree.
 pub struct ExposureScan<'p> {
     exposure: &'p Exposure,
     owner: &'p OwnerRules,
+    declarations: Declarations,
     patterns: Vec<PrivatePattern>,
     providers: Vec<(String, Vec<String>)>,
     budget: u64,
@@ -130,6 +170,7 @@ impl<'p> ExposureScan<'p> {
         ExposureScan {
             exposure,
             owner: &policy.rules,
+            declarations: Declarations::new(exposure),
             patterns: policy
                 .rules
                 .patterns
@@ -161,6 +202,15 @@ impl<'p> ExposureScan<'p> {
         }
     }
 
+    /// The path rules an excluded path still meets: the owner's alone.
+    fn owner_path_options(&self) -> PathOptions<'_> {
+        PathOptions {
+            names: &self.owner.private_values,
+            owner_workflows: &self.owner.owner_workflows,
+            ..PathOptions::default()
+        }
+    }
+
     fn text_options<'a>(&'a self, relative_path: &'a str) -> TextOptions<'a> {
         TextOptions {
             relative_path,
@@ -175,54 +225,201 @@ impl<'p> ExposureScan<'p> {
         }
     }
 
-    /// Judge one listed path by its name and its payload.
-    fn judge(&self, root: &Path, relative: &GitPath) -> Judged {
-        // A path that is not UTF-8 is judged and reported with each undecodable byte
-        // replaced.
-        let path = relative.lossy().into_owned();
-        let mut found: BTreeMap<String, String> = rules::kinds_in_path(&path, &self.path_options())
-            .into_iter()
-            .map(|kind| (kind.to_owned(), String::new()))
-            .collect();
-        let mut unreadable = false;
-        match payload::read(root, relative) {
-            Ok(payload) => {
-                if payload.symlink && symlink_target_escapes(&path, &payload.bytes) {
-                    found
-                        .entry(rules::ESCAPES_REPOSITORY.to_owned())
-                        .or_default();
-                }
-                let content = payload::content_findings(&payload.bytes, &self.text_options(&path));
-                for (kind, detail) in content.iter() {
-                    found.insert(kind.to_owned(), detail.to_owned());
-                }
-            }
-            Err(_) => unreadable = true,
-        }
-        Judged {
-            path,
-            found: found.into_iter().collect(),
-            unreadable,
+    /// The text rules an excluded path's content still meets: the owner's alone.
+    fn owner_text_options<'a>(&'a self, relative_path: &'a str) -> TextOptions<'a> {
+        TextOptions {
+            relative_path,
+            names: &self.owner.private_values,
+            owner_workflows: &self.owner.owner_workflows,
+            private_patterns: &self.patterns,
+            ..TextOptions::default()
         }
     }
 
-    /// Judge every path present in the worktree, each into its own slot.
-    fn judge_all(
+    /// Where each path present in the worktree is read from, and whether it is
+    /// excluded.
+    fn plans<'i>(&self, root: &Path, inventory: &'i Inventory) -> Vec<Plan<'i>> {
+        let modes = inventory.modes();
+        let tracked: HashSet<&GitPath> = inventory.index.iter().map(|entry| &entry.path).collect();
+        inventory
+            .worktree
+            .iter()
+            .map(|relative| {
+                // A path that is not UTF-8 is judged and reported with each undecodable
+                // byte replaced.
+                let path = relative.lossy().into_owned();
+                let mode = modes.get(relative).copied();
+                let from_index = inventory.skipped.contains(relative);
+                let gitlink = mode == Some("160000")
+                    && (from_index
+                        || std::fs::metadata(relative.under(root))
+                            .is_ok_and(|entry| entry.is_dir()));
+                let source = if gitlink {
+                    Source::Gitlink
+                } else if from_index && tracked.contains(relative) {
+                    Source::Index {
+                        symlink: mode == Some("120000"),
+                    }
+                } else {
+                    Source::Worktree
+                };
+                let excluded = self.declarations.excluded(&path);
+                Plan {
+                    relative,
+                    path,
+                    source,
+                    excluded,
+                }
+            })
+            .collect()
+    }
+
+    /// Judge one listed path by its name and by `read`, its payload; a submodule is
+    /// judged without one.
+    fn judge(&self, plan: &Plan, read: Read) -> Judged {
+        let path = &plan.path;
+        let gitlink = plan.source == Source::Gitlink;
+        let mut found = Details::new();
+        let mut unreadable = false;
+        if plan.excluded {
+            for kind in rules::kinds_in_path(path, &self.owner_path_options()) {
+                if OWNER_PRIVACY_KINDS.contains(&kind) {
+                    found.entry(kind.to_owned()).or_default();
+                }
+            }
+            if rules::is_owner_policy_path(path) {
+                found.entry(rules::PRIVATE_PATH.to_owned()).or_default();
+            }
+            if gitlink {
+                found.insert(EXTERNAL_REPOSITORY.into(), SUBMODULE_DETAIL.into());
+            } else {
+                match read {
+                    Ok((bytes, _)) => {
+                        found.extend(payload::owner_details(bytes, self.owner_text_options(path)));
+                    }
+                    Err(()) => unreadable = true,
+                }
+            }
+        } else {
+            for kind in rules::kinds_in_path(path, &self.path_options()) {
+                found.entry(kind.to_owned()).or_default();
+            }
+            found.extend(self.declarations.provenance(path));
+            if gitlink {
+                found.insert(EXTERNAL_REPOSITORY.into(), SUBMODULE_DETAIL.into());
+            } else {
+                match read {
+                    Ok((bytes, symlink)) => {
+                        if symlink && symlink_target_escapes(path, bytes) {
+                            found
+                                .entry(rules::ESCAPES_REPOSITORY.to_owned())
+                                .or_default();
+                        }
+                        let checks = Checks {
+                            text: self.text_options(path),
+                            forbid_png_metadata: self.exposure.forbid_png_metadata,
+                        };
+                        found.extend(payload::details(bytes, &checks));
+                        // The hosted CI check of a workflow joins here.
+                    }
+                    Err(()) => unreadable = true,
+                }
+            }
+        }
+        Judged {
+            path: path.clone(),
+            found: found.into_iter().collect(),
+            unreadable,
+            excluded: plan.excluded,
+            // As the reference records it, a submodule's own entry has no owner-policy
+            // exception unless it is excluded.
+            owner_policy_file: (plan.excluded || !gitlink) && rules::is_owner_policy_path(path),
+        }
+    }
+
+    /// Judge the paths the index publishes, one piece of indexed objects at a time:
+    /// each piece is read with one Git process, and its paths are judged in parallel.
+    /// A piece that cannot be read leaves its paths unreadable, as a path without a
+    /// merged index entry is.
+    fn judge_indexed(
         &self,
         root: &Path,
-        paths: &[GitPath],
+        inventory: &Inventory,
+        plans: &[Plan],
+        slots: &[OnceLock<Judged>],
         cancel: &Cancel,
-    ) -> Result<Vec<Judged>, Fault> {
-        let sizes: Vec<u64> = paths
+    ) -> Result<(), Fault> {
+        let indexed: Vec<usize> = (0..plans.len())
+            .filter(|&index| matches!(plans[index].source, Source::Index { .. }))
+            .collect();
+        if indexed.is_empty() {
+            return Ok(());
+        }
+        let wanted = indexed.iter().map(|&index| plans[index].relative);
+        let payloads = IndexPayloads::new(root, inventory, wanted, self.budget, cancel)?;
+        let mut by_object: HashMap<&str, Vec<usize>> = HashMap::new();
+        for &index in &indexed {
+            match payloads.object(plans[index].relative) {
+                Some(object) => by_object.entry(object).or_default().push(index),
+                None => self.judge_into(slots, plans, index, Err(())),
+            }
+        }
+        for piece in payloads.pieces() {
+            if cancel.requested() {
+                return Err(Fault::Interrupted);
+            }
+            let blobs = match index::read(root, piece, cancel) {
+                Ok(blobs) => Some(blobs),
+                Err(Fault::Interrupted) => return Err(Fault::Interrupted),
+                Err(_) => None,
+            };
+            let members: Vec<usize> = piece
+                .iter()
+                .flat_map(|object| by_object.get(object.as_str()).into_iter().flatten())
+                .copied()
+                .collect();
+            members.par_iter().for_each(|&index| {
+                let read = match (&blobs, plans[index].source) {
+                    (Some(blobs), Source::Index { symlink }) => payloads
+                        .object(plans[index].relative)
+                        .and_then(|object| blobs.get(object))
+                        .map(|bytes| (bytes.as_slice(), symlink))
+                        .ok_or(()),
+                    _ => Err(()),
+                };
+                self.judge_into(slots, plans, index, read);
+            });
+        }
+        Ok(())
+    }
+
+    fn judge_into(&self, slots: &[OnceLock<Judged>], plans: &[Plan], index: usize, read: Read) {
+        let judged = self.judge(&plans[index], read);
+        slots[index].set(judged).expect("each slot is judged once");
+    }
+
+    /// Judge every path the worktree holds, each into its own slot.
+    fn judge_worktree(
+        &self,
+        root: &Path,
+        plans: &[Plan],
+        slots: &[OnceLock<Judged>],
+        cancel: &Cancel,
+    ) -> Result<(), Fault> {
+        let members: Vec<usize> = (0..plans.len())
+            .filter(|&index| !matches!(plans[index].source, Source::Index { .. }))
+            .collect();
+        let sizes: Vec<u64> = members
             .par_iter()
-            .map(|relative| {
-                std::fs::symlink_metadata(relative.under(root)).map_or(0, |entry| entry.len())
+            .map(|&index| match plans[index].source {
+                Source::Worktree => std::fs::symlink_metadata(plans[index].relative.under(root))
+                    .map_or(0, |entry| entry.len()),
+                _ => 0,
             })
             .collect();
         // Largest first; files of one size keep the inventory's order.
-        let mut order: Vec<usize> = (0..paths.len()).collect();
-        order.sort_by_key(|&index| std::cmp::Reverse(sizes[index]));
-        let slots: Vec<OnceLock<Judged>> = paths.iter().map(|_| OnceLock::new()).collect();
+        let mut order: Vec<usize> = (0..members.len()).collect();
+        order.sort_by_key(|&position| std::cmp::Reverse(sizes[position]));
         let next = AtomicUsize::new(0);
         let budget = Budget::new(self.budget);
         // Each worker takes the next file in size order, so the largest files start first
@@ -231,12 +428,22 @@ impl<'p> ExposureScan<'p> {
             for _ in 0..rayon::current_num_threads() {
                 scope.spawn(|_| {
                     while !cancel.requested() {
-                        let Some(&index) = order.get(next.fetch_add(1, Ordering::Relaxed)) else {
+                        let Some(&position) = order.get(next.fetch_add(1, Ordering::Relaxed))
+                        else {
                             break;
                         };
-                        let _held = budget.hold(sizes[index]);
-                        let judged = self.judge(root, &paths[index]);
-                        slots[index].set(judged).expect("each slot is judged once");
+                        let index = members[position];
+                        let _held = budget.hold(sizes[position]);
+                        if plans[index].source == Source::Gitlink {
+                            self.judge_into(slots, plans, index, Err(()));
+                            continue;
+                        }
+                        let payload = payload::read(root, plans[index].relative);
+                        let read = payload
+                            .as_ref()
+                            .map(|payload| (payload.bytes.as_slice(), payload.symlink))
+                            .map_err(|_| ());
+                        self.judge_into(slots, plans, index, read);
                     }
                 });
             }
@@ -244,12 +451,12 @@ impl<'p> ExposureScan<'p> {
         if cancel.requested() {
             return Err(Fault::Interrupted);
         }
-        Ok(slots
-            .into_iter()
-            .map(|slot| slot.into_inner().expect("every slot is judged"))
-            .collect())
+        Ok(())
     }
 }
+
+/// What a submodule's finding says.
+const SUBMODULE_DETAIL: &str = "Git submodule content is not audited";
 
 impl PolicyScan for ExposureScan<'_> {
     fn scan(
@@ -258,27 +465,70 @@ impl PolicyScan for ExposureScan<'_> {
         inventory: &Inventory,
         cancel: &Cancel,
     ) -> Result<PolicyOutcome, Fault> {
-        let judged = self.judge_all(root, &inventory.worktree, cancel)?;
-        Ok(report(judged).outcome())
+        let plans = self.plans(root, inventory);
+        let slots: Vec<OnceLock<Judged>> = plans.iter().map(|_| OnceLock::new()).collect();
+        // The ignore checks are Git processes of their own; they run beside the judging.
+        let (judged, unignored) = std::thread::scope(|scope| {
+            let unignored = scope
+                .spawn(|| declarations::unignored(root, &self.exposure.required_ignores, cancel));
+            let judged = self
+                .judge_indexed(root, inventory, &plans, &slots, cancel)
+                .and_then(|()| self.judge_worktree(root, &plans, &slots, cancel));
+            (
+                judged,
+                unignored
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+            )
+        });
+        judged?;
+        let unignored = unignored?;
+        let judged = slots
+            .into_iter()
+            .map(|slot| slot.into_inner().expect("every slot is judged"))
+            .collect();
+        let values_declared = !self.owner.private_values.is_empty();
+        Ok(report(judged, &self.exposure.baseline, unignored, values_declared).outcome())
     }
 }
 
-/// The report of the judged paths, in their order. The baseline and the exclusions are
-/// applied in this pass.
-fn report(judged: Vec<Judged>) -> Report {
+/// The report of the judged paths, in their order, then of the paths that must be
+/// ignored and are not. The baseline and the exclusions are applied in this pass.
+fn report(
+    judged: Vec<Judged>,
+    baseline: &[(String, Vec<String>)],
+    unignored: Vec<String>,
+    values_declared: bool,
+) -> Report {
+    let mut ledger = Ledger::new(baseline);
     let mut report = Report::default();
     for file in judged {
+        if file.excluded {
+            report.excluded.push(file.path.clone());
+            ledger.forget(&file.path);
+        }
         if file.unreadable {
             report.unreadable.push(file.path.clone());
         }
         for (kind, detail) in file.found {
-            report.new.push(Finding {
+            let unsuppressible = file.owner_policy_file && kind == rules::PRIVATE_PATH;
+            let finding = Finding {
                 path: file.path.clone(),
                 kind,
                 detail,
-            });
+            };
+            ledger.record(finding, unsuppressible, &mut report);
         }
     }
+    for path in unignored {
+        let finding = Finding {
+            path,
+            kind: rules::NOT_IGNORED.into(),
+            detail: String::new(),
+        };
+        ledger.record(finding, false, &mut report);
+    }
+    report.stale = ledger.stale(values_declared);
     report
 }
 

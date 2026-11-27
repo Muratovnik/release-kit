@@ -219,3 +219,128 @@ fn the_budget_never_lends_more_than_it_holds_and_lends_all_of_it_to_a_larger_fil
         "every hold returned"
     );
 }
+
+#[test]
+fn an_excluded_path_is_listed_and_meets_only_the_owners_checks() {
+    let (directory, inventory) = worktree(&[
+        ("tests/home.txt", HOME),
+        ("tests/someservice.key", b"Someservice\n"),
+        ("docs/home.txt", HOME),
+    ]);
+    let policy = policy(
+        directory.path(),
+        "exclude = [\"tests/*\"]\n\
+         [exposure.baseline]\n\
+         \"tests/home.txt\" = [\"home-directory\"]\n",
+        values(&["Someservice"]),
+    );
+
+    let outcome = scan(&ExposureScan::new(&policy), directory.path(), &inventory);
+
+    // The forbidden suffix and the machine path are public rules, which the exclusion
+    // suppresses; the private value in the name and in the text is the owner's. The
+    // excluded path's record is not stale.
+    assert_eq!(
+        outcome.exposure["excluded"],
+        json!(["tests/home.txt", "tests/someservice.key"])
+    );
+    assert_eq!(
+        outcome.failures,
+        [
+            "tests/someservice.key: private-value",
+            "docs/home.txt: home-directory",
+        ]
+    );
+}
+
+#[test]
+fn the_baseline_accepts_its_findings_and_a_record_without_one_is_stale() {
+    let (directory, inventory) = worktree(&[("config.toml", HOME), ("clean.toml", b"x\n")]);
+    let policy = policy(
+        directory.path(),
+        "[exposure.baseline]\n\
+         \"config.toml\" = [\"home-directory\"]\n\
+         \"clean.toml\" = [\"home-directory\", \"private-value\"]\n",
+        OwnerRules::default(),
+    );
+
+    let outcome = scan(&ExposureScan::new(&policy), directory.path(), &inventory);
+
+    assert_eq!(outcome.baselined, ["config.toml: home-directory"]);
+    // No private value is declared, so that record cannot be judged.
+    assert_eq!(
+        outcome.failures,
+        ["clean.toml: no longer carries 'home-directory'; remove it from the baseline"]
+    );
+}
+
+#[test]
+fn a_submodule_is_an_external_repository_and_is_not_read() {
+    let (directory, mut inventory) = worktree(&[("README.md", b"# Example\n")]);
+    for (path, content) in [("vendor/library", HOME), ("tests/library", HOME)] {
+        let checkout = directory.path().join(path);
+        std::fs::create_dir_all(&checkout).expect("checkout");
+        std::fs::write(checkout.join("README.md"), content).expect("write");
+        inventory.worktree.push(GitPath::new(path));
+        inventory.index.push(crate::inventory::IndexEntry {
+            path: GitPath::new(path),
+            fields: ["160000", "1111111111111111111111111111111111111111", "0"]
+                .map(String::from)
+                .to_vec(),
+        });
+    }
+    let policy = policy(
+        directory.path(),
+        "exclude = [\"tests/*\"]\n",
+        OwnerRules::default(),
+    );
+
+    let outcome = scan(&ExposureScan::new(&policy), directory.path(), &inventory);
+
+    let detail = "Git submodule content is not audited";
+    assert_eq!(
+        outcome.failures,
+        [
+            format!("vendor/library: external-repository ({detail})"),
+            format!("tests/library: external-repository ({detail})"),
+        ]
+    );
+    assert_eq!(outcome.exposure["unreadable"], json!([]));
+    assert_eq!(outcome.exposure["excluded"], json!(["tests/library"]));
+}
+
+fn git(root: &Path, arguments: &[&str]) {
+    let output = crate::git::run(root, arguments, None, &Cancel::new()).expect("git");
+    assert!(output.success(), "{}", output.message("git failed"));
+}
+
+#[test]
+fn skip_worktree_paths_are_judged_by_their_indexed_bytes_piece_by_piece() {
+    let directory = tempfile::tempdir().expect("scratch");
+    let root = directory.path();
+    git(root, &["init", "-q"]);
+    std::fs::write(root.join("a.md"), HOME).expect("write");
+    std::fs::write(root.join("b.md"), [HOME, b"x"].concat()).expect("write");
+    std::fs::write(root.join("c.md"), b"clean\n").expect("write");
+    git(root, &["add", "-A"]);
+    git(
+        root,
+        &["update-index", "--skip-worktree", "a.md", "b.md", "c.md"],
+    );
+    // What the worktree holds is not what is published.
+    std::fs::write(root.join("a.md"), b"clean\n").expect("write");
+    std::fs::remove_file(root.join("b.md")).expect("remove");
+    std::fs::write(root.join("c.md"), HOME).expect("write");
+    let inventory = Inventory::take(root, &Cancel::new()).expect("inventory");
+    let policy = policy(root, "", OwnerRules::default());
+    let mut rules = ExposureScan::new(&policy);
+    // One byte a piece: each object is read by a process of its own.
+    rules.budget = 1;
+
+    let outcome = scan(&rules, root, &inventory);
+
+    assert_eq!(
+        outcome.failures,
+        ["a.md: home-directory", "b.md: home-directory"]
+    );
+}

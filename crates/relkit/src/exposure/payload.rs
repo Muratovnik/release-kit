@@ -1,15 +1,24 @@
 //! One file's payload and what its content carries (`audit._payload` and
 //! `audit._payload_details`): the bytes the scan judges, decoded once and read by the
-//! text rules. The content checks of images, Git LFS pointers and archives join them
-//! here.
+//! text rules, beside the checks of the bytes themselves: content kept outside the
+//! tree or in a form the audit cannot read, and PNG metadata.
 
+use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 
+use super::archive::is_zipfile;
+use super::{EXTERNAL_CONTENT, EXTERNAL_REPOSITORY, PNG_METADATA, UNSUPPRESSIBLE_KINDS};
 use crate::inventory::GitPath;
-use crate::rules::{Findings, PreparedText, TextOptions};
+use crate::rules::{PRIVATE_PATH, PreparedText, TextOptions};
 use crate::storage::{self, Entry};
 use crate::text::decode::decode_text;
+use crate::text::paths::PurePosixPath;
+use crate::text::pystr::splitlines;
+use crate::text::unicode::casefold;
+
+/// Finding kinds with their details, ordered by kind as the scan reports them.
+pub type Details = BTreeMap<String, String>;
 
 /// What the scan reads for one listed path.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,13 +60,173 @@ fn link_target(path: &Path) -> io::Result<Vec<u8>> {
     }
 }
 
-/// What a payload's content carries (`audit._payload_details`), each kind with its
-/// detail, in the order the rules find them. Content that decodes to no text carries
-/// nothing the text rules can see.
-pub fn content_findings(payload: &[u8], options: &TextOptions<'_>) -> Findings {
-    let text = decode_text(payload);
-    if text.is_empty() {
-        return Findings::default();
-    }
-    PreparedText::new(&text).findings(options)
+/// What the content checks of one payload apply besides the text rules' own options.
+pub struct Checks<'a> {
+    /// The text rules, and the path they and every other check judge.
+    pub text: TextOptions<'a>,
+    pub forbid_png_metadata: bool,
 }
+
+/// What a payload's content carries (`audit._payload_details`), each kind with its
+/// detail: what it holds outside the tree or unreadably, a PNG's metadata, and what the
+/// text rules find in it. Content that decodes to no text carries nothing the text
+/// rules can see.
+pub fn details(payload: &[u8], checks: &Checks<'_>) -> Details {
+    let relative = checks.text.relative_path;
+    let mut found = external_details(relative, payload);
+    if checks.forbid_png_metadata
+        && PurePosixPath::new(relative)
+            .suffix()
+            .eq_ignore_ascii_case(".png")
+    {
+        found.extend(png_metadata(payload));
+    }
+    let text = decode_text(payload);
+    if !text.is_empty() {
+        let content = PreparedText::new(&text).findings(&checks.text);
+        for (kind, detail) in content.iter() {
+            found.insert(kind.to_owned(), detail.to_owned());
+        }
+    }
+    // The members of an archive join here, judged by the same checks
+    // (`audit._archive_details`).
+    found
+}
+
+/// What the owner's checks find in an excluded path's payload
+/// (`audit._owner_payload_details`): the kinds no exclusion suppresses, found with the
+/// owner's rules alone.
+pub fn owner_details(payload: &[u8], text: TextOptions<'_>) -> Details {
+    let mut found = details(
+        payload,
+        &Checks {
+            text,
+            forbid_png_metadata: false,
+        },
+    );
+    found.retain(|kind, _| UNSUPPRESSIBLE_KINDS.contains(&kind.as_str()) || kind == PRIVATE_PATH);
+    found
+}
+
+/// Git bundles end in one of these.
+const GIT_BUNDLE_ENDINGS: [&str; 2] = [".bundle", ".gitbundle"];
+/// Compressed formats the audit does not open, by the ending of the path.
+const UNINSPECTED_ARCHIVE_ENDINGS: [&str; 15] = [
+    ".7z", ".bz2", ".gz", ".rar", ".tar", ".tar.bz2", ".tar.gz", ".tar.xz", ".tbz2", ".tgz",
+    ".txz", ".xz", ".zst", ".tar.zst", ".cab",
+];
+/// The same formats by their first bytes: gzip, bzip2, xz, zstd, 7z, RAR and Microsoft
+/// Cabinet.
+const UNINSPECTED_ARCHIVE_SIGNATURES: [&[u8]; 7] = [
+    b"\x1f\x8b",
+    b"BZh",
+    b"\xfd7zXZ\x00",
+    b"\x28\xb5\x2f\xfd",
+    b"7z\xbc\xaf\x27\x1c",
+    b"Rar!\x1a\x07",
+    b"MSCF",
+];
+
+/// `audit._external_payload_details`: content the tree only points at or holds in a
+/// form the audit cannot read. A ZIP is read, whatever its path ends in.
+fn external_details(relative: &str, payload: &[u8]) -> Details {
+    let lowered = casefold(relative);
+    let mut found = Details::new();
+    if GIT_BUNDLE_ENDINGS
+        .iter()
+        .any(|ending| lowered.ends_with(ending))
+    {
+        found.insert(
+            EXTERNAL_REPOSITORY.into(),
+            "embedded Git bundle history is not audited".into(),
+        );
+    }
+    if is_lfs_pointer(payload) {
+        found.insert(
+            EXTERNAL_CONTENT.into(),
+            "Git LFS object is outside the audited Git blob".into(),
+        );
+    }
+    let opaque = UNINSPECTED_ARCHIVE_ENDINGS
+        .iter()
+        .any(|ending| lowered.ends_with(ending))
+        || UNINSPECTED_ARCHIVE_SIGNATURES
+            .iter()
+            .any(|signature| payload.starts_with(signature))
+        || payload.get(257..262) == Some(b"ustar");
+    if opaque && !is_zipfile(payload) {
+        found.insert(
+            EXTERNAL_CONTENT.into(),
+            "compressed archive format is not safely inspected".into(),
+        );
+    }
+    found
+}
+
+/// `audit._is_lfs_pointer`: a small ASCII file in the Git LFS pointer format, whose
+/// object Git keeps outside the repository.
+fn is_lfs_pointer(payload: &[u8]) -> bool {
+    if payload.len() > 4096 || !payload.is_ascii() {
+        return false;
+    }
+    let Ok(text) = std::str::from_utf8(payload) else {
+        return false;
+    };
+    let lines = splitlines(text);
+    let Some((first, rest)) = lines.split_first() else {
+        return false;
+    };
+    let lowercase_hex = |text: &str| {
+        text.bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    };
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    *first == "version https://git-lfs.github.com/spec/v1"
+        && rest.iter().any(|line| {
+            line.strip_prefix("oid sha256:")
+                .is_some_and(|object| object.len() == 64 && lowercase_hex(object))
+        })
+        && rest
+            .iter()
+            .any(|line| line.strip_prefix("size ").is_some_and(digits))
+}
+
+const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+/// The chunks that carry text or EXIF data.
+const PNG_METADATA_CHUNKS: [&[u8]; 4] = [b"eXIf", b"iTXt", b"tEXt", b"zTXt"];
+
+/// `audit._png_metadata`: the first metadata chunk of a PNG, or a chunk stream cut
+/// short, where metadata cannot be ruled out. Reading stops at `IEND`.
+fn png_metadata(payload: &[u8]) -> Details {
+    let mut found = Details::new();
+    if !payload.starts_with(PNG_SIGNATURE) {
+        return found;
+    }
+    let mut offset = PNG_SIGNATURE.len();
+    while offset + 12 <= payload.len() {
+        let length = u32::from_be_bytes(payload[offset..offset + 4].try_into().expect("4 bytes"));
+        let chunk = &payload[offset + 4..offset + 8];
+        offset = offset.saturating_add(12).saturating_add(length as usize);
+        if offset > payload.len() {
+            found.insert(
+                PNG_METADATA.into(),
+                "PNG chunk stream is truncated; metadata cannot be ruled out".into(),
+            );
+            return found;
+        }
+        if PNG_METADATA_CHUNKS.contains(&chunk) {
+            found.insert(
+                PNG_METADATA.into(),
+                format!("PNG {} chunk", String::from_utf8_lossy(chunk)),
+            );
+            return found;
+        }
+        if chunk == b"IEND" {
+            break;
+        }
+    }
+    found
+}
+
+#[cfg(test)]
+mod tests;
