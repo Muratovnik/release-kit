@@ -47,3 +47,4 @@ args = ["release", "plan", "v1.0.0"]
 
 [steps.expect]
 exit = 2
+stderr = ["release.build must be empty when release.assets is empty"]

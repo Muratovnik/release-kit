@@ -58,3 +58,4 @@ args = ["release", "plan", "v1.0.0"]
 
 [steps.expect]
 exit = 2
+stderr = ["local preparation requires no workflow, CI jobs or hosted build provenance"]

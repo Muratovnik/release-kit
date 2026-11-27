@@ -44,3 +44,4 @@ args = ["release", "plan", "v1.0.0"]
 
 [steps.expect]
 exit = 2
+stderr = ["release.checksum_file needs a nonempty release.assets"]

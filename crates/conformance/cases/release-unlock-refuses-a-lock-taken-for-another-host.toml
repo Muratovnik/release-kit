@@ -1,6 +1,7 @@
 description = """
 A lock whose PID names no running process here but which was taken
-on another host, whose processes this machine cannot see, is refused, saying so, and left in place."""
+on another host, whose processes this machine cannot
+see, is refused, saying so, and left in place."""
 
 [[fixture.commits]]
 message = "feat: prepare example release"
