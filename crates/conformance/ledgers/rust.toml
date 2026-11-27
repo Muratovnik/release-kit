@@ -34,6 +34,7 @@
 # Engine provisioning and the engines' own policies
 "engine-local-archive" = "engine provisioning and the engines' own policies"
 "engine-tampered-archive" = "engine provisioning and the engines' own policies"
+"audit-no-download-without-a-cached-engine-refuses" = "engine provisioning and the engines' own policies"
 "engine-default-rules-find-a-credential" = "engine provisioning and the engines' own policies"
 "audit-project-secret-policy-is-used" = "engine provisioning and the engines' own policies"
 "audit-missing-secret-policy-falls-back-to-the-default" = "engine provisioning and the engines' own policies"

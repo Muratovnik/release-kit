@@ -1,7 +1,8 @@
 description = """
 --no-download makes a missing verified engine an operational failure: with an empty
-engine cache the audit refuses with exit 2 and records no engine result. Lychee is the
-stand-in, so the missing engine is Betterleaks."""
+engine cache the audit refuses with exit 2, an engine_error naming the archive it looked
+for in the cache, and no engine result. Lychee is the stand-in, so the missing engine is
+Betterleaks."""
 
 [[fixture.commits]]
 message = "docs: start the project"
@@ -23,6 +24,12 @@ STAND_IN_LYCHEE_VERSION = "0.24.2"
 
 [expect]
 exit = 2
+stderr = [
+  "relkit audit: verified archive for betterleaks 1.8.1 is not cached at ${engine_cache}/betterleaks/1.8.1/betterleaks_1.8.1_",
+]
 json = """
-{"data": {"scope": "worktree", "engines": {"betterleaks": null}}}
+{
+  "data": {"scope": "worktree", "engines": {"betterleaks": null, "lychee": null}},
+  "errors": [{"code": "engine_error", "message": "${any}"}]
+}
 """
