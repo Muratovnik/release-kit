@@ -128,9 +128,7 @@ def uses_default_template(policy: ChangelogConfig, root: Path) -> bool:
 
 def _project_template(root: Path) -> Path | None:
     """The project's own git-cliff configuration, the first where git-cliff looks."""
-    return next(
-        (root / name for name in CLIFF_CONFIG_NAMES if os.path.lexists(root / name)), None
-    )
+    return next((root / name for name in CLIFF_CONFIG_NAMES if os.path.lexists(root / name)), None)
 
 
 def project_config(root: Path) -> Path | None:

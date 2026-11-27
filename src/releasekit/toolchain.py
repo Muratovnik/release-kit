@@ -349,9 +349,7 @@ def override(name: str) -> str:
     ordinary PowerShell assignment. The hyphenated name earlier releases read
     (`RELKIT_GIT-CLIFF`) is still honoured when the new one is not set.
     """
-    names = dict.fromkeys(
-        (f"RELKIT_{name.upper().replace('-', '_')}", f"RELKIT_{name.upper()}")
-    )
+    names = dict.fromkeys((f"RELKIT_{name.upper().replace('-', '_')}", f"RELKIT_{name.upper()}"))
     return next((value for variable in names if (value := os.environ.get(variable))), "")
 
 
