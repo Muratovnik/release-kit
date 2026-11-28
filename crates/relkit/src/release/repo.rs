@@ -22,6 +22,7 @@ pub const TIMEOUT: Duration = Duration::from_secs(120);
 pub struct Ran {
     pub code: i64,
     pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
 }
 
 /// The checkout at `root`, its spelling already the release root's.
@@ -47,6 +48,7 @@ impl Repo<'_> {
             Ok(finished) => Ok(Ran {
                 code: finished.returncode(),
                 stdout: finished.stdout,
+                stderr: finished.stderr,
             }),
             Err(RunError::TimedOut) => Err(Error::Pending(format!(
                 "{program} timed out after {}s; if it changed remote state, reconcile with \

@@ -189,13 +189,21 @@ impl<'a> Publisher<'a> {
         }
     }
 
-    /// Copy the file `name` of the publication of `tag` to `destination`.
-    pub fn download(&self, tag: &str, name: &str, destination: &Path) -> Result<()> {
+    /// The files of the release `identifier`, each as an asset with its id and state.
+    pub fn assets(&self, identifier: &Value) -> Result<Vec<Value>> {
         match self {
-            Publisher::Directory(directory) => directory.download(tag, name, destination),
-            Publisher::GitHub(_) => Err(Error::NotCarried(
-                "downloading a GitHub release asset is not carried by this relkit yet".into(),
-            )),
+            Publisher::Directory(directory) => directory.assets(identifier),
+            Publisher::GitHub(github) => github.assets(identifier),
+        }
+    }
+
+    /// Copy the file `asset` of the publication of `tag` to `destination`.
+    pub fn download(&self, tag: &str, asset: &Value, destination: &Path) -> Result<()> {
+        match self {
+            Publisher::Directory(directory) => {
+                directory.download(tag, asset["name"].as_str().unwrap_or_default(), destination)
+            }
+            Publisher::GitHub(github) => github.download(&asset["id"], destination),
         }
     }
 }

@@ -6,16 +6,7 @@
 
 [pending]
 
-# Release coordination
-"release-run-publishes-a-prepared-candidate-to-github" = "the release coordinator's prepare, plan and run actions with the github publisher (release prepare, plan, run --publish)"
-
 # Release run on GitHub
-"release-abandon-frees-the-version-once-the-remote-tag-is-gone" = "the release coordinator's prepare, plan and run actions with the github publisher, which the case runs before release abandon (release prepare, plan, run --publish)"
-"release-abandon-refuses-a-published-release-and-reasons-elsewhere" = "the release coordinator's prepare, plan and run actions with the github publisher, which the case runs before release abandon (release prepare, plan, run --publish)"
-"release-abandon-refuses-while-a-draft-exists-without-its-tag" = "the release coordinator's prepare, plan and run actions with the github publisher, which the case runs before release abandon (release prepare, plan, run --publish)"
-"release-run-follows-the-projects-own-version-file-commands-and-assets" = "the release coordinator's prepare, plan, run and resume actions with the github publisher (release prepare, plan, run --publish, resume --publish)"
-"release-run-names-the-recorded-owner-of-a-held-lock" = "the release coordinator's prepare, plan, run and resume actions with the github publisher (release prepare, plan, run --publish, resume --publish)"
-"release-run-needs-the-signed-release-statement" = "the release coordinator's prepare, plan, run and resume actions with the github publisher (release prepare, plan, run --publish, resume --publish)"
 "release-run-on-actions-leaves-a-draft-of-the-tag-workflow-pending" = "the release coordinator's prepare --ci-run, plan, run and resume actions with the github-actions publisher (release prepare --ci-run, plan, run --publish, resume --publish)"
 "release-run-on-actions-names-the-failed-leg-of-a-required-matrix-job" = "the release coordinator's prepare --ci-run, plan, run and resume actions with the github-actions publisher (release prepare --ci-run, plan, run --publish, resume --publish)"
 "release-run-on-actions-needs-every-leg-of-a-required-matrix-job" = "the release coordinator's prepare --ci-run, plan, run and resume actions with the github-actions publisher (release prepare --ci-run, plan, run --publish, resume --publish)"
@@ -31,21 +22,9 @@
 "release-run-on-actions-waits-for-the-tag-workflow-and-verifies-its-release" = "the release coordinator's prepare --ci-run, plan, run and resume actions with the github-actions publisher (release prepare --ci-run, plan, run --publish, resume --publish)"
 "release-run-on-actions-waits-out-a-run-of-another-tag" = "the release coordinator's prepare --ci-run, plan, run and resume actions with the github-actions publisher (release prepare --ci-run, plan, run --publish, resume --publish)"
 "release-run-on-actions-without-declared-provenance-verifies-only-the-release" = "the release coordinator's prepare --ci-run, plan, run and resume actions with the github-actions publisher (release prepare --ci-run, plan, run --publish, resume --publish)"
-"release-run-publishes-a-checksum-manifest-that-matches" = "the release coordinator's prepare, plan, run and resume actions with the github publisher (release prepare, plan, run --publish, resume --publish)"
-"release-run-pushes-only-the-planned-branch-and-tag" = "the release coordinator's prepare, plan, run and resume actions with the github publisher (release prepare, plan, run --publish, resume --publish)"
-"release-run-reconciles-a-push-whose-response-was-lost" = "the release coordinator's prepare, plan, run and resume actions with the github publisher (release prepare, plan, run --publish, resume --publish)"
-"release-run-refuses-a-dirty-worktree-and-another-committed-version" = "the release coordinator's prepare, plan, run and resume actions with the github publisher (release prepare, plan, run --publish, resume --publish)"
-"release-run-refuses-a-stale-plan-hash" = "the release coordinator's prepare, plan, run and resume actions with the github publisher (release prepare, plan, run --publish, resume --publish)"
-"release-run-refuses-an-empty-changelog-entry-before-the-tag" = "the release coordinator's prepare, plan, run and resume actions with the github publisher (release prepare, plan, run --publish, resume --publish)"
-"release-run-refuses-while-another-release-holds-the-lock" = "the release coordinator's prepare, plan, run and resume actions with the github publisher (release prepare, plan, run --publish, resume --publish)"
-"release-run-smokes-the-exact-committed-blobs" = "the release coordinator's prepare, plan, run and resume actions with the github publisher (release prepare, plan, run --publish, resume --publish)"
-"release-run-stops-at-a-refusing-pre-push-hook-and-resumes" = "the release coordinator's prepare, plan, run and resume actions with the github publisher (release prepare, plan, run --publish, resume --publish)"
-"release-run-with-an-unverifiable-asset-signature-does-not-smoke" = "the release coordinator's prepare, plan, run and resume actions with the github publisher (release prepare, plan, run --publish, resume --publish)"
-"release-run-without-the-required-guard-refuses-before-the-checks" = "the release coordinator's prepare, plan, run and resume actions with the github publisher (release prepare, plan, run --publish, resume --publish)"
 "release-verify-refuses-a-receipt-that-adds-a-force-push" = "the release coordinator's verify action (release verify)"
 
 # One invocation, stage lines and failures
-"release-local-preparation-and-publication-log-their-stages" = "the release coordinator's prepare and run with the github publisher and their stage lines (release prepare, run --publish)"
 "release-plan-names-the-one-invocation-command-for-actions" = "the release coordinator's plan with the Actions publisher (release plan)"
 "release-resume-after-one-invocation-downloads-the-published-files" = "the release coordinator's resume after a one-invocation run with the Actions publisher (release run --prepare, resume)"
 "release-run-a-failed-audit-names-its-findings-before-the-log" = "the release coordinator's run with the Actions publisher and the summary of a failed project command or audit (release run --publish)"
@@ -58,28 +37,11 @@
 "release-run-prepare-gates-once-and-publishes-the-verified-candidate" = "the release coordinator's one-invocation run with the Actions publisher (release run --publish --prepare --ci-run)"
 "release-run-prepare-refuses-a-signed-statement-that-disagrees" = "the release coordinator's one-invocation run with the Actions publisher (release run --publish --prepare --ci-run)"
 "release-run-prepare-refuses-published-files-other-than-the-candidate" = "the release coordinator's one-invocation run with the Actions publisher (release run --publish --prepare --ci-run)"
-"release-run-prepare-with-a-stale-plan-hash-prepares-nothing" = "the release coordinator's one-invocation run with the Actions publisher (release run --publish --prepare --ci-run)"
-"release-run-prepare-without-a-ci-run-creates-nothing" = "the release coordinator's one-invocation run with the Actions publisher (release run --publish --prepare --ci-run)"
-"release-root-spelled-another-way-reads-the-same-receipts" = "the release coordinator's one spelling of --root across prepare, run, next and status (release --root)"
 
 # Local publishers and the release lock
-"release-actions-adapter-refuses-to-prepare-inside-run" = "the release coordinator's run --prepare with the Actions adapter (release run)"
-"release-local-github-does-not-overwrite-a-changed-file-on-the-draft" = "the release coordinator with a local publisher (release prepare, plan, run, resume, verify, abandon, next)"
-"release-local-github-never-publishes-a-draft-someone-renamed" = "the release coordinator with a local publisher (release prepare, plan, run, resume, verify, abandon, next)"
-"release-local-github-one-invocation-refuses-a-stale-plan-hash-before-preparing" = "the release coordinator with a local publisher (release prepare, plan, run, resume, verify, abandon, next)"
-"release-local-github-one-invocation-takes-no-ci-run" = "the release coordinator with a local publisher (release prepare, plan, run, resume, verify, abandon, next)"
-"release-local-github-plan-names-the-one-invocation-command" = "the release coordinator with a local publisher (release prepare, plan, run, resume, verify, abandon, next)"
-"release-local-github-plan-refuses-without-immutable-releases" = "the release coordinator with a local publisher (release prepare, plan, run, resume, verify, abandon, next)"
-"release-local-github-plan-says-that-no-files-are-published" = "the release coordinator with a local publisher (release prepare, plan, run, resume, verify, abandon, next)"
-"release-local-github-prepares-publishes-and-verifies-without-actions" = "the release coordinator with a local publisher (release prepare, plan, run, resume, verify, abandon, next)"
-"release-local-github-publishes-a-draft-the-releases-list-omits" = "the release coordinator with a local publisher (release prepare, plan, run, resume, verify, abandon, next)"
-"release-local-github-publishes-a-release-without-files" = "the release coordinator with a local publisher (release prepare, plan, run, resume, verify, abandon, next)"
-"release-local-github-refuses-a-modified-candidate-before-the-tag" = "the release coordinator with a local publisher (release prepare, plan, run, resume, verify, abandon, next)"
-"release-local-github-refuses-ci-candidate-jobs" = "the release coordinator with a local publisher (release prepare, plan, run, resume, verify, abandon, next)"
-"release-local-github-refuses-provenance" = "the release coordinator with a local publisher (release prepare, plan, run, resume, verify, abandon, next)"
-"release-local-github-resume-reruns-the-gate-before-the-tag" = "the release coordinator with a local publisher (release prepare, plan, run, resume, verify, abandon, next)"
-"release-local-github-resumes-lost-responses-without-duplicate-writes" = "the release coordinator with a local publisher (release prepare, plan, run, resume, verify, abandon, next)"
-"release-local-github-runs-prepare-and-publish-in-one-invocation" = "the release coordinator with a local publisher (release prepare, plan, run, resume, verify, abandon, next)"
+"release-local-github-prepares-publishes-and-verifies-without-actions" = "the release coordinator's verify action with the github publisher, which the case runs after release run (release verify)"
+"release-local-github-publishes-a-release-without-files" = "the release coordinator's verify action with the github publisher, which the case runs after release run (release verify)"
+"release-local-github-runs-prepare-and-publish-in-one-invocation" = "the release coordinator's verify action with the github publisher, which the case runs after release run (release verify)"
 
 # Receipts, republished notes and versions
 "release-notes-a-body-that-does-not-read-back-records-nothing" = "the release coordinator's notes action (release notes)"

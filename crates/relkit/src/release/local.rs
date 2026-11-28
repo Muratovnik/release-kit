@@ -16,13 +16,17 @@ use serde_json::{Map, Value, json};
 
 use super::candidate::{self, copy_tree, inventory, receipt_path, report_retained};
 use super::checks::{Phase, Runner, clean, commands, local_checks};
+use super::github::GitHub;
 use super::plan::{self as planning, platform};
 use super::scratch::Scratch;
+use super::semver::Version;
 use super::state::save;
+use super::versions::truthy;
 use super::{Error, Published, Publisher, Result, publication, refused, utc_now};
 use crate::canonical;
 use crate::output::Report;
 use crate::storage;
+use crate::text::pystr;
 
 /// `plan` without the proof of its candidate: the plan the candidate was prepared for.
 pub fn base(plan: &Value) -> Value {
@@ -353,6 +357,33 @@ fn build(
     }))
 }
 
+/// Where the publication of a run stands, as reconciliation found it: what a run, or a
+/// resume after an interruption, does next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Standing {
+    /// No release exists: the draft is created, then filled and published.
+    Unpublished,
+    /// A draft exists: it must be this plan's, and is filled and published.
+    Draft,
+    /// This run published: only the verification remains.
+    Published,
+}
+
+/// The standing of the run `state` records, `existing` its release as reconciliation
+/// found it; a published release this run did not set out to publish is refused.
+fn standing(existing: Option<&Published>, state: &Value) -> Result<Standing> {
+    match existing {
+        None => Ok(Standing::Unpublished),
+        Some(release) if release.draft => Ok(Standing::Draft),
+        Some(_) if state.get("publish_intent").is_some_and(truthy) => Ok(Standing::Published),
+        Some(_) => Err(refused(format!(
+            "publication of {} was not initiated by this run; inspect it before resuming, \
+             release verify only checks a publication this run made",
+            text(&state["plan"]["tag"])
+        ))),
+    }
+}
+
 /// Publish the candidate of the run `state` records with the local publisher `store`,
 /// or, for `verify_only`, find the publication this run made. The published release.
 pub fn publish(
@@ -367,16 +398,8 @@ pub fn publish(
     let tag = text(&plan["tag"]).to_owned();
     state["ci_verdict"] = "not-required".into();
     let (_, existing) = publication::reconcile(runner, store, state)?;
-    if let Some(existing) = existing.filter(|existing| !existing.draft) {
-        if !state
-            .get("publish_intent")
-            .is_some_and(super::versions::truthy)
-        {
-            return Err(refused(format!(
-                "publication of {tag} was not initiated by this run; inspect it before \
-                 resuming, release verify only checks a publication this run made"
-            )));
-        }
+    let standing = standing(existing.as_ref(), state)?;
+    if let (Standing::Published, Some(existing)) = (standing, existing) {
         return Ok(existing);
     }
     if verify_only {
@@ -392,26 +415,167 @@ pub fn publish(
     if Some(&Value::from(inventory(&plan, &directory)?)) != plan["candidate"].get("files") {
         return Err(refused("candidate changed while copying for publication"));
     }
-    let Publisher::Directory(exported) = store else {
-        return Err(Error::NotCarried(
-            "publishing a local candidate to GitHub is not carried by this implementation yet"
-                .into(),
-        ));
+    let release = match store {
+        Publisher::Directory(exported) => {
+            state["publish_intent"] = true.into();
+            save(path, state)?;
+            let tag_oid = text(&state["tag_oid"]).to_owned();
+            Some(exported.export(runner.repo, &plan, &directory, &tag_oid)?)
+        }
+        Publisher::GitHub(github) => {
+            store.preflight(runner.repo)?;
+            if standing == Standing::Unpublished {
+                create_draft(github, state, path, workspace)?;
+            }
+            upload_and_publish(runner, store, github, state, path, &directory)?
+        }
     };
-    state["publish_intent"] = true.into();
-    save(path, state)?;
-    let tag_oid = text(&state["tag_oid"]).to_owned();
-    let release = exported.export(runner.repo, &plan, &directory, &tag_oid)?;
-    if release.draft {
+    let Some(release) = release.filter(|release| !release.draft) else {
         return Err(refused(format!(
             "publication of {tag} has not completed; run `relkit release resume {tag} \
              --publish` to reconcile"
         )));
-    }
+    };
     state["publication"] = "published".into();
     state["release_id"] = release.id.clone();
     save(path, state)?;
     Ok(release)
+}
+
+/// Create the draft of the run `state` records, its intent and title recorded first, so
+/// a lost answer is found again by its title rather than created twice.
+fn create_draft(
+    github: &GitHub,
+    state: &mut Value,
+    path: &Path,
+    workspace: &mut Scratch,
+) -> Result<()> {
+    let plan = state["plan"].clone();
+    let tag = text(&plan["tag"]);
+    state["draft_intent"] = true.into();
+    state["draft_title"] = format!("{tag} [relkit:{}]", text(&state["plan_sha256"])).into();
+    save(path, state)?;
+    let notes = workspace.path().join("release-notes.md");
+    std::fs::write(&notes, text(&plan["notes"]))
+        .map_err(|error| refused(format!("{}: {error}", notes.display())))?;
+    workspace.remember(&notes)?;
+    let created = github.create_draft(
+        tag,
+        text(&plan["sha"]),
+        text(&state["draft_title"]),
+        &notes,
+        text(&state["tag_oid"]),
+    )?;
+    state["release_id"] = created.id;
+    save(path, state)
+}
+
+/// The draft of the run `state` records, refused unless this exact plan made it: its
+/// tag, title, commit, prerelease status, id and notes.
+fn owned_draft(store: &Publisher, state: &Value) -> Result<Published> {
+    let plan = &state["plan"];
+    let tag = text(&plan["tag"]);
+    let identifier = state
+        .get("release_id")
+        .filter(|identifier| truthy(identifier));
+    let release = match identifier {
+        Some(identifier) => store.release_by_id(identifier)?,
+        None => store.release(tag)?,
+    };
+    match release {
+        Some(release) if owns(&release, state)? => Ok(release),
+        _ => Err(refused(format!(
+            "the draft for {tag} is not owned by this exact release plan or its notes changed; \
+             inspect it on the hosting side, nothing was overwritten"
+        ))),
+    }
+}
+
+/// Whether `release` is the draft the run `state` records set out to create.
+fn owns(release: &Published, state: &Value) -> Result<bool> {
+    let plan = &state["plan"];
+    let prerelease = Version::parse(text(&plan["version"]))
+        .map_err(refused)?
+        .is_prerelease();
+    let body = text(&release.record["body"]).replace("\r\n", "\n");
+    let identifier = state
+        .get("release_id")
+        .filter(|identifier| truthy(identifier));
+    Ok(release.tag_name == text(&plan["tag"])
+        && release.draft
+        && release.prerelease == prerelease
+        && state.get("draft_intent").is_some_and(truthy)
+        && release.record.get("name") == state.get("draft_title")
+        && release.record.get("target_commitish") == plan.get("sha")
+        && identifier.is_none_or(|identifier| *identifier == release.id)
+        && pystr::rstrip_chars(&body, "\n") == text(&plan["notes"]))
+}
+
+/// Whether the draft whose files are `known` still lacks `file`; refused when it holds a
+/// file that is not exactly one of the candidate's `files`.
+fn lacks(known: &[Value], files: &[Value], file: &Value) -> Result<bool> {
+    for item in known {
+        let expected = files.iter().find(|file| file["name"] == item["name"]);
+        if expected != Some(&file_identity(item)) {
+            return Err(refused(
+                "draft contains unexpected or changed files; nothing was overwritten",
+            ));
+        }
+    }
+    Ok(!known.iter().any(|item| item["name"] == file["name"]))
+}
+
+/// The name, size and digest of a file, as a candidate records it.
+fn file_identity(asset: &Value) -> Value {
+    json!({"name": asset["name"], "size": asset["size"], "digest": asset["digest"]})
+}
+
+/// Upload to the draft each candidate file it lacks, refusing a changed or extra file
+/// rather than replacing it, then publish the complete draft. The release as GitHub shows
+/// it afterwards.
+fn upload_and_publish(
+    runner: &Runner,
+    store: &Publisher,
+    github: &GitHub,
+    state: &mut Value,
+    path: &Path,
+    directory: &Path,
+) -> Result<Option<Published>> {
+    let plan = state["plan"].clone();
+    let tag = text(&plan["tag"]);
+    let release = owned_draft(store, state)?;
+    state["release_id"] = release.id.clone();
+    state["publication"] = "draft".into();
+    save(path, state)?;
+    let files: Vec<Value> = plan["candidate"]["files"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    for file in &files {
+        let name = text(&file["name"]);
+        owned_draft(store, state)?;
+        let observed = github.assets(&release.id)?;
+        let names: Vec<Value> = observed.iter().map(|asset| asset["name"].clone()).collect();
+        // A partial draft may hold only files already verified: a changed file or an
+        // extra one is a conflict, never a reason to replace it.
+        let known = publication::asset_set(&observed, &Value::from(names))?;
+        if lacks(&known, &files, file)? {
+            github.upload(tag, &directory.join(name))?;
+        }
+    }
+    publication::reconcile(runner, store, state)?;
+    owned_draft(store, state)?;
+    let actual = publication::asset_set(&github.assets(&release.id)?, &plan["assets"])?;
+    let actual: Vec<Value> = actual.iter().map(file_identity).collect();
+    if Value::from(actual) != plan["candidate"]["files"] {
+        return Err(refused(
+            "complete draft differs from the prepared candidate",
+        ));
+    }
+    state["publish_intent"] = true.into();
+    save(path, state)?;
+    github.publish(tag)?;
+    store.release(tag)
 }
 
 #[cfg(test)]
@@ -513,5 +677,113 @@ mod tests {
             refusal.to_string().contains("fingerprint differs"),
             "{refusal}"
         );
+    }
+
+    /// The receipt of a run of version 1.0.0 with `fields` added, as an interruption
+    /// left it.
+    fn receipt(fields: Value) -> Value {
+        let mut state = json!({
+            "plan": {"tag": "v1.0.0", "version": "1.0.0", "sha": "c0ffee", "notes": "Notes."},
+            "plan_sha256": "f00d",
+        });
+        for (key, value) in fields.as_object().expect("fields") {
+            state[key] = value.clone();
+        }
+        state
+    }
+
+    /// The draft this receipt's run asks GitHub for, as the API returns it.
+    fn draft_record() -> Value {
+        json!({"id": 7, "name": "v1.0.0 [relkit:f00d]", "target_commitish": "c0ffee",
+               "body": "Notes.\r\n"})
+    }
+
+    fn release(draft: bool, record: Value) -> Published {
+        Published {
+            id: 7.into(),
+            tag_name: "v1.0.0".into(),
+            draft,
+            prerelease: false,
+            record,
+        }
+    }
+
+    #[test]
+    fn a_resume_continues_from_what_reconciliation_found() {
+        // Interrupted after the push, before the draft was asked for.
+        let pushed = receipt(json!({"pushed": true}));
+        assert_eq!(standing(None, &pushed), Ok(Standing::Unpublished));
+        // Interrupted once the draft was asked for, whether or not the answer arrived.
+        let drafted = receipt(
+            json!({"pushed": true, "draft_intent": true, "draft_title": "v1.0.0 [relkit:f00d]"}),
+        );
+        let draft = release(true, draft_record());
+        assert_eq!(standing(Some(&draft), &drafted), Ok(Standing::Draft));
+        // Interrupted once the publication was asked for, or during its verification.
+        let mut publishing = drafted.clone();
+        publishing["publish_intent"] = true.into();
+        let published = release(false, draft_record());
+        assert_eq!(
+            standing(Some(&published), &publishing),
+            Ok(Standing::Published)
+        );
+        assert_eq!(standing(Some(&draft), &publishing), Ok(Standing::Draft));
+        // A publication this run never set out to make is not adopted.
+        let refusal = standing(Some(&published), &drafted).expect_err("not this run's");
+        assert!(
+            refusal
+                .to_string()
+                .contains("was not initiated by this run"),
+            "{refusal}"
+        );
+    }
+
+    #[test]
+    fn only_the_draft_this_plan_asked_for_is_completed() {
+        let state = receipt(
+            json!({"draft_intent": true, "draft_title": "v1.0.0 [relkit:f00d]",
+                                   "release_id": 7}),
+        );
+        assert_eq!(owns(&release(true, draft_record()), &state), Ok(true));
+        // Renamed, moved to another commit or with other notes.
+        for (key, value) in [
+            ("name", json!("v1.0.0")),
+            ("target_commitish", json!("main")),
+            ("body", json!("Other notes.")),
+        ] {
+            let mut record = draft_record();
+            record[key] = value;
+            assert_eq!(owns(&release(true, record), &state), Ok(false), "{key}");
+        }
+        // Another release, one already published, or a draft this run never asked for.
+        let mut other = release(true, draft_record());
+        other.id = 8.into();
+        assert_eq!(owns(&other, &state), Ok(false));
+        assert_eq!(owns(&release(false, draft_record()), &state), Ok(false));
+        let mut unasked = state.clone();
+        unasked["draft_intent"] = false.into();
+        assert_eq!(owns(&release(true, draft_record()), &unasked), Ok(false));
+    }
+
+    #[test]
+    fn a_draft_gets_what_it_lacks_and_nothing_it_has_is_replaced() {
+        let digest = format!("sha256:{}", "a".repeat(64));
+        let file = |name: &str, size: u64| json!({"name": name, "size": size, "digest": digest});
+        let uploaded =
+            |name: &str, size: u64| json!({"id": 1, "name": name, "size": size, "digest": digest});
+        let files = [file("app.bin", 3), file("SHA256SUMS", 80)];
+        assert_eq!(lacks(&[], &files, &files[0]), Ok(true));
+        // A resumed upload: the first file arrived before the interruption.
+        let known = [uploaded("app.bin", 3)];
+        assert_eq!(lacks(&known, &files, &files[0]), Ok(false));
+        assert_eq!(lacks(&known, &files, &files[1]), Ok(true));
+        // A file that changed on the draft, or one the candidate does not have.
+        for known in [uploaded("app.bin", 4), uploaded("extra.bin", 3)] {
+            let refusal = lacks(&[known], &files, &files[1]).expect_err("a conflict");
+            assert!(
+                refusal.to_string().contains("nothing was overwritten"),
+                "{refusal}"
+            );
+        }
     }
 }

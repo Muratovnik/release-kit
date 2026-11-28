@@ -4,7 +4,9 @@
 //! so an interrupted run resumes from what it proved rather than from what it hoped.
 //!
 //! The publishers this implementation carries here are the local ones: `directory`
-//! publishes and verifies; a hosted run is refused before it writes anything.
+//! publishes and verifies; `github` pushes the tag, publishes a draft through `gh` and
+//! verifies it in the run that publishes it. The Actions publisher, and `verify` of a
+//! GitHub release on its own, are refused before anything is written.
 //!
 //! Every step reconciles first: the tag this run owns, the destination's release and the
 //! previous publication are read again before a write, and a write is recorded as
@@ -163,16 +165,21 @@ fn record_result(report: &mut Report, state: &Value, path: &Path) {
     report.next_action = feedback::next_action(state);
 }
 
-/// Refuse a hosted publisher's run: this implementation carries local publication.
+/// Refuse what this implementation does not carry yet: the Actions publisher, and the
+/// verification of a GitHub release on its own.
 fn require_carried(action: Action, settings: &Value) -> Result<()> {
     let publisher = settings
         .get("publisher")
         .and_then(Value::as_str)
         .unwrap_or("github-actions");
-    if publisher != "directory" {
+    let carried = match publisher {
+        "directory" => true,
+        "github" => action != Action::Verify,
+        _ => false,
+    };
+    if !carried {
         return Err(Error::NotCarried(format!(
-            "release {} with the {publisher} publisher is not carried by this relkit yet; the \
-             directory publisher is",
+            "release {} with the {publisher} publisher is not carried by this relkit yet",
             action.name()
         )));
     }
@@ -195,7 +202,10 @@ fn carry(
             "run/resume require --publish after reviewing release plan; plan is read-only",
         ));
     }
+    // A run that prepares its candidate refuses what it does not carry after its own
+    // refusals of the options it was given.
     if action == Action::Run
+        && !request.prepare
         && let Some(release) = &config::load(&repo.root)?.release
     {
         require_carried(action, &saved_settings(release))?;
@@ -472,19 +482,37 @@ fn prepare_and_bind(
     run_log: &Path,
 ) -> Result<Value> {
     let base = plan(runner, request.version, false)?;
-    if saved::hosted(&base["settings"]) {
-        return Err(Error::NotCarried(
-            "release run --prepare with the github-actions publisher is not carried by this \
-             relkit yet"
-                .into(),
+    let hosted = saved::hosted(&base["settings"]);
+    if !hosted && request.ci_run != 0 {
+        return Err(refused("local preparation needs no --ci-run"));
+    }
+    if hosted
+        && base["settings"]["candidate_jobs"]
+            .as_array()
+            .is_none_or(Vec::is_empty)
+    {
+        return Err(refused(
+            "--prepare runs the local gate once and publishes; the Actions adapter needs \
+             release.candidate_jobs for that and prepares from a CI candidate, not from a \
+             tag-first workflow",
         ));
     }
-    if request.ci_run != 0 {
-        return Err(refused("local preparation needs no --ci-run"));
+    if hosted && request.ci_run < 1 {
+        return Err(refused(
+            "the Actions adapter prepares from a CI candidate: pass --ci-run ID, the completed \
+             tagless workflow run, together with --prepare",
+        ));
     }
     if !request.plan_hash.is_empty() && canonical::fingerprint(&base) != request.plan_hash {
         return Err(refused(
             "reviewed plan is stale; plan again before publishing",
+        ));
+    }
+    if hosted {
+        return Err(Error::NotCarried(
+            "release run --prepare with a CI candidate of the github-actions publisher is not \
+             carried by this relkit yet"
+                .into(),
         ));
     }
     // Opened before the candidate is prepared, so its stage lines reach run.log too and
@@ -881,14 +909,49 @@ fn prepare(
         ));
     }
     state["push_started"] = utc_now().into();
-    if release.publisher != Kind::Directory {
-        return Err(Error::NotCarried(
-            "pushing a release tag is not carried by this relkit yet".into(),
-        ));
+    if release.publisher == Kind::Directory {
+        state["export_started"] = true.into();
+        state["pushed"] = true.into();
+        return save(path, state);
     }
-    state["export_started"] = true.into();
-    state["pushed"] = true.into();
-    save(path, state)
+    save(path, state)?;
+    push(runner, store, state, path, &release.remote)
+}
+
+/// Push the plan's refs to `remote` in one atomic push, and prove from the remote that
+/// they arrived: a failed or lost answer is reconciled before it counts as a failure.
+fn push(
+    runner: &Runner,
+    store: &Publisher,
+    state: &mut Value,
+    path: &Path,
+    remote: &str,
+) -> Result<()> {
+    runner.say("relkit release: push planned refs");
+    stage(runner, path, state, "push", "running")?;
+    let pushes = state["plan"]["pushes"].clone();
+    let mut arguments = vec!["push", "--atomic", remote];
+    arguments.extend(pushes.as_array().into_iter().flatten().map(text));
+    // The repository's pre-push hooks run inside this stage, so their time is its own.
+    runner.stage("push", || {
+        if let Err(error) = runner.repo.call("git", &arguments) {
+            if !matches!(error, Error::Refused(_) | Error::Pending(_)) {
+                return Err(error);
+            }
+            // A lost answer is no proof that the remote write failed.
+            let (pushed, _) = reconcile(runner, store, state)?;
+            save(path, state)?;
+            if !pushed {
+                return Err(error);
+            }
+        }
+        let (pushed, _) = reconcile(runner, store, state)?;
+        if !pushed {
+            return Err(Error::Pending("push was not observed on the server".into()));
+        }
+        Ok(())
+    })?;
+    stage(runner, path, state, "push", "passed")
 }
 
 /// The sizes of the blobs of the tree at `sha`, by object id.
@@ -998,7 +1061,7 @@ fn asset_identity(asset: &Value) -> Result<Value> {
 }
 
 /// The identities of `assets`, in name order, refused unless they are exactly `names`.
-fn asset_set(assets: &[Value], names: &Value) -> Result<Vec<Value>> {
+pub(super) fn asset_set(assets: &[Value], names: &Value) -> Result<Vec<Value>> {
     let mut identities = assets
         .iter()
         .map(asset_identity)
@@ -1018,6 +1081,99 @@ fn asset_set(assets: &[Value], names: &Value) -> Result<Vec<Value>> {
     Ok(identities)
 }
 
+/// The body of `release` as the notes comparison reads it: line ends as LF, without the
+/// newlines it ends on. A directory's manifest records it as its notes.
+fn body_text(store: &Publisher, release: &Published) -> String {
+    let key = match store {
+        Publisher::Directory(_) => "notes",
+        Publisher::GitHub(_) => "body",
+    };
+    let body = text(&release.record[key]).replace("\r\n", "\n");
+    pystr::rstrip_chars(&body, "\n").to_owned()
+}
+
+/// The predicate type of the statement GitHub signs about a release.
+const RELEASE_ATTESTATION_PREDICATE: &str = "https://in-toto.io/attestation/release/v0.2";
+
+/// The SHA-256 of each asset by name, read only from a statement that names exactly
+/// this repository, release and tag. The subject without a name is the release itself:
+/// its SHA-1 is the tag as GitHub resolved it, the tag object of an annotated tag.
+fn attested_assets(
+    statement: &Value,
+    plan: &Value,
+    release: &Published,
+    tag_oid: &str,
+) -> Result<BTreeMap<String, String>> {
+    let predicate = &statement["predicate"];
+    if statement["predicateType"] != RELEASE_ATTESTATION_PREDICATE || !predicate.is_object() {
+        return Err(refused(
+            "release attestation is not a GitHub release statement",
+        ));
+    }
+    let field = |key: &str| shown(predicate.get(key).unwrap_or(&Value::Null));
+    let repository = predicate.get("repository").map_or_else(String::new, shown);
+    if casefold(&repository) != casefold(text(&plan["settings"]["repository"]))
+        || field("repositoryId") != shown(&plan["repository_id"])
+        || field("databaseId") != shown(&release.id)
+        || predicate.get("tag") != Some(&plan["tag"])
+    {
+        return Err(refused(
+            "release attestation names another repository, release or tag",
+        ));
+    }
+    let subjects = match &statement["subject"] {
+        Value::Array(subjects) => subjects.as_slice(),
+        empty if !versions::truthy(empty) => &[],
+        _ => return Err(refused("release attestation carries a malformed subject")),
+    };
+    let mut assets = BTreeMap::new();
+    let mut tagged = 0;
+    for subject in subjects {
+        let digest = &subject["digest"];
+        if !subject.is_object() || !digest.is_object() {
+            return Err(refused("release attestation carries a malformed subject"));
+        }
+        let name = subject.get("name").unwrap_or(&Value::Null);
+        if name.is_null() {
+            if digest.get("sha1").and_then(Value::as_str) != Some(tag_oid) {
+                return Err(refused("release attestation binds a different tag object"));
+            }
+            tagged += 1;
+            continue;
+        }
+        let name = shown(name);
+        filename(&name)?;
+        if assets.contains_key(&name) {
+            return Err(refused("release attestation lists an asset twice"));
+        }
+        let sha256 = shown(digest.get("sha256").unwrap_or(&Value::Null));
+        let hexadecimal = sha256.len() == 64
+            && sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+        if !hexadecimal {
+            return Err(refused(format!(
+                "release attestation asset lacks a SHA-256 digest: {name}"
+            )));
+        }
+        assets.insert(name, sha256);
+    }
+    if tagged != 1 {
+        return Err(refused(
+            "release attestation does not bind exactly one tag object",
+        ));
+    }
+    Ok(assets)
+}
+
+/// Whether `plan` verifies build provenance; a receipt older than the setting was made
+/// when provenance was unconditional, so a missing key reads as required.
+fn required_provenance(plan: &Value) -> bool {
+    plan["settings"]
+        .get("require_provenance")
+        .is_none_or(versions::truthy)
+}
+
 /// The identity of a publication of `plan` whose body must be `notes`.
 fn published_identity(
     store: &Publisher,
@@ -1029,12 +1185,9 @@ fn published_identity(
     let prerelease = Version::parse(text(&plan["version"]))
         .map_err(refused)?
         .is_prerelease();
-    let Publisher::Directory(directory) = store else {
-        return Err(Error::NotCarried(
-            "verifying a GitHub release is not carried by this relkit yet".into(),
-        ));
-    };
-    if release.draft || release.prerelease != prerelease {
+    let directory = matches!(store, Publisher::Directory(_));
+    let immutable = release.record.get("immutable") == Some(&Value::Bool(true));
+    if release.draft || release.prerelease != prerelease || (!directory && !immutable) {
         return Err(refused(
             "release must be published and immutable with the planned prerelease status",
         ));
@@ -1042,14 +1195,36 @@ fn published_identity(
     if release.tag_name != text(&plan["tag"]) {
         return Err(refused("published release names another tag"));
     }
-    let body = text(&release.record["notes"]).replace("\r\n", "\n");
-    if pystr::rstrip_chars(&body, "\n") != notes {
+    if body_text(store, release) != notes {
         return Err(refused(
             "published notes differ from the committed changelog entry",
         ));
     }
-    let assets = asset_set(&directory.assets(&release.id)?, &plan["assets"])?;
-    directory.verify(plan, release, tag_oid)?;
+    let assets = asset_set(&store.assets(&release.id)?, &plan["assets"])?;
+    match store {
+        Publisher::Directory(directory) => directory.verify(plan, release, tag_oid)?,
+        Publisher::GitHub(github) => {
+            // Everything above came from unsigned answers. GitHub also signs a statement
+            // about an immutable release and its exact files; the two must agree, so a
+            // rewritten answer cannot decide what was published.
+            let statement = github.release_attestation(text(&plan["tag"]))?;
+            let attested = attested_assets(&statement, plan, release, tag_oid)?;
+            let reported: BTreeMap<String, String> = assets
+                .iter()
+                .map(|asset| {
+                    let digest = text(&asset["digest"]);
+                    let digest = digest.strip_prefix("sha256:").unwrap_or(digest);
+                    (text(&asset["name"]).to_owned(), digest.to_owned())
+                })
+                .collect();
+            if attested != reported {
+                return Err(refused(
+                    "GitHub's signed release attestation does not match the reported assets or \
+                     digests",
+                ));
+            }
+        }
+    }
     Ok(json!({
         "release_id": release.id,
         "assets": assets,
@@ -1100,7 +1275,10 @@ fn verify_publication(
     workspace: &mut Scratch,
 ) -> Result<()> {
     let plan = state["plan"].clone();
-    runner.say("relkit release: verifying exported files");
+    runner.say(match store {
+        Publisher::Directory(_) => "relkit release: verifying exported files",
+        Publisher::GitHub(_) => "relkit release: verifying publication and signatures",
+    });
     state["verification"] = "running".into();
     stage(runner, path, state, "publication-verification", "running")?;
     let tag_oid = text(&state["tag_oid"]).to_owned();
@@ -1126,7 +1304,7 @@ fn verify_publication(
             for asset in &assets {
                 let name = text(&asset["name"]);
                 let destination = directory.join(name);
-                store.download(text(&plan["tag"]), name, &destination)?;
+                store.download(text(&plan["tag"]), asset, &destination)?;
                 workspace.remember(&destination)?;
                 let size = std::fs::metadata(&destination)
                     .map(|metadata| metadata.len())
@@ -1157,6 +1335,15 @@ fn verify_publication(
                     "published files differ from the prepared candidate",
                 ));
             }
+        }
+        if let Publisher::GitHub(github) = store {
+            let paths: Vec<PathBuf> = assets
+                .iter()
+                .map(|asset| directory.join(text(&asset["name"])))
+                .collect();
+            runner.stage("signatures", || {
+                github.signatures(text(&plan["tag"]), &paths, required_provenance(&plan))
+            })?;
         }
         Ok((identity, directory, notes))
     })?;
@@ -1243,6 +1430,99 @@ mod tests {
         let bound = json!({"version": "1.0.0",
                            "candidate": {"kind": "local", "attempt": "ab", "sha256": "cd"}});
         assert!(tag_message(&bound).ends_with("\nRelease candidate: local/ab cd"));
+    }
+
+    #[test]
+    fn a_github_run_pushes_after_the_tag_and_verifies_after_the_push() {
+        let github = json!({"plan": {"settings": {"publisher": "github"}}});
+        assert_eq!(
+            stages_of(&github),
+            [
+                "local-checks",
+                "worktree-audit",
+                "history-audit",
+                "annotated-tag",
+                "push",
+                "publication-verification",
+                "application-smoke",
+            ]
+        );
+    }
+
+    /// GitHub's statement about release 7 of `example/project`, tag object `tag`, with
+    /// the subjects `assets` beside the release itself.
+    fn statement(tag: &str, assets: Value) -> Value {
+        let mut subject = vec![json!({"uri": "pkg:github/example/project@v1.0.0",
+                                      "digest": {"sha1": tag}})];
+        subject.extend(assets.as_array().cloned().unwrap_or_default());
+        json!({
+            "predicateType": RELEASE_ATTESTATION_PREDICATE,
+            "subject": subject,
+            "predicate": {"repository": "Example/Project", "repositoryId": "4242",
+                          "databaseId": "7", "tag": "v1.0.0"},
+        })
+    }
+
+    #[test]
+    fn a_release_statement_is_read_only_for_this_release_and_tag_object() {
+        let plan = json!({"tag": "v1.0.0", "repository_id": 4242,
+                          "settings": {"repository": "example/project"}});
+        let release = Published {
+            id: 7.into(),
+            tag_name: "v1.0.0".into(),
+            draft: false,
+            prerelease: false,
+            record: json!({}),
+        };
+        let tag = "1".repeat(40);
+        let sha = "b".repeat(64);
+        let asset = json!([{"name": "app.bin", "digest": {"sha256": sha}}]);
+        let attested =
+            attested_assets(&statement(&tag, asset.clone()), &plan, &release, &tag).expect("read");
+        assert_eq!(
+            attested,
+            BTreeMap::from([("app.bin".to_owned(), sha.clone())])
+        );
+        let refused_with = |statement: Value, expected: &str| {
+            let refusal = attested_assets(&statement, &plan, &release, &tag).expect_err(expected);
+            assert!(refusal.to_string().contains(expected), "{refusal}");
+        };
+        // Another release, another repository or another tag.
+        for (key, value) in [
+            ("databaseId", "8"),
+            ("repository", "example/other"),
+            ("tag", "v1.0.1"),
+        ] {
+            let mut other = statement(&tag, asset.clone());
+            other["predicate"][key] = value.into();
+            refused_with(other, "names another repository, release or tag");
+        }
+        refused_with(
+            statement(&"2".repeat(40), asset.clone()),
+            "binds a different tag object",
+        );
+        let twice = json!([{"name": "app.bin", "digest": {"sha256": sha}},
+                           {"name": "app.bin", "digest": {"sha256": sha}}]);
+        refused_with(statement(&tag, twice), "lists an asset twice");
+        let short = json!([{"name": "app.bin", "digest": {"sha256": "abc"}}]);
+        refused_with(statement(&tag, short), "lacks a SHA-256 digest: app.bin");
+        let mut untagged = statement(&tag, asset.clone());
+        untagged["subject"] = asset;
+        refused_with(untagged, "does not bind exactly one tag object");
+        let mut unsigned = statement(&tag, json!([]));
+        unsigned["predicateType"] = "https://example.invalid/other".into();
+        refused_with(unsigned, "is not a GitHub release statement");
+    }
+
+    #[test]
+    fn provenance_is_required_unless_the_plan_waives_it() {
+        assert!(required_provenance(&json!({"settings": {}})));
+        assert!(required_provenance(
+            &json!({"settings": {"require_provenance": true}})
+        ));
+        assert!(!required_provenance(
+            &json!({"settings": {"require_provenance": false}})
+        ));
     }
 
     #[test]
