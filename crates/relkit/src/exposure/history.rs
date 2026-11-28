@@ -824,7 +824,11 @@ impl<'p> History<'p> {
                 .iter()
                 .map(|provider| escape(&provider.name)),
         );
-        let expression = format!("({})", patterns.join("|"));
+        // One line of standard input, never an argument: the expression carries the
+        // owner's private values, and a command line shows in process lists and Git
+        // trace logs. No value holds a line break (every source refuses one), so it
+        // stays one pattern.
+        let expression = format!("({})\n", patterns.join("|"));
         let searches = search(root, commits, &expression, cancel)?;
         let mut failures = Vec::new();
         let mut seen: HashSet<String> = HashSet::new();
@@ -1173,7 +1177,8 @@ fn sizes(root: &Path, objects: &[&String], cancel: &Cancel) -> Result<Vec<(Strin
 }
 
 /// The content search over the trees of `commits`: a few Git processes at once, each
-/// searching one batch of commits, the results in the order of the batches.
+/// searching one batch of commits, the results in the order of the batches. Each reads
+/// `expression`, one line, from its standard input.
 fn search(
     root: &Path,
     commits: &[&str],
@@ -1192,10 +1197,11 @@ fn search(
                     let Some(batch) = batches.get(index) else {
                         break;
                     };
-                    let mut arguments = vec!["grep", "-I", "-i", "-n", "-E", expression];
+                    let mut arguments = vec!["grep", "-I", "-i", "-n", "-E", "-f", "-"];
                     arguments.extend(batch.iter().copied());
                     arguments.push("--");
-                    let output = git::run(root, &arguments, None, cancel);
+                    let patterns = Some(expression.as_bytes().to_vec());
+                    let output = git::run(root, &arguments, patterns, cancel);
                     *slots[index].lock().expect("the search slot") = Some(output);
                 }
             });
