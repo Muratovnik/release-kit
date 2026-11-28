@@ -2,7 +2,9 @@ description = """
 The commit guard is the early warning; the pre-push guard is the gate. A commit-msg hook
 release-kit did not write is left as it is: `protect install` still installs the
 pre-push guard, exit 0, reports the commit guard as skipped and warns with the reason,
-which says how to call the commit audit from that hook."""
+which says how to call the commit audit from that hook. The Rust implementation runs
+protect itself (RELKIT_DELEGATE=0), as the pinned build the wrapper starts would, so the
+cache and the mirror see only what protect does."""
 
 [fixture]
 mirror = true
@@ -32,6 +34,7 @@ args = ["protect", "install", "--json"]
 
 [run.env]
 RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
 
 [expect]
 exit = 0

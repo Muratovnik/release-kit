@@ -3,7 +3,9 @@ The whole-history guard an older release-kit wrote, which runs `audit --history`
 every push, still carries the guard's marker line, so `protect install` recognises it as
 release-kit's and refreshes it with the current guard, exit 0: the hook no longer judges
 the whole history. `protect check` then finds both guards installed, with no warning,
-the older template's among them."""
+the older template's among them. The Rust implementation runs protect itself
+(RELKIT_DELEGATE=0), as the pinned build the wrapper starts would, so the cache and the
+mirror see only what protect does."""
 
 [fixture]
 mirror = true
@@ -29,6 +31,7 @@ executable = true
 args = ["protect", "install", "--json"]
 [steps.env]
 RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
 [steps.expect]
 exit = 0
 json = """
@@ -46,6 +49,7 @@ json = """
 args = ["protect", "check", "--json"]
 [steps.env]
 RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
 [steps.expect]
 exit = 0
 stderr = [

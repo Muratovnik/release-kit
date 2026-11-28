@@ -3,7 +3,9 @@ A hook that carries the guard's marker line is release-kit's, whatever else it h
 edited guard is replaced, not refused. `protect install` writes both guards over the
 edited pre-push and commit-msg hooks, with exit 0, and the edits are gone. Each
 implementation writes the guard of its own layout; what both share is that the marker
-line decides."""
+line decides. The Rust implementation runs protect itself (RELKIT_DELEGATE=0), as the
+pinned build the wrapper starts would, so the cache and the mirror see only what protect
+does."""
 
 [fixture]
 mirror = true
@@ -42,6 +44,7 @@ args = ["protect", "install", "--json"]
 
 [run.env]
 RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
 
 [expect]
 exit = 0

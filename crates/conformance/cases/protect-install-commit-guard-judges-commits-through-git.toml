@@ -6,7 +6,9 @@ commit with exit 1, both through `commit -a` and through a commit of a pathspec,
 Git makes in a temporary index the hook inherits. An amend is judged by its new message.
 A merge is judged by its message too, and the merge it refused completes with a clean
 one. A commit in a linked worktree runs the same hook from the common Git directory,
-with an absolute path to it, and is refused and passed the same way."""
+with an absolute path to it, and is refused and passed the same way. The Rust
+implementation runs protect itself (RELKIT_DELEGATE=0), as the pinned build the wrapper
+starts would, so the cache and the mirror see only what protect does."""
 
 [fixture]
 mirror = true
@@ -29,6 +31,7 @@ message = "docs: start the project"
 args = ["protect", "install", "--json"]
 [steps.env]
 RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
 [steps.expect]
 exit = 0
 json = """

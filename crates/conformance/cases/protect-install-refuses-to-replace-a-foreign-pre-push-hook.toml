@@ -4,7 +4,9 @@ project's own: `protect install` refuses to replace it with exit 2 and a
 protection_error that names the hook and the two ways on, before it writes anything. The
 hook stays as it was, and neither the commit guard nor anything beside the hooks is
 written. The tree carries both layouts, so each implementation reaches the hook it would
-write: the reference its zipapp guard, the Rust implementation the native one."""
+write: the reference its zipapp guard, the Rust implementation the native one. The Rust
+implementation runs protect itself (RELKIT_DELEGATE=0), as the pinned build the wrapper
+starts would, so the cache and the mirror see only what protect does."""
 
 [fixture]
 mirror = true
@@ -34,6 +36,7 @@ args = ["protect", "install", "--json"]
 
 [run.env]
 RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
 
 [expect]
 exit = 2

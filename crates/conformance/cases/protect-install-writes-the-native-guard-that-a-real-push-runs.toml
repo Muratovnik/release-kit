@@ -9,7 +9,9 @@ the release mirror into the cache. A second installation writes nothing and says
 named, so the build can only come from the cache the installation filled: a branch, an
 annotated tag of a pushed commit and a deletion pass with the owner policy enforced; a
 commit passes through the commit guard; and once the tree's pin has changed, the guard
-refuses the push by naming the pin."""
+refuses the push by naming the pin. The Rust implementation runs protect itself
+(RELKIT_DELEGATE=0), as the pinned build the wrapper starts would, so the cache and the
+mirror see only what protect does."""
 
 [fixture]
 remote = true
@@ -37,6 +39,7 @@ message = "release 1.0.0"
 args = ["protect", "install", "--json"]
 [steps.env]
 RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
 [steps.expect]
 exit = 0
 stderr = [
@@ -124,6 +127,7 @@ exec "${0%/*}/relkit-guard/relkit" audit --commit --owner --message "$1" >/dev/n
 args = ["protect", "install", "--json"]
 [steps.env]
 RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
 [steps.expect]
 exit = 0
 stderr = [
