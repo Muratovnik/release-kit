@@ -564,6 +564,11 @@ mod tests {
 
     const ROLE: &str = "RELKIT_PROCESS_TEST_ROLE";
     const HELPER: &str = "process::tests::helper_role";
+    /// How soon an ended tree must be gone. A process that survives keeps running for the
+    /// 60 seconds its helper sleeps, so half of that still tells the two apart. The extra
+    /// margin covers a machine busy with other test runs, where 10 seconds was once
+    /// exceeded.
+    const TREE_ENDED_WITHIN: Duration = Duration::from_secs(30);
 
     fn helper(role: &str) -> Command {
         let mut command = Command::new(std::env::current_exe().expect("test executable"));
@@ -662,7 +667,7 @@ mod tests {
         assert!(matches!(outcome, Err(RunError::TimedOut)), "{outcome:?}");
         // A surviving grandchild would hold the output open for its 60 seconds.
         assert!(
-            started.elapsed() < Duration::from_secs(10),
+            started.elapsed() < TREE_ENDED_WITHIN,
             "{:?}",
             started.elapsed()
         );
@@ -686,7 +691,7 @@ mod tests {
         requester.join().expect("requester");
         assert!(matches!(outcome, Err(RunError::Interrupted)), "{outcome:?}");
         assert!(
-            started.elapsed() < Duration::from_secs(10),
+            started.elapsed() < TREE_ENDED_WITHIN,
             "{:?}",
             started.elapsed()
         );
@@ -703,7 +708,7 @@ mod tests {
         .expect("finished");
         assert!(finished.success());
         assert!(
-            started.elapsed() < Duration::from_secs(10),
+            started.elapsed() < TREE_ENDED_WITHIN,
             "{:?}",
             started.elapsed()
         );
