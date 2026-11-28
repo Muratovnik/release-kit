@@ -136,6 +136,57 @@ pub fn running_from_cache() -> bool {
     }
 }
 
+/// Check the archive at `archive` against `asset`: its size before its digest, so a
+/// download cut short reads as one.
+pub fn verify(archive: &Path, asset: &Asset) -> Result<(), Fault> {
+    let size = std::fs::metadata(archive)
+        .map_err(|error| Fault::Failed(format!("{}: {error}", archive.display())))?
+        .len();
+    if size != asset.size {
+        return Err(Fault::Failed(format!(
+            "{} is {size} bytes where the pin names {}: the download was cut short or \
+             is not the pinned archive",
+            asset.file, asset.size
+        )));
+    }
+    let observed = unpack::file_sha256(archive)?;
+    if observed != asset.sha256 {
+        return Err(Fault::Failed(format!(
+            "SHA-256 mismatch for {}: the pin names {}, the archive has {observed}",
+            asset.file, asset.sha256
+        )));
+    }
+    Ok(())
+}
+
+/// Remove what runs killed more than `age` ago left below `<root>/.partial/`: a live
+/// run's directory is younger. A link is never followed or removed, and what cannot be
+/// removed, such as a directory Windows still holds, is left for a later run.
+pub fn sweep_stale(root: &Path, age: std::time::Duration) {
+    let Ok(entries) = std::fs::read_dir(root.join(PARTIAL)) else {
+        return;
+    };
+    let now = std::time::SystemTime::now();
+    for entry in entries.flatten() {
+        let Ok(metadata) = entry.path().symlink_metadata() else {
+            continue;
+        };
+        let stale = metadata
+            .modified()
+            .ok()
+            .and_then(|modified| now.duration_since(modified).ok())
+            .is_some_and(|elapsed| elapsed > age);
+        if !stale || metadata.file_type().is_symlink() {
+            continue;
+        }
+        let _ = if metadata.is_dir() {
+            std::fs::remove_dir_all(entry.path())
+        } else {
+            std::fs::remove_file(entry.path())
+        };
+    }
+}
+
 fn is_digest(name: &str) -> bool {
     name.len() == 64
         && name
@@ -181,27 +232,17 @@ impl Staging {
         &self.directory
     }
 
-    /// Check the archive at `archive` against `asset`, its size before its digest so a
-    /// download cut short reads as one, and unpack its executable from where the release
-    /// puts it into this directory. Returns the unpacked executable.
+    /// Check the archive at `archive` against `asset` ([`verify`]) and unpack its
+    /// executable from where the release puts it into this directory ([`Self::extract`]).
+    /// Returns the unpacked executable.
     pub fn unpack(&self, archive: &Path, asset: &Asset) -> Result<PathBuf, Fault> {
-        let size = std::fs::metadata(archive)
-            .map_err(|error| Fault::Failed(format!("{}: {error}", archive.display())))?
-            .len();
-        if size != asset.size {
-            return Err(Fault::Failed(format!(
-                "{} is {size} bytes where the pin names {}: the download was cut short or \
-                 is not the pinned archive",
-                asset.file, asset.size
-            )));
-        }
-        let observed = unpack::file_sha256(archive)?;
-        if observed != asset.sha256 {
-            return Err(Fault::Failed(format!(
-                "SHA-256 mismatch for {}: the pin names {}, the archive has {observed}",
-                asset.file, asset.sha256
-            )));
-        }
+        verify(archive, asset)?;
+        self.extract(archive, asset)
+    }
+
+    /// Unpack the executable of the archive at `archive`, already checked against
+    /// `asset`, from where the release puts it into this directory.
+    pub fn extract(&self, archive: &Path, asset: &Asset) -> Result<PathBuf, Fault> {
         let executable = System::current().executable();
         let member = asset.member(executable);
         let staged = self.directory.join(executable);

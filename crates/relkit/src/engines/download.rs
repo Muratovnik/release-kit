@@ -32,6 +32,8 @@ pub struct Network {
     origin: String,
     roots: Roots,
     proxy: Option<Proxy>,
+    /// Refuse a plain `http://` address, and a redirect to one.
+    https_only: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -50,6 +52,17 @@ impl Network {
             origin: RELEASE_HOST.to_owned(),
             roots: Roots::Platform,
             proxy: Proxy::try_from_env(),
+            https_only: true,
+        }
+    }
+
+    /// This network, also reaching plain `http://` addresses: for a download whose size
+    /// and digest are checked against a pin, which the transport cannot change, such as
+    /// a local mirror `RELKIT_DOWNLOAD_URL` names.
+    pub fn allowing_http(self) -> Network {
+        Network {
+            https_only: false,
+            ..self
         }
     }
 
@@ -61,6 +74,7 @@ impl Network {
             origin: origin.to_owned(),
             roots: Roots::Only(vec![ureq::tls::Certificate::from_der(&root).to_owned()]),
             proxy,
+            https_only: true,
         }
     }
 
@@ -71,6 +85,7 @@ impl Network {
             origin: origin.to_owned(),
             roots: Roots::Platform,
             proxy: None,
+            https_only: true,
         }
     }
 
@@ -95,7 +110,7 @@ impl Network {
                     .build(),
             )
             .proxy(self.proxy.clone())
-            .https_only(true)
+            .https_only(self.https_only)
             .user_agent(USER_AGENT)
             .timeout_connect(Some(NETWORK_TIMEOUT))
             .timeout_recv_response(Some(NETWORK_TIMEOUT))
@@ -107,8 +122,22 @@ impl Network {
     /// Write the body at `url` into `output`. A failure names the address, the proxy
     /// when one is used, and what to set when the network needs one.
     pub fn fetch(&self, url: &str, output: &mut dyn Write, cancel: &Cancel) -> Result<(), Fault> {
-        let failed = |error: ureq::Error| Fault::Failed(self.explain(url, &error));
-        let response = self.agent().get(url).call().map_err(failed)?;
+        self.transfer(url, output, cancel)
+            .map_err(|failure| match failure {
+                Failure::Network(error) => Fault::Failed(self.explain(url, &error)),
+                Failure::Store(error) => Fault::Failed(format!("could not store {url}: {error}")),
+                Failure::Interrupted => Fault::Interrupted,
+            })
+    }
+
+    /// Write the body at `url` into `output`, for a caller that words a failure itself.
+    pub fn transfer(
+        &self,
+        url: &str,
+        output: &mut dyn Write,
+        cancel: &Cancel,
+    ) -> Result<(), Failure> {
+        let response = self.agent().get(url).call().map_err(Failure::Network)?;
         let mut body = response
             .into_body()
             .into_with_config()
@@ -117,17 +146,15 @@ impl Network {
         let mut buffer = vec![0; 64 * 1024];
         loop {
             if cancel.requested() {
-                return Err(Fault::Interrupted);
+                return Err(Failure::Interrupted);
             }
             let read = body
                 .read(&mut buffer)
-                .map_err(|error| failed(ureq::Error::Io(error)))?;
+                .map_err(|error| Failure::Network(ureq::Error::Io(error)))?;
             if read == 0 {
                 return Ok(());
             }
-            output
-                .write_all(&buffer[..read])
-                .map_err(|error| Fault::Failed(format!("could not store {url}: {error}")))?;
+            output.write_all(&buffer[..read]).map_err(Failure::Store)?;
         }
     }
 
@@ -163,6 +190,39 @@ impl Network {
             }
             other => format!("could not download {url}{via}: {other}{advice}{offline}"),
         }
+    }
+}
+
+/// Why a transfer stopped.
+#[derive(Debug)]
+pub enum Failure {
+    /// The request failed, or the response or its body did.
+    Network(ureq::Error),
+    /// The body could not be written where it was going.
+    Store(std::io::Error),
+    Interrupted,
+}
+
+/// What went wrong in `error`, naming neither the address nor the proxy: either may
+/// carry a user name and password, and the message ends up in logs that others read.
+pub fn reason(error: &ureq::Error) -> String {
+    if let Some(certificate) = untrusted_certificate(error) {
+        return format!("the server's TLS certificate is not trusted ({certificate})");
+    }
+    match error {
+        ureq::Error::StatusCode(code) => format!("the server answered HTTP {code}"),
+        ureq::Error::Timeout(phase) => format!("timed out ({phase})"),
+        ureq::Error::BodyExceedsLimit(limit) => {
+            format!("the archive is larger than {limit} bytes")
+        }
+        ureq::Error::HostNotFound => "the host was not found".to_owned(),
+        ureq::Error::ConnectionFailed => "the connection failed".to_owned(),
+        ureq::Error::Io(error) => error.to_string(),
+        ureq::Error::RequireHttpsOnly(_) => "the address is not HTTPS".to_owned(),
+        ureq::Error::TooManyRedirects | ureq::Error::RedirectFailed => {
+            "the redirects did not lead to the file".to_owned()
+        }
+        _ => "the request failed".to_owned(),
     }
 }
 

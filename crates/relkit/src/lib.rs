@@ -9,6 +9,7 @@ pub mod canonical;
 pub mod changelog;
 pub mod cli;
 pub mod config;
+pub mod delegate;
 pub mod engines;
 pub mod exposure;
 pub mod fault;

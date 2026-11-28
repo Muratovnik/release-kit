@@ -303,7 +303,7 @@ fn watch(
 }
 
 /// The native process at the root of the tree.
-fn leader(child: &mut Box<dyn ChildWrapper>) -> &mut Child {
+pub(crate) fn leader(child: &mut Box<dyn ChildWrapper>) -> &mut Child {
     // SAFETY: only `Child`'s own wait and kill are called through this reference. Its
     // wait caches the exit status inside `Child`, and every wrapper's wait reads it back
     // from there, so no wrapper's state is bypassed.

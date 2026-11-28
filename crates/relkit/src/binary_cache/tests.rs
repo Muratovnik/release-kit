@@ -469,3 +469,64 @@ fn link_directory(target: &Path, link: &Path) {
         .expect("cmd");
     assert!(status.success(), "mklink /J failed");
 }
+
+#[test]
+fn an_entry_is_recognised_whatever_the_spelling_of_the_cache_root() {
+    let cache = cache();
+    let entry = provision(&cache, &published(Archive::Zip))
+        .expect("published")
+        .path()
+        .to_owned();
+    let base = cache.root.parent().expect("parent").to_owned();
+    std::fs::create_dir_all(base.join("elsewhere")).expect("directory");
+    let around = base
+        .join(".")
+        .join("elsewhere")
+        .join("..")
+        .join(cache.root.file_name().expect("bin"));
+    assert!(is_entry(&entry, &around), "a root spelled through . and ..");
+    if cfg!(windows) {
+        // The variable a Windows cache root comes from may name it in another case and
+        // with forward slashes, as Git Bash passes it on.
+        let respelled = PathBuf::from(
+            cache
+                .root
+                .to_string_lossy()
+                .to_uppercase()
+                .replace('\\', "/"),
+        );
+        assert!(is_entry(&entry, &respelled), "{}", respelled.display());
+        let entry_respelled =
+            PathBuf::from(entry.to_string_lossy().to_lowercase().replace('\\', "/"));
+        assert!(
+            is_entry(&entry_respelled, &cache.root),
+            "{}",
+            entry_respelled.display()
+        );
+    }
+}
+
+#[test]
+fn a_sweep_removes_only_what_is_older_than_its_age_and_never_a_link() {
+    let cache = cache();
+    let partial = cache.root.join(PARTIAL);
+    let old = partial.join("run-old");
+    std::fs::create_dir_all(old.join("nested")).expect("staging");
+    std::fs::write(old.join("nested").join("relkit"), b"x").expect("file");
+    let outside = cache.root.parent().expect("parent").join("outside");
+    std::fs::create_dir_all(&outside).expect("outside");
+    std::fs::write(outside.join("kept"), b"kept").expect("file");
+    link_directory(&outside, &partial.join("run-link"));
+    std::thread::sleep(std::time::Duration::from_millis(50));
+
+    sweep_stale(&cache.root, std::time::Duration::from_secs(24 * 60 * 60));
+    assert!(old.is_dir(), "a younger directory stays");
+
+    sweep_stale(&cache.root, std::time::Duration::ZERO);
+    assert!(!old.exists(), "an older directory goes");
+    assert!(
+        partial.join("run-link").symlink_metadata().is_ok(),
+        "a link is not removed"
+    );
+    assert!(outside.join("kept").is_file(), "nor followed");
+}
