@@ -1,0 +1,56 @@
+description = """
+The history content search reads the owner's private values and workflow names from its
+standard input, never from its command line, which process lists and Git trace logs
+show. With GIT_TRACE pointed at a file, audit --history still refuses a line that holds
+each, with exit 1, and the trace of every Git command it ran holds neither."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+".publication-owner.toml" = '''
+version = 1
+owner_workflows = ["OwnerWorkbench"]
+'''
+
+[[fixture.commits]]
+message = "docs: an early draft"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+"docs/notes.md" = "An early draft about Someservice.\nHanded over through OwnerWorkbench.\n"
+
+[[fixture.commits]]
+message = "docs: rewrite the notes"
+[fixture.commits.files]
+"docs/notes.md" = "Rewritten.\n"
+
+[run]
+args = ["audit", "--history", "--no-download", "--json"]
+
+[run.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+GIT_TRACE = "${scratch}/git-trace.log"
+
+[expect]
+exit = 1
+json = """
+{
+  "data": {"scope": "history", "exposure": {"new": []}},
+  "errors": [
+    "<any order>",
+    {"code": "check_failed", "message": "history blob ${short:HEAD~1:docs/notes.md}:docs/notes.md: private-value"},
+    {"code": "check_failed", "message": "history blob ${short:HEAD~1:docs/notes.md}:docs/notes.md: owner-workflow (declared by the private owner policy)"},
+    {"code": "check_failed", "message": "history ${short:HEAD~1}:docs/notes.md:1: private-value"},
+    {"code": "check_failed", "message": "history ${short:HEAD~1}:docs/notes.md:2: owner-workflow"}
+  ]
+}
+"""
+
+[expect.files_text_absent]
+"${scratch}/git-trace.log" = ["Someservice", "OwnerWorkbench"]

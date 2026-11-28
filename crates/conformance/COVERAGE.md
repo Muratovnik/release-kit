@@ -270,6 +270,7 @@ remote-tracking refs, tags and `refs/pull`, `refs/merge-requests`, `refs/changes
 | a clean history passes; `data` reports `scope`, `untracked_present`, both engines | port | `history-clean-history-passes` |
 | a tracked change refuses with exit 1, naming it; an untracked file is only counted | port | `history-requires-a-clean-tracked-tree` |
 | a value a later commit removed: by blob and by commit and line | port | `history-removed-value-is-still-refused` |
+| the content search keeps private values and owner workflow names off the Git command line, so a Git trace log holds neither | port | `history-content-search-keeps-private-values-off-the-command-line` |
 | commit messages and raw commit headers | port | `history-commit-message-and-header` |
 | path names in history | port | `history-path-name-carries-the-value` |
 | public ref names and annotated tag messages | port | `history-ref-names-and-tag-messages` |

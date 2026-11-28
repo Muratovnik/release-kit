@@ -2195,7 +2195,10 @@ def history_failures(
     patterns.extend(re.escape(name) for name in names)
     patterns.extend(re.escape(name) for name in owner_workflows)
     patterns.extend(re.escape(name) for name in provider_surfaces)
-    expression = "(" + "|".join(patterns) + ")"
+    # One line of standard input, never an argument: the expression carries the owner's
+    # private values, and a command line shows in process lists and Git trace logs. No
+    # value holds a line break (every source refuses one), so it stays one pattern.
+    expression = "(" + "|".join(patterns) + ")\n"
     seen: set[str] = set()
     # A line the owner policy flags in a commit the remote does not have still comes from
     # content the remote holds when that commit inherits the file's blob unchanged. Which
@@ -2208,7 +2211,9 @@ def history_failures(
         searches = list(
             pool.map(
                 lambda batch: _git(
-                    root, ["grep", "-I", "-i", "-n", "-E", expression, *batch, "--"]
+                    root,
+                    ["grep", "-I", "-i", "-n", "-E", "-f", "-", *batch, "--"],
+                    stdin=expression,
                 ),
                 batches,
             )
