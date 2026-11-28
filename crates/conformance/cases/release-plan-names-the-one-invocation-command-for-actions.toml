@@ -22,10 +22,6 @@ jobs:
     runs-on: ubuntu-latest
 """
 "relkit.toml" = """
-[exposure]
-check_secrets = false
-check_links = false
-
 [changelog]
 profile = "strict"
 first_version = "1.0.0"

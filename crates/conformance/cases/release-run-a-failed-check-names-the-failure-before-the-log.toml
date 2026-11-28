@@ -2,7 +2,8 @@ description = """
 When a project check fails in release run, the refusal names the configured command and
 its exit status, then the lines of its output that say what failed, and only then the
 log; the receipt, the JSON error and standard error carry the same text. run.log records
-the failing stage as failed with its duration, and no later stage starts."""
+the failing stage as failed with its duration, and no later stage starts. The check
+passed when the candidate was prepared and fails when the run checks again."""
 
 [fixture]
 remote = true
@@ -23,10 +24,6 @@ jobs:
     runs-on: ubuntu-latest
 """
 "relkit.toml" = """
-[exposure]
-check_secrets = false
-check_links = false
-
 [changelog]
 profile = "strict"
 first_version = "1.0.0"
@@ -36,12 +33,13 @@ publisher = "github-actions"
 repository = "example/project"
 workflow = ".github/workflows/release.yml"
 required_jobs = ["publish"]
+candidate_jobs = ["publish"]
 require_provenance = false
 version_file = "VERSION"
 version_pattern = "^([0-9]+[.][0-9]+[.][0-9]+)$"
 assets = ["application.bin", "SHA256SUMS"]
 checksum_file = "SHA256SUMS"
-checks = [["relkit-case-command", "fail", "1", "FAIL: test_widget_total (suite.test_widget.WidgetTests.test_widget_total)", "AssertionError: 3 != 4"]]
+checks = [["relkit-case-command", "fail-if", ".cache/failing", "1", "FAIL: test_widget_total (suite.test_widget.WidgetTests.test_widget_total)", "AssertionError: 3 != 4"]]
 smoke = [["relkit-case-command", "expect-file", "{assets}/application.bin", "application"]]
 smoke_platforms = ["linux", "darwin", "win32"]
 """
@@ -63,20 +61,64 @@ repository_id = 123
 id = 8
 path = ".github/workflows/release.yml"
 
+# The tagless workflow_dispatch run that built the candidate.
+[[fixture.github.runs]]
+id = 35
+path = ".github/workflows/release.yml"
+event = "workflow_dispatch"
+head_sha = "${rev:HEAD}"
+conclusion = "success"
+[[fixture.github.runs.jobs]]
+name = "publish"
+conclusion = "success"
+[[fixture.github.runs.artifacts]]
+name = "release-candidate"
+[fixture.github.runs.artifacts.files]
+"application.bin" = "application"
+"SHA256SUMS" = "1fe289205936c3fdb61158223892c7a8bee6ff4dfa085ea1c094ce0294e32114  application.bin\n"
+"relkit-candidate.json" = '''{"schema": 1, "sha": "${rev:HEAD}", "version": "1.0.0", "tag": "v1.0.0", "repository": "example/project", "workflow": ".github/workflows/release.yml", "workflow_sha256": "${sha256:.github/workflows/release.yml}", "assets": ["application.bin", "SHA256SUMS"], "checksum_file": "SHA256SUMS", "ci": {"id": 35, "attempt": 1}, "files": [{"name": "SHA256SUMS", "size": 82, "digest": "sha256:b44ac3f070eaa7a5e1182324e9dfcdc4eeab79906a7450cbaa521990b8705f94"}, {"name": "application.bin", "size": 11, "digest": "sha256:1fe289205936c3fdb61158223892c7a8bee6ff4dfa085ea1c094ce0294e32114"}]}'''
+
+[[steps]]
+args = ["release", "prepare", "v1.0.0", "--ci-run", "35", "--json"]
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[steps.expect]
+exit = 0
+json = """
+{"data": {"candidate": {"status": "passed", "ci_run": 35}}}
+"""
+
+# From here on the check fails; the ignored file leaves the checkout clean.
+[[steps]]
+program = "relkit-case-command"
+args = ["write", ".cache/failing", "yes"]
+[steps.expect]
+exit = 0
+
 [[steps]]
 args = ["release", "run", "v1.0.0", "--publish", "--json"]
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
 [steps.expect]
 exit = 1
 stderr = ["FAIL: test_widget_total (suite.test_widget.WidgetTests.test_widget_total)"]
 json = '''
-{"errors": [{"code": "release_error", "message": "project command 1/1 `relkit-case-command fail 1 \"FAIL: test_widget_total (suite.test_widget.WidgetTests.test_widget_total)\" \"AssertionError: 3 != 4\"` exited 1:\n  FAIL: test_widget_total (suite.test_widget.WidgetTests.test_widget_total)\n  AssertionError: 3 != 4\nfull output: ${root}/.git/relkit/releases/v1.0.0/run.log"}]}
+{"errors": [{"code": "release_error", "message": "project command 1/1 `relkit-case-command fail-if .cache/failing 1 \"FAIL: test_widget_total (suite.test_widget.WidgetTests.test_widget_total)\" \"AssertionError: 3 != 4\"` exited 1:\n  FAIL: test_widget_total (suite.test_widget.WidgetTests.test_widget_total)\n  AssertionError: 3 != 4\nfull output: ${root}/.git/relkit/releases/v1.0.0/run.log"}]}
 '''
 [steps.expect.files]
 ".git/relkit/releases/v1.0.0/state.json" = { json = '''
-{"error": "project command 1/1 `relkit-case-command fail 1 \"FAIL: test_widget_total (suite.test_widget.WidgetTests.test_widget_total)\" \"AssertionError: 3 != 4\"` exited 1:\n  FAIL: test_widget_total (suite.test_widget.WidgetTests.test_widget_total)\n  AssertionError: 3 != 4\nfull output: ${root}/.git/relkit/releases/v1.0.0/run.log"}
+{"error": "project command 1/1 `relkit-case-command fail-if .cache/failing 1 \"FAIL: test_widget_total (suite.test_widget.WidgetTests.test_widget_total)\" \"AssertionError: 3 != 4\"` exited 1:\n  FAIL: test_widget_total (suite.test_widget.WidgetTests.test_widget_total)\n  AssertionError: 3 != 4\nfull output: ${root}/.git/relkit/releases/v1.0.0/run.log"}
 ''' }
 ".git/relkit/releases/v1.0.0/run.log" = { stages = [
   "preflight start", "preflight done", "local-checks start", "local-checks failed",
-], stages_absent = ["worktree-audit", "history-audit", "annotated-tag"] }
+], stages_absent = ["worktree-audit", "history-audit", "candidate-download", "annotated-tag"] }
 [steps.expect.remote]
 absent = ["refs/tags/v1.0.0"]

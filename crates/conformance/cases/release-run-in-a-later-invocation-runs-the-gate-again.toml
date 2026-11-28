@@ -26,10 +26,6 @@ jobs:
     runs-on: ubuntu-latest
 """
 "relkit.toml" = """
-[exposure]
-check_secrets = false
-check_links = false
-
 [changelog]
 profile = "strict"
 first_version = "1.0.0"
@@ -114,6 +110,12 @@ effect = "error"
 
 [[steps]]
 args = ["release", "prepare", "v1.0.0", "--ci-run", "35", "--json"]
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
 [steps.expect]
 exit = 0
 json = """
@@ -132,6 +134,12 @@ exit = 0
 
 [[steps]]
 args = ["release", "run", "v1.0.0", "--publish", "--plan-hash", "${captured:plan}", "--json"]
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
 [steps.expect]
 exit = 0
 json = """

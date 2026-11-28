@@ -5,6 +5,8 @@
 //! - `write PATH TEXT`: write TEXT to PATH, creating its directories;
 //! - `copy FROM TO`: copy a file, creating the directories of TO;
 //! - `fail CODE LINE...`: print each LINE on standard error and exit with CODE;
+//! - `fail-if PATH CODE LINE...`: as `fail` while PATH exists, else exit 0, so a later
+//!   step of a case can make a command that passed fail;
 //! - `sleep SECONDS`: wait, then exit 0;
 //! - `expect-file PATH [TEXT]`: exit 1 unless PATH is a file, holding exactly TEXT when
 //!   given;
@@ -32,14 +34,12 @@ fn main() -> ExitCode {
         ["copy", from, to] => std::fs::read(from)
             .map_err(|error| format!("cannot read {from}: {error}"))
             .and_then(|bytes| write(Path::new(to), &bytes)),
-        ["fail", code, lines @ ..] => {
-            let Ok(code) = code.parse::<u8>() else {
-                return refuse(NAME, "fail needs an exit code from 0 to 255");
-            };
-            for line in lines {
-                eprintln!("{line}");
+        ["fail", code, lines @ ..] => return fail(code, lines),
+        ["fail-if", path, code, lines @ ..] => {
+            if !Path::new(path).exists() {
+                return ExitCode::SUCCESS;
             }
-            return ExitCode::from(code);
+            return fail(code, lines);
         }
         ["sleep", seconds] => {
             let Ok(seconds) = seconds.parse::<f64>() else {
@@ -62,7 +62,8 @@ fn main() -> ExitCode {
         _ => {
             return refuse(
                 NAME,
-                "not a modelled command: write, copy, fail, sleep, expect-file or print-env",
+                "not a modelled command: write, copy, fail, fail-if, sleep, expect-file or \
+                 print-env",
             );
         }
     };
@@ -73,6 +74,17 @@ fn main() -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+/// Print each of `lines` on standard error and exit with `code`.
+fn fail(code: &str, lines: &[&str]) -> ExitCode {
+    let Ok(code) = code.parse::<u8>() else {
+        return refuse(NAME, "fail needs an exit code from 0 to 255");
+    };
+    for line in lines {
+        eprintln!("{line}");
+    }
+    ExitCode::from(code)
 }
 
 fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {

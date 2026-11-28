@@ -1,7 +1,8 @@
 description = """
-When the tag's workflow finishes and leaves a draft, the reference creates no
-duplicate release and reports the run as pending for the workflow's owner.
-"""
+When the tag's workflow finishes and leaves a complete draft, release run checks the
+draft against the prepared candidate (its files by name, size and digest, and the
+committed notes), publishes that same release and verifies it as any publication. No
+second release is created."""
 
 [fixture]
 remote = true
@@ -171,13 +172,18 @@ STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
 RELKIT_LYCHEE = "${stand_in_lychee}"
 STAND_IN_LYCHEE_VERSION = "0.24.2"
 [steps.expect]
-exit = 3
-stderr = ["CI finished but left a draft"]
+exit = 0
+stderr = ["left a complete draft of v1.2.0; checked against the candidate, publishing it"]
+json = """
+{"data": {"release": {"tag": "v1.2.0", "publication": "published", "verification": "passed",
+  "acceptance": "accepted"}}}
+"""
 [steps.expect.files]
 ".git/relkit/releases/v1.2.0/state.json" = { json = """
-{"publication": "draft", "verification": "not-run"}
+{"publication": "published", "verification": "passed", "ci_verdict": "passed",
+ "publish_intent": true, "ci": {"id": 15, "attempt": 1}}
 """ }
 [steps.expect.github]
-mutations = []
+mutations = ["publish v1.2.0"]
 [steps.expect.remote]
 refs = { "refs/tags/v1.2.0" = "${rev:v1.2.0}", "refs/tags/v1.2.0^{}" = "${rev:HEAD}" }

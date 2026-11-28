@@ -462,3 +462,32 @@ tests in `crates/relkit/src/update/tests.rs`. The case
 
 **Why.** The pin and the wrappers are ordinary tracked files, so Git already keeps
 every earlier state, and a reviewed diff of the index replaces the backup transaction.
+
+## <a id="dx-actions-1"></a>dx-actions-1. A draft the tag's workflow leaves
+
+**What differs.** With `publisher = "github-actions"`, when the run of the tag's push
+finishes with every required job passed and leaves a draft of the tag, `release run` and
+`release resume` check that draft against the prepared candidate and publish it. The
+draft must be the unpublished draft of the tag with the planned prerelease status, its
+body the committed changelog entry, and its files exactly the candidate's by name, size
+and digest. relkit then publishes that same release by its id, reads it again and
+verifies it as any publication. A draft that fails the check is refused with exit 1, it
+stays a draft, and the refusal says nothing was published. The reference publishes
+nothing and reports the run as pending with exit 3 for the workflow's owner to resolve.
+A workflow that publishes the release itself is verified as before in both, and `release
+verify` never publishes a draft. The cases
+`release-run-on-actions-checks-and-publishes-a-draft-the-tag-workflow-left` and
+`release-run-on-actions-refuses-a-draft-with-an-asset-the-candidate-lacks` hold the
+difference.
+
+One check serves `release draft` in the tag's workflow, this publication and the
+`github` publisher's check of the draft it filled; the unit tests in
+`crates/relkit/src/release/draft.rs` hold it. Notes are compared as the verification
+after publication compares them: line ends read as LF and the final newlines dropped.
+`release draft` in the reference also drops trailing spaces from both sides, so a body
+ending in spaces passes it there and is refused here. The verification after
+publication refuses such a body in both.
+
+**Why.** The workflow can then leave the decision to publish with the maintainer's
+local run: the files and notes published are the ones checked against the reviewed
+candidate, and a workflow that still publishes on its own keeps working.

@@ -54,3 +54,5 @@
 "update-on-the-zipapp-layout-refuses-the-move-this-build-does-not-carry" = "DIFFERENCES.md#dx-update-1"
 "update-refresh-re-pins-a-changed-input-at-the-pinned-version" = "DIFFERENCES.md#dx-update-1"
 "update-refresh-without-a-guard-names-protect-install" = "DIFFERENCES.md#dx-update-1"
+"release-run-on-actions-checks-and-publishes-a-draft-the-tag-workflow-left" = "DIFFERENCES.md#dx-actions-1"
+"release-run-on-actions-refuses-a-draft-with-an-asset-the-candidate-lacks" = "DIFFERENCES.md#dx-actions-1"

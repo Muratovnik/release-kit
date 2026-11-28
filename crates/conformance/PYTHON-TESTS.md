@@ -28,7 +28,7 @@ tests. [COVERAGE.md](COVERAGE.md) maps the same surfaces to cases.
 | `test_preexisting_tag_or_draft_not_adopted` | case | `release-plan-refuses-a-planned-tag-that-already-exists`, `release-plan-refuses-a-draft-of-the-planned-tag` |
 | `test_lost_push_response_is_reconciled_without_duplicate_push` | case | `release-run-reconciles-a-push-whose-response-was-lost` |
 | `test_ci_failure_records_publication_separately` | case | `release-run-on-actions-records-a-failed-tag-workflow-apart-from-the-publication` |
-| `test_draft_is_not_republished_and_can_later_resume` | case | `release-run-on-actions-leaves-a-draft-of-the-tag-workflow-pending` (the pending half; GitHub's state cannot change between steps, so the later resume is not a case) |
+| `test_draft_is_not_republished_and_can_later_resume` | case | `release-run-on-actions-checks-and-publishes-a-draft-the-tag-workflow-left` (the Rust implementation publishes a checked draft instead of reporting it pending, [dx-actions-1](DIFFERENCES.md#dx-actions-1); no second release is created) |
 | `test_checksum_and_signature_failures_do_not_run_smoke` | case | `release-run-with-an-unverifiable-asset-signature-does-not-smoke`, `release-run-needs-the-signed-release-statement` (a corrupt download: unit `release::run`, the stand-in serves the bytes it hashed) |
 | `test_a_required_matrix_job_gates_publication_on_every_leg` | case | `release-run-on-actions-needs-every-leg-of-a-required-matrix-job` |
 | `test_one_failed_matrix_leg_names_itself_and_refuses` | case | `release-run-on-actions-names-the-failed-leg-of-a-required-matrix-job` |
