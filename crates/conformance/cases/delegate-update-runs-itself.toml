@@ -1,0 +1,35 @@
+description = """
+`update` is run by the installed relkit itself, never handed to the build the tree pins:
+it moves the repository to another build and is not served by the build it replaces. In
+a tree on the pin layout `relkit update` with an option no relkit knows is refused as
+invalid arguments by the installed relkit, and the pinned archive is not downloaded. The
+same tree hands any other command on: `relkit --version` downloads the pinned build."""
+
+[fixture]
+mirror = true
+pin_layout = true
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+"README.md" = "# Example\n"
+
+[[steps]]
+args = ["update", "--no-such-option"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+
+[steps.expect]
+exit = 2
+stderr_absent = ["relkit wrapper:"]
+mirror_requests = []
+
+[[steps]]
+args = ["--version"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+
+[steps.expect]
+exit = 0
+stdout = ["release-kit "]
+mirror_requests = ["GET ${archive} 200"]

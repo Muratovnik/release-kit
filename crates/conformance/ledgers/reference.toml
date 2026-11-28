@@ -29,3 +29,8 @@
 "commit-owner-change-to-a-guarded-input-warns-by-name" = "DIFFERENCES.md#dx-guard-4"
 "commit-owner-rename-out-of-a-guarded-input-warns-and-fails-on-its-finding" = "DIFFERENCES.md#dx-guard-4"
 "commit-owner-deleted-required-guarded-input-must-be-restored" = "DIFFERENCES.md#dx-guard-4"
+"delegate-runs-the-pinned-build-with-the-same-arguments-input-and-exit-code" = "DIFFERENCES.md#dx-delegate-1"
+"delegate-a-pinned-build-in-the-cache-runs-itself" = "DIFFERENCES.md#dx-delegate-1"
+"delegate-update-runs-itself" = "DIFFERENCES.md#dx-delegate-1"
+"delegate-a-tree-on-the-zipapp-layout-is-judged-without-starting-the-zipapp" = "DIFFERENCES.md#dx-delegate-1"
+"delegate-a-failure-before-the-pinned-build-runs-exits-3" = "DIFFERENCES.md#dx-delegate-1"

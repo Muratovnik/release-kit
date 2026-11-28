@@ -1,0 +1,73 @@
+description = """
+A tree on the zipapp layout, `.github/relkit.pyz` and no pin, is judged by the installed
+relkit itself, from a PATH on which no Python can be found: it never starts the zipapp,
+whose bytes here are not one. The push of nothing passes. Once the tree gets the pin
+back, the same command is handed to the pinned build, which is downloaded."""
+
+[fixture]
+remote = true
+mirror = true
+pin_layout = true
+without_python = true
+
+[[fixture.commits]]
+message = "chore: start the project"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+# The pin is kept in the Git directory, outside the tree, and removed from the tree.
+[fixture.git_dir."relkit-kept.pin"]
+copy = ".github/relkit.pin"
+
+[fixture.worktree]
+remove = [".github/relkit.pin"]
+[fixture.worktree.files]
+".github/relkit.pyz" = "not a zipapp: relkit must not start it\n"
+
+[[steps]]
+args = ["audit", "--push", "--remote", "origin", "--no-download", "--json"]
+stdin = ""
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+
+[steps.expect]
+exit = 0
+stderr = ["relkit audit: nothing is being pushed; passed"]
+stderr_absent = ["relkit wrapper:"]
+mirror_requests = []
+json = """
+{
+  "data": {"scope": "push", "remote": "origin", "pushed_commits": 0},
+  "errors": []
+}
+"""
+
+[[steps]]
+program = "relkit-case-command"
+args = ["copy", ".git/relkit-kept.pin", ".github/relkit.pin"]
+
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["audit", "--push", "--remote", "origin", "--no-download", "--json"]
+stdin = ""
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+
+[steps.expect]
+exit = 0
+stderr = ["relkit audit: nothing is being pushed; passed"]
+stderr_absent = ["relkit wrapper:"]
+mirror_requests = ["GET ${archive} 200"]
+json = """
+{
+  "data": {"scope": "push", "remote": "origin", "pushed_commits": 0},
+  "errors": []
+}
+"""

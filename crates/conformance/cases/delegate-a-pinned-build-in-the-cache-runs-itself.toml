@@ -1,0 +1,76 @@
+description = """
+A pinned build runs itself, whatever the tree it runs in pins: it is the build a wrapper
+or a hook chose, and handing on again could only run another build or itself once more.
+The installed relkit first hands `--version` to the pinned build, which it downloads and
+publishes in the cache. Then the tree's pin is changed to name no build for this system,
+and a pre-commit hook runs the copy of the sh wrapper in hooks/relkit-guard/, whose own
+pin still names the published build: the wrapper finds it in the cache, and the build,
+recognised by its place in the cache, runs `--version` itself instead of refusing the
+tree's pin. The commit is made and nothing more is downloaded."""
+
+[fixture]
+mirror = true
+pin_layout = true
+config = [
+    ["user.name", "Example Maintainer"],
+    ["user.email", "maintainer@example.invalid"],
+]
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+"README.md" = "# Example\n"
+
+[fixture.git_dir."hooks/relkit-guard/relkit"]
+copy = ".github/relkit"
+executable = true
+
+[fixture.git_dir."hooks/relkit-guard/relkit.pin"]
+copy = ".github/relkit.pin"
+
+[fixture.git_dir."hooks/pre-commit"]
+text = """
+#!/bin/sh
+exec "$(git rev-parse --git-path hooks)/relkit-guard/relkit" --version
+"""
+executable = true
+
+[[steps]]
+args = ["--version"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+
+[steps.expect]
+exit = 0
+stdout = ["release-kit "]
+stderr_absent = ["relkit wrapper:"]
+mirror_requests = ["GET ${archive} 200"]
+
+[[steps]]
+program = "relkit-case-command"
+args = [
+    "write",
+    ".github/relkit.pin",
+    """
+format 1
+version 9.9.9
+url https://example.invalid/release-kit/releases/download/v9.9.9
+asset riscv64gc-unknown-none-elf relkit-riscv64gc-unknown-none-elf.tar.gz 1 0000000000000000000000000000000000000000000000000000000000000000
+""",
+]
+
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["commit", "--allow-empty", "--message", "chore: run the pinned build from a hook"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+
+[steps.expect]
+exit = 0
+# Git passes a pre-commit hook's standard output on to its standard error.
+stderr = ["release-kit "]
+stderr_absent = ["relkit wrapper:", "is pinned"]
+mirror_requests = ["GET ${archive} 200"]

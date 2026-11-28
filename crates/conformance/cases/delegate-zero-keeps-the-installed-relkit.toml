@@ -1,0 +1,25 @@
+description = """
+RELKIT_DELEGATE=0 keeps the installed relkit: in a tree that pins a build of relkit, the
+command runs as the installed relkit, and nothing of the pinned build is fetched or run.
+This is how a checkout whose pinned build is not trusted is audited."""
+
+[fixture]
+mirror = true
+pin_layout = true
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+"README.md" = "# Example\n"
+
+[run]
+args = ["--version"]
+[run.env]
+RELKIT_DELEGATE = "0"
+RELKIT_DOWNLOAD_URL = "${mirror}"
+
+[expect]
+exit = 0
+stdout = ["release-kit "]
+stderr_absent = ["relkit wrapper:"]
+mirror_requests = []

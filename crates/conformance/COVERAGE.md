@@ -44,6 +44,8 @@ these scopes also touches them.
 | `overlay` | withdrawn | — |
 | `--version`, as text and under `--json` | port | `version-names-the-engine-pins`, `version-json-lists-the-engine-pins` |
 | bad usage under `--json` | port | `audit-usage-error-json` |
+| the installed relkit hands an invocation to the build `.github/relkit.pin` names, never to `.github/relkit.pyz` ([dx-delegate-1](DIFFERENCES.md#dx-delegate-1)) | port, simplified | `delegate-runs-the-pinned-build-with-the-same-arguments-input-and-exit-code`, `delegate-a-pinned-build-in-the-cache-runs-itself`, `delegate-update-runs-itself`, `delegate-a-tree-on-the-zipapp-layout-is-judged-without-starting-the-zipapp`, `delegate-a-failure-before-the-pinned-build-runs-exits-3`; the order of the rules and the root by the Rust unit tests in `crates/relkit/src/delegate/tests.rs` |
+| `RELKIT_DELEGATE=0` keeps the installed relkit | port | `delegate-zero-keeps-the-installed-relkit` |
 
 ## `relkit.toml` keys (`[exposure]`)
 

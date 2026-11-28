@@ -1,0 +1,79 @@
+description = """
+The installed relkit, run in a tree on the pin layout, hands the whole invocation to the
+build .github/relkit.pin names. The cache is empty, so it downloads the pinned archive
+of the relkit under test from the release mirror RELKIT_DOWNLOAD_URL names, checks it
+and publishes it in the cache, and the pinned build runs with the same arguments and the
+same standard input, its exit code the command's: the pre-push lines name one pushed
+commit, whose message names a private value, and the audit fails with exit 1 and its
+JSON envelope. The second run takes the build from the cache and downloads nothing."""
+
+[fixture]
+remote = true
+mirror = true
+pin_layout = true
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[[fixture.commits]]
+message = "docs: describe Someservice"
+[fixture.commits.files]
+"docs/notes.md" = "Nothing private.\n"
+
+[[steps]]
+args = ["audit", "--push", "--remote", "origin", "--no-download", "--json"]
+stdin = "refs/heads/main ${rev:HEAD} refs/heads/main ${rev:refs/remotes/origin/main}\n"
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[steps.expect]
+exit = 1
+stderr_absent = ["relkit wrapper:"]
+mirror_requests = ["GET ${archive} 200"]
+json = """
+{
+  "data": {"scope": "push", "remote": "origin", "pushed_commits": 1},
+  "errors": [
+    {"code": "check_failed", "message": "history ${short:HEAD}: commit-message: private-value"}
+  ]
+}
+"""
+
+[[steps]]
+args = ["audit", "--push", "--remote", "origin", "--no-download", "--json"]
+stdin = "refs/heads/main ${rev:HEAD} refs/heads/main ${rev:refs/remotes/origin/main}\n"
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[steps.expect]
+exit = 1
+stderr_absent = ["relkit wrapper:"]
+mirror_requests = ["GET ${archive} 200"]
+json = """
+{
+  "data": {"scope": "push", "remote": "origin", "pushed_commits": 1},
+  "errors": [
+    {"code": "check_failed", "message": "history ${short:HEAD}: commit-message: private-value"}
+  ]
+}
+"""

@@ -342,3 +342,42 @@ code (`commit-owner-change-to-a-guarded-input-warns-by-name`,
 
 **Why.** The owner learns at the commit, not at the push, that the change needs a
 review, and the commit is not blocked.
+
+## <a id="dx-delegate-1"></a>dx-delegate-1. The installed relkit and the pin layout
+
+**What differs.** The installed `relkit` hands an invocation on only to the build a
+repository pins in `.github/relkit.pin`, never to `.github/relkit.pyz`. It applies these
+rules in order, the first that fits deciding:
+
+1. A build running from the binary cache, recognised by the canonical path of its
+   executable below `<cache>/<sha256>/`, runs itself. The path decides, not an
+   environment variable, so the processes it starts inherit no marker.
+2. `RELKIT_DELEGATE=0` runs the installed relkit, as with the reference.
+3. `relkit update` runs the installed relkit.
+4. In a repository with `.github/relkit.pin`, at `--root` or else at the top of the
+   working directory's repository, the build the pin names for this system is taken from
+   the cache or downloaded as the wrappers download it: from the pin's `url` or from
+   `RELKIT_DOWNLOAD_URL`, in up to three attempts, its size and then its digest checked,
+   and published without writing over an entry. It runs with the same arguments,
+   standard input, output and error and environment, from the repository's top when no
+   `--root` is given; on Unix it replaces the process, on Windows it runs as a child in a
+   job object and its exit code is passed on whole. A failure before it runs exits 3
+   with nothing on standard output and a message starting `relkit wrapper:` that names
+   the setting an address came from, never the address. Any build outside the cache
+   hands on, even one of the pinned version.
+5. Without a pin it runs itself. In a tree on the zipapp layout it judges the tree
+   itself and never starts the zipapp.
+
+The reference's installed command hands every invocation in a tree with
+`.github/relkit.pyz` to that zipapp, run by its own Python interpreter, and knows no pin.
+The cases `delegate-runs-the-pinned-build-with-the-same-arguments-input-and-exit-code`,
+`delegate-a-pinned-build-in-the-cache-runs-itself`, `delegate-update-runs-itself`,
+`delegate-a-tree-on-the-zipapp-layout-is-judged-without-starting-the-zipapp` and
+`delegate-a-failure-before-the-pinned-build-runs-exits-3` hold the rules; the order of
+the rules, the lookup of the root and the exit code passed whole on Windows are held by
+the Rust unit tests in `crates/relkit/src/delegate/tests.rs`. The case
+`delegate-zero-keeps-the-installed-relkit` is met by both.
+
+**Why.** The installed relkit starts no Python. A repository that pins its build is
+judged by that build wherever relkit is run from, and the exact behaviour of a pinned
+zipapp stays available as `python .github/relkit.pyz`.

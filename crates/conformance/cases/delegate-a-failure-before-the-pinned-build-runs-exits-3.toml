@@ -1,0 +1,65 @@
+description = """
+When the pinned build cannot be had, the installed relkit fails as a wrapper does: exit
+3, nothing on standard output even under --json, and a message on standard error that
+starts with `relkit wrapper:`, so a caller can tell that relkit itself has not run. A
+mirror without the archive is tried three times, and the message names the setting the
+address came from, never the address. A pin that names no build for this system is
+refused before anything is downloaded."""
+
+[fixture]
+mirror = true
+pin_layout = true
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+"README.md" = "# Example\n"
+
+[[steps]]
+args = ["audit", "--json"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}/elsewhere"
+
+[steps.expect]
+exit = 3
+stdout_exact = ""
+stderr = [
+    "relkit wrapper: could not download ${archive} of relkit 0.0.0-conformance from RELKIT_DOWNLOAD_URL after 3 attempts: the server answered HTTP 404",
+]
+stderr_absent = ["${mirror}", "127.0.0.1"]
+mirror_requests = [
+    "GET elsewhere/${archive} 404",
+    "GET elsewhere/${archive} 404",
+    "GET elsewhere/${archive} 404",
+]
+
+[[steps]]
+program = "relkit-case-command"
+args = [
+    "write",
+    ".github/relkit.pin",
+    """
+format 1
+version 9.9.9
+url https://example.invalid/release-kit/releases/download/v9.9.9
+asset riscv64gc-unknown-none-elf relkit-riscv64gc-unknown-none-elf.tar.gz 1 0000000000000000000000000000000000000000000000000000000000000000
+""",
+]
+
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["audit", "--json"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+
+[steps.expect]
+exit = 3
+stdout_exact = ""
+stderr = ["relkit wrapper: no build for ", " is pinned in .github/relkit.pin"]
+mirror_requests = [
+    "GET elsewhere/${archive} 404",
+    "GET elsewhere/${archive} 404",
+    "GET elsewhere/${archive} 404",
+]
