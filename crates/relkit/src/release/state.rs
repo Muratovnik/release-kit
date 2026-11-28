@@ -29,6 +29,13 @@ pub fn receipt_path(repo: &Repo, tag: &str) -> Result<PathBuf> {
     Ok(service.join("releases").join(tag).join("state.json"))
 }
 
+/// Write `state` to the receipt at `path` in the reference's bytes, whole or not at all.
+/// Keys it does not know stay as they were read: the receipt is one JSON object.
+pub fn save(path: &Path, state: &Value) -> Result<()> {
+    storage::atomic_write(path, ".receipt-", canonical::pretty(state).as_bytes())?;
+    Ok(())
+}
+
 /// The version and tag a version argument names: SemVer, with or without a `v`.
 pub fn version_tag(value: &str) -> Result<(String, String)> {
     let version = crate::changelog::normalize(value);

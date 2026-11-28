@@ -78,6 +78,59 @@ pub fn same_file(first: &Path, second: &Path) -> bool {
     }
 }
 
+pub use platform::Identity;
+
+/// The identity of the file at `path`, which a file put in its place does not share.
+pub fn identity(path: &Path) -> io::Result<Identity> {
+    platform::identity(path)
+}
+
+/// How often a rename Windows refuses for a moment is tried, and the first pause.
+const REPLACE_ATTEMPTS: u32 = 6;
+const REPLACE_BACKOFF: Duration = Duration::from_millis(50);
+
+/// Write `bytes` to the service path `path` so that a reader finds its old contents or
+/// all of the new: into a new file beside it named `prefix` and a random suffix, synced
+/// to disk, then renamed over it. A scanner opening the new file is enough for Windows
+/// to refuse the rename for a moment, so a refused rename is retried briefly. The new
+/// file does not outlive a failure.
+pub fn atomic_write(path: &Path, prefix: &str, bytes: &[u8]) -> Result<(), Fault> {
+    use std::io::Write as _;
+    let path = checked(path)?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| Fault::Failed(format!("{}: no parent directory", path.display())))?;
+    std::fs::create_dir_all(parent).map_err(storage_error(parent))?;
+    let (temporary, mut file) =
+        make_unique_file(parent, prefix, "").map_err(storage_error(parent))?;
+    let synced = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    let outcome = synced
+        .map_err(storage_error(&temporary))
+        .and_then(|()| checked(&path).map(drop))
+        .and_then(|()| replace(&temporary, &path).map_err(storage_error(&path)));
+    if outcome.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    outcome
+}
+
+fn replace(temporary: &Path, path: &Path) -> io::Result<()> {
+    let mut attempt = 0;
+    loop {
+        match std::fs::rename(temporary, path) {
+            Err(error)
+                if error.kind() == io::ErrorKind::PermissionDenied
+                    && attempt + 1 < REPLACE_ATTEMPTS =>
+            {
+                attempt += 1;
+                std::thread::sleep(REPLACE_BACKOFF * attempt);
+            }
+            done => return done,
+        }
+    }
+}
+
 // Directories this process already inspected. A repository has a handful of ancestors
 // and thousands of service paths beneath them; asking again about a directory already
 // inspected tells nothing new. A missing path or a file is asked about every time: one
@@ -1093,5 +1146,44 @@ mod tests {
                 .map(|(_, value)| value);
             assert_eq!(value, Some(&root.clone().into_os_string()), "{name}");
         }
+    }
+
+    /// The file is replaced, not rewritten in place: a reader holding the old one keeps
+    /// it whole, the name then holds a new file, and nothing else is left beside it.
+    #[test]
+    fn an_atomic_write_replaces_the_file_and_leaves_nothing_beside_it() {
+        let directory = tempfile::tempdir().expect("directory");
+        let root = dunce::canonicalize(directory.path()).expect("canonical");
+        let path = root.join("releases").join("v1.0.0").join("state.json");
+        atomic_write(&path, ".receipt-", b"{\"old\": true}\n").expect("first write");
+        let before = identity(&path).expect("identity");
+        let held = std::fs::read(&path).expect("read");
+        atomic_write(&path, ".receipt-", b"{\"new\": true}\n").expect("second write");
+        assert_eq!(held, b"{\"old\": true}\n");
+        assert_eq!(std::fs::read(&path).expect("read"), b"{\"new\": true}\n");
+        assert_ne!(identity(&path).expect("identity"), before);
+        let names: Vec<_> = std::fs::read_dir(path.parent().expect("parent"))
+            .expect("listing")
+            .map(|item| item.expect("entry").file_name())
+            .collect();
+        assert_eq!(names, ["state.json"]);
+    }
+
+    /// A rename that cannot happen leaves the destination as it was and removes the new
+    /// file: here the destination is a directory, which no file replaces.
+    #[test]
+    fn a_failed_atomic_write_keeps_the_destination_and_removes_its_new_file() {
+        let directory = tempfile::tempdir().expect("directory");
+        let root = dunce::canonicalize(directory.path()).expect("canonical");
+        let path = root.join("state.json");
+        std::fs::create_dir(&path).expect("directory in the file's place");
+        std::fs::write(path.join("kept"), b"kept").expect("write");
+        atomic_write(&path, ".receipt-", b"{}\n").expect_err("a directory is not replaced");
+        assert_eq!(std::fs::read(path.join("kept")).expect("read"), b"kept");
+        let names: Vec<_> = std::fs::read_dir(&root)
+            .expect("listing")
+            .map(|item| item.expect("entry").file_name())
+            .collect();
+        assert_eq!(names, ["state.json"]);
     }
 }
