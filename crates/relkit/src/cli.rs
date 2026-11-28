@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use clap::error::ErrorKind;
-use clap::{ArgGroup, Args, CommandFactory, Parser, Subcommand};
+use clap::{ArgGroup, Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use serde_json::{Map, Value};
 
 use crate::audit::{Console, Verdict};
@@ -28,6 +28,7 @@ use crate::notes;
 use crate::output::{Report, VERSION, dumps};
 use crate::owner;
 use crate::process;
+use crate::release;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -55,6 +56,8 @@ enum Command {
     Audit(Audit),
     /// Print the changelog entry for a version, for use as release notes.
     Notes(Notes),
+    /// Choose the next version, or read a saved release receipt.
+    Release(Release),
 }
 
 /// The arguments of `relkit audit`, every one the reference accepts.
@@ -133,6 +136,56 @@ impl Notes {
             .as_deref()
             .filter(|output| !output.as_os_str().is_empty())
     }
+}
+
+/// The arguments of `relkit release`: the actions this implementation carries, and the
+/// reference's options they refuse.
+#[derive(Debug, Args)]
+#[command(args_override_self = true)]
+struct Release {
+    action: ReleaseAction,
+    /// SemVer version or v-prefixed tag; omitted for next
+    #[arg(default_value = "")]
+    version: String,
+    #[arg(long)]
+    bump: Option<BumpArgument>,
+    /// Owning repository
+    #[arg(long, default_value = ".")]
+    root: PathBuf,
+    /// Authorize the reviewed tag, destination and publication effects
+    #[arg(long)]
+    publish: bool,
+    /// Require the exact reviewed plan fingerprint
+    #[arg(long, default_value = "")]
+    plan_hash: String,
+    /// Forbid audit engine downloads (release assets still download)
+    #[arg(long)]
+    no_download: bool,
+    /// Actions adapter, prepare or run --prepare: exact completed tagless workflow run ID
+    #[arg(long, default_value_t = 0)]
+    ci_run: u64,
+    /// CI bundle/promote/draft: repository-local asset directory
+    #[arg(long, default_value = "")]
+    assets: String,
+    /// Run only: prepare the candidate in this same invocation and publish it
+    #[arg(long)]
+    prepare: bool,
+    /// Abandon only: why this recorded, unpublished attempt will never be published
+    #[arg(long, default_value = "")]
+    reason: String,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum ReleaseAction {
+    Next,
+    Status,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum BumpArgument {
+    Patch,
+    Minor,
+    Major,
 }
 
 /// How one invocation ended, for the summary line.
@@ -214,6 +267,7 @@ fn execute(arguments: &[OsString], json: bool) -> Option<Ended> {
             code: run_notes(&arguments, json),
             stdout_is_data: arguments.output().is_none(),
         }),
+        Some(Command::Release(arguments)) => Some(run_release(&arguments, json)),
         None => {
             let error =
                 Invocation::command().error(ErrorKind::MissingSubcommand, "a command is required");
@@ -329,6 +383,47 @@ fn run_notes(arguments: &Notes, json: bool) -> u8 {
         print_envelope(report.envelope(&["notes"], Some(&root.to_string_lossy()), exit_code));
     }
     exit_code
+}
+
+fn run_release(arguments: &Release, json: bool) -> Ended {
+    let (action, name) = match arguments.action {
+        ReleaseAction::Next => (release::Action::Next, "next"),
+        ReleaseAction::Status => (release::Action::Status, "status"),
+    };
+    let request = release::Request {
+        root: &arguments.root,
+        action,
+        version: &arguments.version,
+        bump: arguments.bump.map(|bump| match bump {
+            BumpArgument::Patch => release::Bump::Patch,
+            BumpArgument::Minor => release::Bump::Minor,
+            BumpArgument::Major => release::Bump::Major,
+        }),
+        publish: arguments.publish,
+        plan_hash: &arguments.plan_hash,
+        no_download: arguments.no_download,
+        ci_run: arguments.ci_run,
+        assets: &arguments.assets,
+        prepare: arguments.prepare,
+        reason: &arguments.reason,
+        json,
+    };
+    let mut report = Report::default();
+    let exit_code = release::run(&request, &mut report);
+    if json {
+        let root = absolute(&arguments.root);
+        print_envelope(report.envelope(
+            &["release", name],
+            Some(&root.to_string_lossy()),
+            exit_code,
+        ));
+    }
+    Ended {
+        command: format!("release {name}"),
+        status: None,
+        code: exit_code,
+        stdout_is_data: false,
+    }
 }
 
 /// Run the audit these arguments ask for and return its exit code, or the error code

@@ -16,7 +16,7 @@ use toml::{Table, Value};
 use crate::text::paths::reserved_stem;
 use crate::text::pystr;
 
-mod release;
+pub(crate) mod release;
 
 pub use release::{Publisher, Release};
 

@@ -34,7 +34,7 @@ pub const PRIVATE_VALUES_FILE: &str = ".publication-private-values";
 pub const SEMANTIC_POLICY_FILE: &str = ".publication-owner.toml";
 
 /// Variables that would point Git at another repository than the checkout.
-const GIT_LOCATION_OVERRIDES: &[&str] = &[
+pub(crate) const GIT_LOCATION_OVERRIDES: &[&str] = &[
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
     "GIT_COMMON_DIR",
     "GIT_DIR",

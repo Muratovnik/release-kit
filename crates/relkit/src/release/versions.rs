@@ -1,0 +1,464 @@
+//! Published version boundaries and occupied refs, two independent observations
+//! (`release/versions.py`). Only a publication is a boundary: a version tag that no
+//! release publishes neither advances the next number nor is skipped over.
+
+use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
+
+use serde_json::{Map, Value, json};
+
+use super::repo::Repo;
+use super::semver::Version;
+use super::{Bump, Published, Publisher, Result, refused};
+use crate::canonical;
+use crate::config::release::{Publisher as Kind, Release};
+use crate::storage;
+
+/// The largest receipt relkit reads.
+pub const READ_LIMIT: u64 = 2 * 1024 * 1024;
+
+/// The proposal `release next` makes.
+pub struct Next {
+    pub version: String,
+    pub tag: String,
+    /// The latest stable publication this line descends from: its tag, tag object,
+    /// commit and release id.
+    pub previous: Option<Value>,
+    pub bump: Bump,
+    pub occupied: bool,
+}
+
+impl Next {
+    /// `data.next`; `prerelease` stays in the payload, always empty.
+    pub fn to_json(&self) -> Value {
+        json!({
+            "version": self.version,
+            "tag": self.tag,
+            "previous": self.previous,
+            "bump": self.bump.name(),
+            "prerelease": "",
+            "tag_state": self.tag_state(),
+        })
+    }
+
+    pub fn tag_state(&self) -> &'static str {
+        if self.occupied {
+            "occupied"
+        } else {
+            "available"
+        }
+    }
+}
+
+/// The published stable releases whose tag names a version, after the receipts of this
+/// checkout are checked against what the publisher now shows.
+fn records(repo: &Repo, publisher: &Publisher) -> Result<Vec<(Version, Published)>> {
+    let releases: Vec<Published> = publisher
+        .releases()?
+        .into_iter()
+        .filter(|release| !release.draft)
+        .collect();
+    let current = publisher.identity()?;
+    let receipts = storage::service_root(&repo.root, repo.cancel)
+        .map_err(super::Error::from)?
+        .join("releases");
+    if receipts.exists() {
+        for path in receipt_paths(&receipts)? {
+            let state = read_receipt(&repo.root, &path)?;
+            check_recorded(&state, &repo.root, &current, &releases)?;
+        }
+    }
+    let mut records = Vec::new();
+    for release in releases {
+        let Some(number) = release
+            .tag_name
+            .strip_prefix('v')
+            .and_then(|version| Version::parse(version).ok())
+        else {
+            continue;
+        };
+        // A stable-looking tag an outside publisher marked as a preview has never been a
+        // stable boundary.
+        if release.prerelease && !number.is_prerelease() {
+            continue;
+        }
+        records.push((number, release));
+    }
+    Ok(records)
+}
+
+/// Each `<tag>/state.json` below the receipts directory, abandoned attempts included.
+fn receipt_paths(receipts: &Path) -> Result<Vec<std::path::PathBuf>> {
+    let receipts = storage::checked(receipts).map_err(super::Error::from)?;
+    let listing = std::fs::read_dir(&receipts)
+        .map_err(|error| refused(format!("{} could not be read: {error}", receipts.display())))?;
+    let mut paths = Vec::new();
+    for entry in listing {
+        let entry = entry.map_err(|error| {
+            refused(format!("{} could not be read: {error}", receipts.display()))
+        })?;
+        let path = entry.path().join("state.json");
+        if path.is_file() {
+            paths.push(path);
+        }
+    }
+    paths.sort();
+    Ok(paths)
+}
+
+/// A receipt under `root`, bounded in size and parsed.
+pub fn read_receipt(root: &Path, path: &Path) -> Result<Value> {
+    let path = storage::inside(root, path).map_err(super::Error::from)?;
+    let size = std::fs::metadata(&path)
+        .map_err(|error| refused(format!("{} could not be read: {error}", path.display())))?
+        .len();
+    if size > READ_LIMIT {
+        return Err(refused("saved release state exceeds the read limit"));
+    }
+    super::directory::read_json(&path)
+}
+
+/// Whether a stored root names the checkout at `root`, which is already spelled as a
+/// release root: both sides go through the same spelling.
+pub fn same_root(stored: &Value, root: &Path) -> bool {
+    stored
+        .as_str()
+        .and_then(|stored| storage::root_spelling(Path::new(stored)).ok())
+        .is_some_and(|stored| stored == root)
+}
+
+/// Refuse a receipt that is not this checkout's, and one whose recorded publication the
+/// publisher no longer shows as it was.
+fn check_recorded(
+    state: &Value,
+    root: &Path,
+    current: &Value,
+    releases: &[Published],
+) -> Result<()> {
+    let empty = Map::new();
+    let plan = state
+        .get("plan")
+        .and_then(Value::as_object)
+        .unwrap_or(&empty);
+    let fingerprint = canonical::fingerprint(&Value::Object(plan.clone()));
+    if !plan
+        .get("root")
+        .is_some_and(|stored| same_root(stored, root))
+        || state.get("plan_sha256").and_then(Value::as_str) != Some(fingerprint.as_str())
+    {
+        return Err(refused(
+            "invalid local publication receipt; reconcile it explicitly",
+        ));
+    }
+    if plan.get("repository_id").is_some_and(|id| id != current) {
+        return Ok(());
+    }
+    let malformed = || refused("invalid local publication receipt; reconcile it explicitly");
+    let mut known = Vec::new();
+    if state.get("publication").and_then(Value::as_str) == Some("published") {
+        let tag = plan
+            .get("tag")
+            .and_then(Value::as_str)
+            .ok_or_else(malformed)?;
+        let id = state.get("release_id").ok_or_else(malformed)?;
+        known.push((tag, id));
+    }
+    if let Some(previous) = plan.get("previous").filter(|previous| truthy(previous))
+        && let Some(id) = previous.get("release_id")
+    {
+        let tag = previous
+            .get("tag")
+            .and_then(Value::as_str)
+            .ok_or_else(malformed)?;
+        known.push((tag, id));
+    }
+    for (tag, id) in known {
+        let Some(release) = releases
+            .iter()
+            .find(|release| release.tag_name == tag && &release.id == id)
+        else {
+            return Err(refused(
+                "previously recorded published release disappeared or changed identity; \
+                 reconcile explicitly",
+            ));
+        };
+        let prerelease = Version::parse(tag.strip_prefix('v').unwrap_or(tag))
+            .map_err(refused)?
+            .is_prerelease();
+        if release.prerelease != prerelease {
+            return Err(refused(
+                "previously recorded published release changed prerelease status",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Python's truthiness of a JSON value.
+fn truthy(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(flag) => *flag,
+        Value::Number(number) => number.as_f64() != Some(0.0),
+        Value::String(text) => !text.is_empty(),
+        Value::Array(items) => !items.is_empty(),
+        Value::Object(fields) => !fields.is_empty(),
+    }
+}
+
+/// The stable publications this checkout can stand on: each tag held here exactly as
+/// the destination holds it, and reachable from `sha`.
+fn validated(
+    repo: &Repo,
+    refs: &BTreeMap<String, String>,
+    sha: &str,
+    records: &[(Version, Published)],
+) -> Result<Vec<(Version, Value)>> {
+    let local = repo.local_tags()?;
+    let commits = repo.tag_commits()?;
+    let reachable = repo.merged_tags(sha)?;
+    let mut candidates = Vec::new();
+    let mut seen = HashSet::new();
+    for (number, release) in records {
+        // A preview is never a stable boundary, and this implementation plans no preview.
+        if number.is_prerelease() {
+            continue;
+        }
+        let tag = &release.tag_name;
+        if release.prerelease != number.is_prerelease() {
+            return Err(refused(format!(
+                "published prerelease {tag} is not marked as a prerelease"
+            )));
+        }
+        if !seen.insert(tag.clone()) {
+            return Err(refused(format!("multiple published releases claim {tag}")));
+        }
+        let name = format!("refs/tags/{tag}");
+        let held = refs.get(&name).filter(|oid| !oid.is_empty());
+        let Some(oid) = held.filter(|oid| local.get(&name) == Some(*oid)) else {
+            return Err(refused(format!(
+                "published tag {tag} is missing or differs locally/remotely; review and fetch \
+                 explicitly"
+            )));
+        };
+        if !reachable.contains(&name) {
+            return Err(refused(format!(
+                "published tag {tag} is outside this release ancestry; reconcile release lines \
+                 explicitly"
+            )));
+        }
+        candidates.push((
+            number.clone(),
+            json!({
+                "tag": tag,
+                "oid": oid,
+                "sha": commits.get(&name),
+                "release_id": release.id,
+            }),
+        ));
+    }
+    Ok(candidates)
+}
+
+/// The one item of highest precedence, if any; two of equal precedence are refused.
+fn latest<T: Clone>(candidates: &[(Version, T)]) -> Result<Option<T>> {
+    let Some((highest, _)) = candidates
+        .iter()
+        .max_by(|(first, _), (second, _)| first.precedence(second))
+    else {
+        return Ok(None);
+    };
+    let selected: Vec<&T> = candidates
+        .iter()
+        .filter(|(number, _)| number.precedence(highest).is_eq())
+        .map(|(_, item)| item)
+        .collect();
+    if selected.len() != 1 {
+        return Err(refused(
+            "published versions have equal SemVer precedence; reconcile their build \
+             identities explicitly",
+        ));
+    }
+    Ok(Some(selected[0].clone()))
+}
+
+/// The declared first version, without which nothing published means no number.
+fn first(first_version: Option<&str>) -> Result<Version> {
+    first_version
+        .and_then(|first| Version::parse(crate::changelog::normalize(first)).ok())
+        .ok_or_else(|| {
+            refused("no published stable release: declare changelog.first_version explicitly")
+        })
+}
+
+/// The next version after the latest stable publication, raised by `bump`, or the
+/// declared first version when nothing is published yet; with whether its tag is taken.
+pub fn next_version(
+    repo: &Repo,
+    publisher: &Publisher,
+    release: &Release,
+    first_version: Option<&str>,
+    bump: Bump,
+) -> Result<Next> {
+    let refs = if release.publisher == Kind::Directory {
+        repo.local_tags()?
+    } else {
+        repo.remote_refs(&release.remote)?
+    };
+    let records = records(repo, publisher)?;
+    let stable: Vec<(Version, Published)> = records
+        .iter()
+        .filter(|(number, _)| !number.is_prerelease())
+        .cloned()
+        .collect();
+    let core = match latest(&stable)? {
+        Some(published) => {
+            let mut core = Version::parse(published.tag_name.strip_prefix('v').unwrap_or_default())
+                .map_err(refused)?
+                .core;
+            let index = bump.index();
+            core[index] = core[index]
+                .checked_add(1)
+                .ok_or_else(|| refused("the next version does not fit in a version number"))?;
+            for slot in &mut core[index + 1..] {
+                *slot = 0;
+            }
+            core
+        }
+        None => first(first_version)?.core,
+    };
+    let head = repo.git(&["rev-parse", "HEAD"])?;
+    let previous = latest(&validated(repo, &refs, &head, &records)?)?;
+    let version = Version {
+        core,
+        prerelease: Vec::new(),
+        build: Vec::new(),
+    }
+    .to_string();
+    let tag = format!("v{version}");
+    let name = format!("refs/tags/{tag}");
+    let occupied = refs.contains_key(&name) || repo.local_tags()?.contains_key(&name);
+    Ok(Next {
+        version,
+        tag,
+        previous,
+        bump,
+        occupied,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn release(tag: &str, id: Value, prerelease: bool) -> Published {
+        Published {
+            id,
+            tag_name: tag.to_owned(),
+            draft: false,
+            prerelease,
+            record: Value::Null,
+        }
+    }
+
+    /// A receipt of `root` that records `tag` published as release `id` at `destination`.
+    fn receipt(root: &Path, destination: &str, tag: &str, id: Value) -> Value {
+        let plan = json!({
+            "root": root.to_string_lossy(),
+            "tag": tag,
+            "repository_id": destination,
+            "previous": null,
+        });
+        json!({
+            "plan_sha256": canonical::fingerprint(&plan),
+            "plan": plan,
+            "publication": "published",
+            "release_id": id,
+        })
+    }
+
+    fn root() -> std::path::PathBuf {
+        storage::root_spelling(Path::new("project")).expect("absolute")
+    }
+
+    #[test]
+    fn a_receipt_whose_publication_is_still_shown_is_accepted() {
+        let root = root();
+        let state = receipt(&root, "here", "v1.0.0", json!("a"));
+        let shown = [release("v1.0.0", json!("a"), false)];
+        assert_eq!(
+            check_recorded(&state, &root, &json!("here"), &shown),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn a_receipt_of_another_destination_is_ignored() {
+        let root = root();
+        let state = receipt(&root, "elsewhere", "v1.0.0", json!("a"));
+        assert_eq!(check_recorded(&state, &root, &json!("here"), &[]), Ok(()));
+    }
+
+    #[test]
+    fn a_recorded_publication_that_disappeared_or_changed_is_refused() {
+        let root = root();
+        let state = receipt(&root, "here", "v1.0.0", json!("a"));
+        let changed = [release("v1.0.0", json!("b"), false)];
+        for shown in [&[][..], &changed] {
+            let error = check_recorded(&state, &root, &json!("here"), shown).expect_err("gone");
+            assert!(
+                error
+                    .to_string()
+                    .contains("disappeared or changed identity"),
+                "{error}"
+            );
+        }
+        let preview = [release("v1.0.0", json!("a"), true)];
+        let error = check_recorded(&state, &root, &json!("here"), &preview).expect_err("preview");
+        assert!(
+            error.to_string().contains("changed prerelease status"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_receipt_of_another_checkout_or_with_a_changed_plan_is_refused() {
+        let root = root();
+        let other = storage::root_spelling(Path::new("other")).expect("absolute");
+        let foreign = receipt(&other, "here", "v1.0.0", json!("a"));
+        let mut edited = receipt(&root, "here", "v1.0.0", json!("a"));
+        edited["plan"]["tag"] = "v1.0.1".into();
+        for state in [foreign, edited] {
+            let error = check_recorded(&state, &root, &json!("here"), &[]).expect_err("refused");
+            assert_eq!(
+                error.to_string(),
+                "invalid local publication receipt; reconcile it explicitly"
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_stored_root_with_a_lower_case_drive_is_the_same_checkout() {
+        let root = root();
+        let spelled = root.to_string_lossy();
+        let lower = format!("{}{}", spelled[..1].to_ascii_lowercase(), &spelled[1..]);
+        assert!(same_root(&json!(lower), &root));
+        assert!(same_root(&json!(lower.replace('\\', "/")), &root));
+        assert!(!same_root(&json!(format!("{lower}x")), &root));
+    }
+
+    #[test]
+    fn the_latest_is_the_one_of_highest_precedence_and_must_be_alone() {
+        let parse = |text: &str| Version::parse(text).expect(text);
+        assert_eq!(latest::<u8>(&[]), Ok(None));
+        let candidates = [
+            (parse("1.3.9"), 1),
+            (parse("1.10.0"), 2),
+            (parse("1.4.2"), 3),
+        ];
+        assert_eq!(latest(&candidates), Ok(Some(2)));
+        let tied = [(parse("1.0.0+a"), 1), (parse("1.0.0+b"), 2)];
+        assert!(latest(&tied).is_err());
+    }
+}

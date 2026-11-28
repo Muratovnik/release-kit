@@ -552,26 +552,45 @@ fn commit_hash(path: &str) -> Option<&str> {
 }
 
 /// Whether `text` holds a visible commit link whose label is a prefix of the commit it
-/// links to: `(?<![!\\])\[([0-9a-fA-F]{7,64})\]\((https?://[^\s)]+)\)`, matched left to
-/// right without overlap.
+/// links to.
 fn has_commit_link(text: &str) -> bool {
+    commit_links(text).into_iter().any(|(label, url)| {
+        let label = label.to_ascii_lowercase();
+        commit_hash(&url_path(url))
+            .is_some_and(|hash| hash.to_ascii_lowercase().starts_with(&label))
+    })
+}
+
+/// The label and URL of each commit link in `text`:
+/// `(?<![!\\])\[([0-9a-fA-F]{7,64})\]\((https?://[^\s)]+)\)`, matched left to right
+/// without overlap.
+pub(crate) fn commit_links(text: &str) -> Vec<(&str, &str)> {
+    let mut links = Vec::new();
     let mut at = 0;
     while let Some(found) = text[at..].find('[') {
         let open = at + found;
         match commit_link_at(text, open) {
             Some((label, url, end)) => {
-                let label = label.to_ascii_lowercase();
-                if commit_hash(&url_path(url))
-                    .is_some_and(|hash| hash.to_ascii_lowercase().starts_with(&label))
-                {
-                    return true;
-                }
+                links.push((label, url));
                 at = end;
             }
             None => at = open + 1,
         }
     }
-    false
+    links
+}
+
+/// The lines of `text` with comments and code blanked (`changelog._visible_lines`).
+pub(crate) fn visible_lines(text: &str) -> Vec<String> {
+    pystr::splitlines(&visible(text))
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Whether a `### ` section of this title is prose, whose lines need no commit links.
+pub(crate) fn is_editorial(title: &str) -> bool {
+    Section::named(title).is_some_and(Section::editorial)
 }
 
 /// The label, the URL and the end of a commit link opening at `open`, a `[`.
@@ -614,16 +633,16 @@ fn url_path(url: &str) -> String {
         .unwrap_or_default()
 }
 
-struct UrlParts {
-    scheme: String,
-    netloc: String,
-    path: String,
-    query: String,
-    fragment: String,
+pub(crate) struct UrlParts {
+    pub(crate) scheme: String,
+    pub(crate) netloc: String,
+    pub(crate) path: String,
+    pub(crate) query: String,
+    pub(crate) fragment: String,
 }
 
 /// `urllib.parse.urlsplit(url)`; `None` where it raises `ValueError`.
-fn split_url(url: &str) -> Option<UrlParts> {
+pub(crate) fn split_url(url: &str) -> Option<UrlParts> {
     let url: String = url
         .trim_start_matches(|character: char| character <= ' ')
         .chars()
@@ -731,7 +750,7 @@ fn has_hostname(netloc: &str) -> bool {
 
 /// `urllib.parse.unquote`: each run of ASCII has its `%XX` escapes decoded as UTF-8, an
 /// invalid sequence replaced; other characters stay as they are.
-fn unquote(text: &str) -> String {
+pub(crate) fn unquote(text: &str) -> String {
     if !text.contains('%') {
         return text.to_owned();
     }

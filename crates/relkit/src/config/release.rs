@@ -101,7 +101,7 @@ fn truthy(value: Option<&Value>) -> bool {
     }
 }
 
-pub(super) fn release(raw: &Value) -> Result<Release> {
+pub(crate) fn release(raw: &Value) -> Result<Release> {
     let Value::Table(table) = raw else {
         return Err(ConfigError::new("[release] must be a table"));
     };
@@ -372,6 +372,12 @@ fn release_path(value: &str) -> Result<()> {
 }
 
 fn asset_template(template: &str) -> Result<()> {
+    filename(&fill_template(template, "1.2.3", "v1.2.3")?)
+}
+
+/// An asset name template with `{version}` and `{tag}` filled in, as Python's
+/// `str.format` fills it; any other field is refused.
+pub(crate) fn fill_template(template: &str, version: &str, tag: &str) -> Result<String> {
     let mut name = String::new();
     format_markup(template, |literal, field| {
         name.push_str(literal);
@@ -379,8 +385,8 @@ fn asset_template(template: &str) -> Result<()> {
             None => Some(""),
             Some(field) if field.spec.is_empty() && field.conversion.is_none() => {
                 match field.name {
-                    "version" => Some("1.2.3"),
-                    "tag" => Some("v1.2.3"),
+                    "version" => Some(version),
+                    "tag" => Some(tag),
                     _ => None,
                 }
             }
@@ -393,11 +399,11 @@ fn asset_template(template: &str) -> Result<()> {
         Ok(())
     })
     .map_err(ConfigError::new)?;
-    filename(&name)
+    Ok(name)
 }
 
 /// An exact release asset file name.
-fn filename(value: &str) -> Result<()> {
+pub(crate) fn filename(value: &str) -> Result<()> {
     let mut characters = value.chars();
     let valid = characters
         .next()

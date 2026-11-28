@@ -6,28 +6,8 @@
 
 [pending]
 
-# The next release number
-"release-next-a-manifest-naming-another-version-refuses" = "the release coordinator's next action (release next)"
-"release-next-a-publication-without-its-manifest-refuses" = "the release coordinator's next action (release next)"
-"release-next-a-published-tag-missing-here-refuses" = "the release coordinator's next action (release next)"
-"release-next-a-published-tag-outside-this-history-refuses" = "the release coordinator's next action (release next)"
-"release-next-an-occupied-tag-is-reported-and-not-skipped" = "the release coordinator's next action (release next)"
-"release-next-an-unpublished-higher-tag-is-not-a-boundary" = "the release coordinator's next action (release next)"
-"release-next-first-release-is-the-declared-first-version" = "the release coordinator's next action (release next)"
-"release-next-invalid-version-pattern-refuses" = "the release coordinator's next action (release next)"
-"release-next-major-resets-the-minor-and-the-patch" = "the release coordinator's next action (release next)"
-"release-next-minor-resets-the-patch" = "the release coordinator's next action (release next)"
-"release-next-patch-follows-the-published-version" = "the release coordinator's next action (release next)"
-"release-next-takes-no-version" = "the release coordinator's next action (release next)"
-"release-next-unknown-bump-is-a-usage-error" = "the release coordinator's next action (release next)"
-"release-next-version-tags-without-a-publication-leave-the-first-version" = "the release coordinator's next action (release next)"
-"release-next-without-a-first-version-refuses" = "the release coordinator's next action (release next)"
-"release-next-without-a-release-table-refuses" = "the release coordinator's next action (release next)"
-"release-next-without-bump-refuses" = "the release coordinator's next action (release next)"
-
 # Release coordination
 "release-run-publishes-a-prepared-candidate-to-github" = "the release coordinator's prepare, plan and run actions with the github publisher (release prepare, plan, run --publish)"
-"release-status-reads-a-receipt-the-suite-wrote" = "the release coordinator's status action (release status)"
 
 # Release run on GitHub
 # (cases of this surface follow)

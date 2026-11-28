@@ -20,6 +20,7 @@ pub mod output;
 pub mod owner;
 pub mod pin;
 pub mod process;
+pub mod release;
 pub mod rules;
 pub mod storage;
 pub mod text;
