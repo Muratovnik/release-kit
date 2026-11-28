@@ -1,10 +1,14 @@
 //! `relkit release`: the optional release coordinator.
 //!
-//! This holds its store and read side: receipts under `.git/relkit/releases/`, the
-//! repository's Git facts and what a publisher has published, and the two actions that
-//! only read them. `release next` proposes the next version from the latest stable
+//! This holds its store: receipts under `.git/relkit/releases/`, the release lock, the
+//! repository's Git facts and what a publisher has published, and the actions that need
+//! no release run. `release next` proposes the next version from the latest stable
 //! publication; `release status` reads a saved receipt and checks it against the
-//! committed inputs it pinned, contacting no host.
+//! committed inputs it pinned, contacting no host; `release unlock` removes a lock whose
+//! owner is provably gone; `release abandon` records that an unpublished attempt ends.
+//!
+//! A tree on the zipapp layout runs its releases with the Python implementation, so the
+//! actions that write release state refuse there; the reading ones stay available.
 //!
 //! Exit codes are the reference's: 2 for a refusal before a receipt is written (a usage
 //! error, an invalid or missing receipt included), 3 for work still pending.
@@ -12,6 +16,7 @@
 pub mod directory;
 pub mod feedback;
 pub mod github;
+pub mod lock;
 pub mod plan;
 pub mod repo;
 pub mod saved;
@@ -27,7 +32,8 @@ use serde_json::Value;
 
 use crate::config::{self, Publisher as Kind, Release};
 use crate::fault::Fault;
-use crate::output::Report;
+use crate::output::{self, Report, VERSION};
+use crate::pin::{self, Layout};
 use crate::process::{self, Cancel};
 use crate::storage;
 use directory::Directory;
@@ -175,6 +181,19 @@ impl Bump {
 pub enum Action {
     Next,
     Status,
+    Unlock,
+    Abandon,
+}
+
+impl Action {
+    pub fn name(self) -> &'static str {
+        match self {
+            Action::Next => "next",
+            Action::Status => "status",
+            Action::Unlock => "unlock",
+            Action::Abandon => "abandon",
+        }
+    }
 }
 
 /// What one `relkit release` invocation asks for, every option it was given.
@@ -196,27 +215,37 @@ pub struct Request<'a> {
 
 /// Run `request`, record its result in `report` and return the exit code.
 pub fn run(request: &Request, report: &mut Report) -> u8 {
-    match act(request, report, process::interrupts()) {
-        Ok(()) => 0,
-        Err(error) => {
-            let _ = writeln!(std::io::stderr(), "relkit release: {error}");
-            report.error(error.code(), error.to_string());
-            if matches!(error, Error::CleanupUnconfirmed(_)) {
-                report
-                    .data
-                    .insert("process_cleanup".into(), "unconfirmed".into());
-                report.next_action = None;
-            }
-            if matches!(error, Error::Pending(_)) {
-                3
-            } else {
-                2
-            }
+    let mut held = None;
+    let outcome = act(request, report, process::interrupts(), &mut held);
+    if let Err(error) = &outcome {
+        let _ = writeln!(std::io::stderr(), "relkit release: {error}");
+        report.error(error.code(), error.to_string());
+        if matches!(error, Error::CleanupUnconfirmed(_)) {
+            report
+                .data
+                .insert("process_cleanup".into(), "unconfirmed".into());
+            report.next_action = None;
         }
+    }
+    // Given back last, as the reference's `finally` does; owned commands that may still
+    // run keep it held.
+    if let Some(lock) = held {
+        lock.release(matches!(outcome, Err(Error::CleanupUnconfirmed(_))), report);
+    }
+    match outcome {
+        Ok(()) => 0,
+        Err(Error::Pending(_)) => 3,
+        Err(_) => 2,
     }
 }
 
-fn act(request: &Request, report: &mut Report, cancel: &Cancel) -> Result<()> {
+/// Run the action; a lock it takes is left in `held` for [`run`] to give back.
+fn act(
+    request: &Request,
+    report: &mut Report,
+    cancel: &Cancel,
+    held: &mut Option<lock::Lock>,
+) -> Result<()> {
     let spelled = storage::root_spelling(request.root)
         .map_err(|error| refused(format!("{}: {error}", request.root.display())))?;
     let root = storage::checked(&spelled)?;
@@ -225,7 +254,48 @@ fn act(request: &Request, report: &mut Report, cancel: &Cancel) -> Result<()> {
     match request.action {
         Action::Next => next(request, &repo, report),
         Action::Status => status(request, &repo, report),
+        Action::Unlock => unlock(request, &repo, report),
+        Action::Abandon => abandon(request, &repo, report, held),
     }
+}
+
+/// Refuse an action that writes release state in a tree on the zipapp layout: there
+/// the pinned Python implementation runs the repository's releases, and a release it
+/// left unfinished must not meet this implementation.
+fn require_native_layout(request: &Request, repo: &Repo) -> Result<()> {
+    if pin::layout(&repo.root)? == Layout::Zipapp {
+        let action = request.action.name();
+        let zipapp = pin::ZIPAPP_PATH;
+        return Err(refused(format!(
+            "release {action} writes release state, and this tree runs its releases with the \
+             pinned Python zipapp {zipapp}; run `relkit update` to move the tree to the native \
+             pin, or `python {zipapp} release {action}` to stay on the zipapp"
+        )));
+    }
+    Ok(())
+}
+
+/// A JSON value as Python's `str` shows it in a message: a string as it is.
+fn shown(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Null => "None".into(),
+        Value::Bool(true) => "True".into(),
+        Value::Bool(false) => "False".into(),
+        other => output::dumps(other),
+    }
+}
+
+/// The current time in UTC as Python's `datetime.now(UTC).isoformat()` writes it:
+/// microseconds when there are any, and `+00:00`.
+fn utc_now() -> String {
+    let now = jiff::Timestamp::now();
+    let format = if now.subsec_microsecond() == 0 {
+        "%Y-%m-%dT%H:%M:%S%:z"
+    } else {
+        "%Y-%m-%dT%H:%M:%S%.6f%:z"
+    };
+    now.strftime(format).to_string()
 }
 
 /// One progress line: on standard output, or standard error under `--json`.
@@ -293,22 +363,43 @@ fn next(request: &Request, repo: &Repo, report: &mut Report) -> Result<()> {
     Ok(())
 }
 
-fn status(request: &Request, repo: &Repo, report: &mut Report) -> Result<()> {
+/// The tag a release action names, after the refusals of options that action does not
+/// take, which the reference makes in this order for every action but `next` and
+/// `unlock`.
+fn tagged(request: &Request) -> Result<String> {
     if request.bump.is_some() {
         return Err(refused("--bump is accepted only by release next"));
     }
     let (_, tag) = state::version_tag(request.version)?;
-    if !request.reason.is_empty() {
+    let abandon = request.action == Action::Abandon;
+    if !request.reason.is_empty() && !abandon {
         return Err(refused("--reason is accepted only by release abandon"));
     }
     if request.prepare {
         return Err(refused("--prepare is accepted only by release run"));
+    }
+    if abandon {
+        if request.reason.trim().is_empty() {
+            return Err(refused(
+                "abandon requires a non-empty --reason that is kept in the receipt",
+            ));
+        }
+        if request.publish || !request.plan_hash.is_empty() || request.no_download {
+            return Err(refused(
+                "abandon records a local outcome; publication flags are not accepted",
+            ));
+        }
     }
     if !request.assets.is_empty() || request.ci_run != 0 {
         return Err(refused(
             "--assets is only for CI helpers; --ci-run is only for prepare and run --prepare",
         ));
     }
+    Ok(tag)
+}
+
+fn status(request: &Request, repo: &Repo, report: &mut Report) -> Result<()> {
+    let tag = tagged(request)?;
     if request.publish || !request.plan_hash.is_empty() || request.no_download {
         return Err(refused(
             "status only reads local state; mutation/verification flags are not accepted",
@@ -332,5 +423,147 @@ fn status(request: &Request, repo: &Repo, report: &mut Report) -> Result<()> {
         request,
         &format!("relkit release: receipt: {}", path.display()),
     );
+    Ok(())
+}
+
+fn unlock(request: &Request, repo: &Repo, report: &mut Report) -> Result<()> {
+    if request.publish
+        || request.bump.is_some()
+        || !request.plan_hash.is_empty()
+        || request.no_download
+        || !request.reason.is_empty()
+        || request.ci_run != 0
+        || !request.assets.is_empty()
+        || request.prepare
+    {
+        return Err(refused(
+            "release unlock accepts only an optional VERSION and --root",
+        ));
+    }
+    let tag = if request.version.is_empty() {
+        String::new()
+    } else {
+        state::version_tag(request.version)?.1
+    };
+    require_native_layout(request, repo)?;
+    let outcome = lock::unlock(repo, &tag)?;
+    let text = |value: &Value| shown(value);
+    let line = if outcome["removed"] == Value::Bool(true) {
+        format!(
+            "relkit release: removed the release lock {}: its owner (pid {}, {}) is not \
+             running and no receipt written under it records unconfirmed cleanup",
+            text(&outcome["lock"]),
+            text(&outcome["owner"]["pid"]),
+            text(&outcome["owner"]["tag"])
+        )
+    } else {
+        format!(
+            "relkit release: {}: {}",
+            text(&outcome["reason"]),
+            text(&outcome["lock"])
+        )
+    };
+    report.data.insert("unlock".into(), outcome);
+    say(request, &line);
+    Ok(())
+}
+
+fn abandon(
+    request: &Request,
+    repo: &Repo,
+    report: &mut Report,
+    held: &mut Option<lock::Lock>,
+) -> Result<()> {
+    let tag = tagged(request)?;
+    require_native_layout(request, repo)?;
+    *held = Some(lock::acquire(repo, &tag)?);
+    let path = storage::checked(&state::receipt_path(repo, &tag)?)?;
+    let mut saved = state::read_state(repo, &path, &tag, false)?;
+    record_abandoned(repo, &mut saved, &path, request.reason.trim())?;
+    report
+        .data
+        .insert("release".into(), state::release_view(&saved, &path, true));
+    report.next_action = feedback::next_action(&saved);
+    say(
+        request,
+        &format!(
+            "relkit release: recorded {tag} as abandoned; a new run may reuse the version once \
+             its local tag is gone; receipt: {}",
+            path.display()
+        ),
+    );
+    Ok(())
+}
+
+/// Record in the receipt at `path` that its unpublished attempt ends here, touching no
+/// ref: only once its remote tag is gone and the destination shows no release or draft
+/// of it.
+fn record_abandoned(repo: &Repo, receipt: &mut Value, path: &Path, reason: &str) -> Result<()> {
+    let tag = shown(&receipt["plan"]["tag"]);
+    if let Some(outcome) = receipt
+        .get("outcome")
+        .filter(|outcome| versions::truthy(outcome))
+    {
+        return Err(refused(format!(
+            "{tag} was already recorded as {} at {}",
+            shown(outcome.get("status").unwrap_or(&Value::Null)),
+            shown(outcome.get("at").unwrap_or(&Value::Null))
+        )));
+    }
+    if receipt["publication"] == "published" || receipt["verification"] == "passed" {
+        return Err(refused(
+            "a published release cannot be abandoned; its version is taken",
+        ));
+    }
+    let settings = saved::from_plan(&receipt["plan"]["settings"])?;
+    let release = &settings.release;
+    let hosted = release.publisher != Kind::Directory;
+    if hosted {
+        repo.remote_identity(&release.remote, &release.repository)?;
+    }
+    let publisher = Publisher::new(repo, release)?;
+    let reference = format!("refs/tags/{tag}");
+    if hosted && repo.remote_refs(&release.remote)?.contains_key(&reference) {
+        return Err(refused(format!(
+            "{tag} still exists on {}; abandon records only an attempt whose remote tag is \
+             gone, and release-kit never deletes refs",
+            release.remote
+        )));
+    }
+    if publisher.release(&tag)?.is_some() {
+        return Err(refused(format!(
+            "a release or draft exists for {tag}; its owner must resolve it before the \
+             attempt can be abandoned"
+        )));
+    }
+    let fields = receipt
+        .as_object_mut()
+        .ok_or_else(|| refused("malformed saved release state"))?;
+    fields.insert(
+        "outcome".into(),
+        serde_json::json!({
+            "status": "abandoned",
+            "reason": reason,
+            "at": utc_now(),
+            "tool_version": VERSION,
+            "remote_tag": "absent",
+            "release": "absent",
+        }),
+    );
+    fields.insert("stage".into(), "abandoned".into());
+    let stages = fields
+        .entry("stages")
+        .or_insert_with(|| Value::Object(serde_json::Map::new()))
+        .as_object_mut()
+        .ok_or_else(|| refused("malformed saved release state"))?;
+    stages.insert("abandoned".into(), "recorded".into());
+    state::save(path, receipt)?;
+    if repo.local_tags()?.contains_key(&reference) {
+        let _ = writeln!(
+            std::io::stderr(),
+            "relkit release: local tag {tag} still exists; delete it explicitly (git tag -d \
+             {tag}) before a new run, release-kit never deletes refs"
+        );
+    }
     Ok(())
 }

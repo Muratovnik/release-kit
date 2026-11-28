@@ -56,7 +56,7 @@ enum Command {
     Audit(Audit),
     /// Print the changelog entry for a version, for use as release notes.
     Notes(Notes),
-    /// Choose the next version, or read a saved release receipt.
+    /// Choose the next version, read a saved receipt, remove a stale lock or abandon an attempt.
     Release(Release),
 }
 
@@ -179,6 +179,8 @@ struct Release {
 enum ReleaseAction {
     Next,
     Status,
+    Unlock,
+    Abandon,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -386,10 +388,13 @@ fn run_notes(arguments: &Notes, json: bool) -> u8 {
 }
 
 fn run_release(arguments: &Release, json: bool) -> Ended {
-    let (action, name) = match arguments.action {
-        ReleaseAction::Next => (release::Action::Next, "next"),
-        ReleaseAction::Status => (release::Action::Status, "status"),
+    let action = match arguments.action {
+        ReleaseAction::Next => release::Action::Next,
+        ReleaseAction::Status => release::Action::Status,
+        ReleaseAction::Unlock => release::Action::Unlock,
+        ReleaseAction::Abandon => release::Action::Abandon,
     };
+    let name = action.name();
     let request = release::Request {
         root: &arguments.root,
         action,

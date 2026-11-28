@@ -195,7 +195,7 @@ fn check_recorded(
 }
 
 /// Python's truthiness of a JSON value.
-fn truthy(value: &Value) -> bool {
+pub fn truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
         Value::Bool(flag) => *flag,
