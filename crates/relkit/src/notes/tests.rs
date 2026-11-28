@@ -93,6 +93,9 @@ fn the_payload_and_its_errors_are_the_reference_s() {
         changelog: Path::new("CHANGELOG.md"),
         output: output.map(Path::new),
         json: true,
+        draft: false,
+        write: false,
+        from_tag: "",
     };
     let resolved = crate::owner::resolve(root.path());
     let source = resolved.join("CHANGELOG.md").display().to_string();

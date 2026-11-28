@@ -19,6 +19,46 @@ fn the_version_must_stand_on_its_own() {
 }
 
 #[test]
+fn an_override_is_named_with_an_underscore_and_still_read_with_a_hyphen() {
+    let overrides = |variables: &[(&str, &str)]| {
+        let variables: Vec<(String, OsString)> = variables
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).into()))
+            .collect();
+        Overrides::from_lookup(move |name: &str| {
+            variables
+                .iter()
+                .find(|(variable, _)| variable == name)
+                .map(|(_, value)| value.clone())
+        })
+    };
+    let read = overrides(&[
+        ("RELKIT_BETTERLEAKS", "b"),
+        ("RELKIT_LYCHEE", "l"),
+        ("RELKIT_GIT_CLIFF", "new"),
+        ("RELKIT_GIT-CLIFF", "old"),
+    ]);
+    assert_eq!(read.betterleaks.as_deref(), Some(OsStr::new("b")));
+    assert_eq!(read.lychee.as_deref(), Some(OsStr::new("l")));
+    assert_eq!(read.git_cliff.as_deref(), Some(OsStr::new("new")));
+    assert_eq!(read.of(&GIT_CLIFF), Some(OsStr::new("new")));
+
+    // The hyphenated name is the fallback, also when the new one is empty.
+    for variables in [
+        &[("RELKIT_GIT-CLIFF", "old")][..],
+        &[("RELKIT_GIT_CLIFF", ""), ("RELKIT_GIT-CLIFF", "old")],
+    ] {
+        assert_eq!(
+            overrides(variables).git_cliff.as_deref(),
+            Some(OsStr::new("old"))
+        );
+    }
+    let none = overrides(&[("RELKIT_GIT-CLIFF", ""), ("RELKIT_GIT_CLIFF", "")]);
+    assert_eq!(none.git_cliff, None);
+    assert_eq!(overrides(&[("RELKIT_GITCLIFF", "x")]).git_cliff, None);
+}
+
+#[test]
 fn an_override_that_cannot_run_names_the_executable() {
     let fixture = fixture();
     let mut provisioning = provisioning(&fixture, false, Network::from_env());

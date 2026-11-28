@@ -8,6 +8,10 @@
 //!
 //! Without a declared profile the entry is read by the `strict` rules, the rules a
 //! release already reads such a changelog by, so `--strict` changes nothing here.
+//!
+//! With `--draft` the entry comes from git-cliff instead (`draft`) and is held to the
+//! same profile; `--write` then composes it into the changelog (`write`) for a person to
+//! review and commit.
 
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
@@ -16,7 +20,11 @@ use serde_json::Value;
 
 use crate::changelog;
 use crate::config::{self, CONFIG_NAME, ChangelogProfile, Config};
+use crate::fault::Fault;
 use crate::output::Report;
+
+pub mod draft;
+pub mod write;
 
 /// What one `relkit notes` invocation asks for.
 pub struct Request<'a> {
@@ -28,6 +36,12 @@ pub struct Request<'a> {
     pub output: Option<&'a Path>,
     /// The entry goes into the JSON envelope rather than to standard output.
     pub json: bool,
+    /// Draft the entry with git-cliff instead of reading the changelog.
+    pub draft: bool,
+    /// Compose the drafted entry into the changelog.
+    pub write: bool,
+    /// The exact previous tag a draft's range starts at; empty for none.
+    pub from_tag: &'a str,
 }
 
 /// Why the command stopped: the exit code, the error and where it is reported.
@@ -36,8 +50,8 @@ struct Failure {
     code: &'static str,
     message: String,
     /// What the line on standard error names before the message: a file, a file and a
-    /// line, or `stdout`.
-    shown: String,
+    /// line, or `stdout`; nothing for an error of the invocation or of a draft.
+    shown: Option<String>,
     path: Option<String>,
     line: Option<usize>,
 }
@@ -51,7 +65,7 @@ impl Failure {
             code: "io_error",
             message: message.into(),
             path: Some(shown.clone()),
-            shown,
+            shown: Some(shown),
             line: None,
         }
     }
@@ -63,26 +77,67 @@ impl Failure {
             exit: 1,
             code,
             message,
-            shown: format!("{path}:{line}"),
+            shown: Some(format!("{path}:{line}")),
             path: Some(path),
             line: Some(line),
+        }
+    }
+
+    /// A draft that could not be produced, or flags that ask for none: exit 2,
+    /// `generation_error`.
+    fn generation(message: impl Into<String>) -> Failure {
+        Failure {
+            exit: 2,
+            code: "generation_error",
+            message: message.into(),
+            shown: None,
+            path: None,
+            line: None,
+        }
+    }
+
+    /// The step of a draft that did not complete, by its class.
+    fn draft(fault: Fault, json: bool) -> Failure {
+        let (exit, code) = match &fault {
+            Fault::Interrupted => (if json { 3 } else { 130 }, "interrupted"),
+            Fault::CleanupUnconfirmed(_) => (2, "generation_cleanup_unconfirmed"),
+            Fault::Failed(_) | Fault::NotImplemented(_) => (2, "generation_error"),
+        };
+        Failure {
+            exit,
+            code,
+            ..Failure::generation(fault.to_string())
+        }
+    }
+
+    /// `--write` refused for the changelog at `path`: exit 2, `write_refused`.
+    fn write_refused(path: &Path, line: Option<usize>, message: String) -> Failure {
+        let path = path.display().to_string();
+        Failure {
+            exit: 2,
+            code: "write_refused",
+            message,
+            shown: Some(match line {
+                Some(line) => format!("{path}:{line}"),
+                None => path.clone(),
+            }),
+            path: Some(path),
+            line,
         }
     }
 }
 
 /// Run `relkit notes` as `request` asks, record its result in `report` and return the
 /// exit code: 0 with the entry written, 1 when the changelog has no valid entry for the
-/// version, 2 when the policy, the changelog or the output cannot be used.
+/// version, 2 when the policy, the changelog, the draft or the output cannot be used.
 pub fn run(request: &Request, report: &mut Report) -> u8 {
     match notes(request, report) {
         Ok(()) => 0,
         Err(failure) => {
-            let _ = writeln!(
-                io::stderr(),
-                "relkit notes: {}: {}",
-                failure.shown,
-                failure.message
-            );
+            let _ = match &failure.shown {
+                Some(shown) => writeln!(io::stderr(), "relkit notes: {shown}: {}", failure.message),
+                None => writeln!(io::stderr(), "relkit notes: {}", failure.message),
+            };
             let location = failure
                 .path
                 .map(|path| ("path", Value::from(path)))
@@ -95,6 +150,20 @@ pub fn run(request: &Request, report: &mut Report) -> u8 {
 }
 
 fn notes(request: &Request, report: &mut Report) -> Result<(), Failure> {
+    let version = request.version;
+    if !request.from_tag.is_empty() && !request.draft {
+        return Err(Failure::generation(format!(
+            "--from-tag is only valid with --draft; use `relkit notes {version} --draft \
+             --from-tag {}`",
+            request.from_tag
+        )));
+    }
+    if request.write && !request.draft {
+        return Err(Failure::generation(format!(
+            "--write is only valid with --draft; it composes a drafted entry into the \
+             changelog: use `relkit notes {version} --draft --write`"
+        )));
+    }
     let root = crate::owner::resolve(request.root);
     let source = join(&root, request.changelog);
     let policy_path = root.join(CONFIG_NAME);
@@ -102,33 +171,79 @@ fn notes(request: &Request, report: &mut Report) -> Result<(), Failure> {
         exit: 2,
         code: "configuration_error",
         message,
-        shown: policy_path.display().to_string(),
+        shown: Some(policy_path.display().to_string()),
         path: None,
         line: None,
     })?;
     report.data.insert("hidden_changes".into(), Value::Null);
     report.data.insert("written".into(), Value::Null);
-
-    let bytes = std::fs::read(&source)
-        .map_err(|error| Failure::io(&source, format!("could not be read: {error}")))?;
-    let text = config::decode_utf8(&bytes).map_err(|message| Failure::io(&source, message))?;
     let changelog = &policy.changelog;
+
+    // A draft is held to the profile the published entry must satisfy, so a template
+    // that emits the wrong layout fails here rather than at release.
+    let (text, read_from) = if request.draft {
+        let drafted = draft::draft(&draft::Request {
+            root: &root,
+            version,
+            from_tag: request.from_tag,
+            changelog,
+            repository: policy
+                .release
+                .as_ref()
+                .map_or("", |release| release.repository.as_str()),
+            cancel: crate::process::interrupts(),
+        })
+        .map_err(|fault| Failure::draft(fault, request.json))?;
+        if let Some(hidden) = &drafted.hidden {
+            // A review hint, not a verdict: the draft is still held to the profile below.
+            let changes = hidden.iter().map(draft::HiddenChange::to_json).collect();
+            report
+                .data
+                .insert("hidden_changes".into(), Value::Array(changes));
+            let mut stderr = io::stderr().lock();
+            for line in draft::review_lines(hidden) {
+                let _ = writeln!(stderr, "relkit notes: {line}");
+            }
+        }
+        (drafted.text, root.join("<generated>"))
+    } else {
+        let bytes = std::fs::read(&source)
+            .map_err(|error| Failure::io(&source, format!("could not be read: {error}")))?;
+        let text = config::decode_utf8(&bytes).map_err(|message| Failure::io(&source, message))?;
+        (text.to_owned(), source.clone())
+    };
     let profile = changelog.profile.unwrap_or(ChangelogProfile::Strict);
-    let entry = changelog::entry_for(
-        text,
-        request.version,
-        profile,
-        changelog.first_version.as_deref(),
-    )
-    .map_err(|invalid| Failure::notes("invalid_notes", &source, invalid.line, invalid.message))?
-    .ok_or_else(|| {
-        let message = format!("no entry for {}", request.version);
-        Failure::notes("missing_notes", &source, 1, message)
-    })?;
+    let first_version = changelog.first_version.as_deref();
+    let entry = changelog::entry_for(&text, version, profile, first_version)
+        .map_err(|invalid| {
+            Failure::notes("invalid_notes", &read_from, invalid.line, invalid.message)
+        })?
+        .ok_or_else(|| {
+            let message = format!("no entry for {version}");
+            Failure::notes("missing_notes", &read_from, 1, message)
+        })?;
     let notes = format!("{entry}\n");
-    report.data.insert("version".into(), request.version.into());
+    report.data.insert("version".into(), version.into());
     report.data.insert("notes".into(), notes.as_str().into());
     report.data.insert("output".into(), Value::Null);
+
+    if request.write {
+        write_entry(&source, entry, version, profile, first_version)?;
+        report
+            .data
+            .insert("written".into(), source.display().to_string().into());
+        let highlights = if profile == ChangelogProfile::ConventionalChangelog {
+            ", add a Highlights paragraph if readers need context,"
+        } else {
+            ""
+        };
+        let _ = writeln!(
+            io::stderr(),
+            "relkit notes: wrote the {version} entry into {}; review it{highlights} and \
+             commit it",
+            source.display()
+        );
+    }
 
     if let Some(output) = request.output {
         let output = join(&root, output);
@@ -155,10 +270,69 @@ fn notes(request: &Request, report: &mut Report) -> Result<(), Failure> {
             exit: 2,
             code: "io_error",
             message: error.to_string(),
-            shown: "stdout".into(),
+            shown: Some("stdout".into()),
             path: None,
             line: None,
         })
+}
+
+/// Compose the validated `entry` into the changelog at `path`, refusing a changelog that
+/// already has an entry for `version`, does not exist, or with the entry would not yield
+/// it back under `profile`. The file is replaced only once the new text is written.
+fn write_entry(
+    path: &Path,
+    entry: &str,
+    version: &str,
+    profile: ChangelogProfile,
+    first_version: Option<&str>,
+) -> Result<(), Failure> {
+    let refuse = |line: Option<usize>, message: String| Failure::write_refused(path, line, message);
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Err(refuse(
+                None,
+                "--write needs an existing changelog; create it with its title first".into(),
+            ));
+        }
+        Err(error) => return Err(Failure::io(path, format!("could not be read: {error}"))),
+    };
+    let current = config::decode_utf8(&bytes).map_err(|message| Failure::io(path, message))?;
+    if changelog::has_entry(current, version) {
+        return Err(refuse(
+            None,
+            format!("already has an entry for {version}; edit that entry instead"),
+        ));
+    }
+    let composed = write::compose(current, entry);
+    match changelog::entry_for(&composed, version, profile, first_version) {
+        Err(invalid) => {
+            return Err(refuse(
+                Some(invalid.line),
+                format!(
+                    "the changelog with this entry would not pass the {} profile: {}",
+                    profile_name(profile),
+                    invalid.message
+                ),
+            ));
+        }
+        Ok(None) => {
+            return Err(refuse(
+                None,
+                format!("the changelog with this entry would still have no entry for {version}"),
+            ));
+        }
+        Ok(Some(_)) => {}
+    }
+    replace_text(path, &composed).map_err(|error| Failure::io(path, error.to_string()))
+}
+
+/// The profile's name as `relkit.toml` spells it.
+fn profile_name(profile: ChangelogProfile) -> &'static str {
+    match profile {
+        ChangelogProfile::Strict => "strict",
+        ChangelogProfile::ConventionalChangelog => "conventional-changelog",
+    }
 }
 
 /// The repository's relkit.toml; a repository without one has the defaults.

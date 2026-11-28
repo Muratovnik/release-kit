@@ -109,7 +109,7 @@ struct Audit {
     no_download: bool,
 }
 
-/// The arguments of `relkit notes`: the reference's, without the drafting flags.
+/// The arguments of `relkit notes`: the reference's.
 #[derive(Debug, Args)]
 #[command(args_override_self = true)]
 struct Notes {
@@ -127,6 +127,17 @@ struct Notes {
     /// profile's rules
     #[arg(long)]
     strict: bool,
+    /// Produce an entry with the configured generator instead of reading the changelog;
+    /// review and commit it yourself
+    #[arg(long)]
+    draft: bool,
+    /// Draft only: insert the validated entry into the changelog before its newest
+    /// version entry, for you to review and commit; refused when that version has an entry
+    #[arg(long)]
+    write: bool,
+    /// Draft only: exact previous tag for the complete notes range
+    #[arg(long, default_value = "")]
+    from_tag: String,
 }
 
 impl Notes {
@@ -378,6 +389,9 @@ fn run_notes(arguments: &Notes, json: bool) -> u8 {
         changelog: &arguments.changelog,
         output: arguments.output(),
         json,
+        draft: arguments.draft,
+        write: arguments.write,
+        from_tag: &arguments.from_tag,
     };
     let exit_code = notes::run(&request, &mut report);
     if json {

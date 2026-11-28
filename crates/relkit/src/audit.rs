@@ -457,6 +457,7 @@ mod tests {
         engines.overrides = provision::Overrides {
             betterleaks: Some(engine(&tools, "betterleaks", "1.8.1", betterleaks_exit).into()),
             lychee: Some(engine(&tools, "lychee", "0.24.2", lychee_exit).into()),
+            git_cliff: None,
         };
         Fixture {
             _directory: directory,

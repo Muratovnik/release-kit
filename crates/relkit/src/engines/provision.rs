@@ -1,7 +1,7 @@
 //! Which executable runs each engine.
 //!
-//! An operator may name one by `RELKIT_BETTERLEAKS` or `RELKIT_LYCHEE`; it is used when
-//! it reports the pinned version. Otherwise the pinned release is provisioned into the
+//! An operator may name one by `RELKIT_BETTERLEAKS`, `RELKIT_LYCHEE` or
+//! `RELKIT_GIT_CLIFF`; it is used when it reports the pinned version. Otherwise the pinned release is provisioned into the
 //! engine cache: its official archive, from the cache or downloaded from the release
 //! host, is checked against the pinned digest, only the executable is unpacked, and the
 //! executable's own pinned digest and reported version are checked before it is used.
@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use super::download::Network;
 use super::unpack::{self, Hashing};
-use super::{Asset, BETTERLEAKS, LYCHEE, Pin};
+use super::{Asset, BETTERLEAKS, GIT_CLIFF, LYCHEE, Pin};
 use crate::fault::Fault;
 use crate::process::{self, Cancel, Options, RunError};
 use crate::storage::{self, CacheSettings};
@@ -27,15 +27,33 @@ pub const VERIFY_TIMEOUT: Duration = Duration::from_secs(30);
 pub struct Overrides {
     pub betterleaks: Option<OsString>,
     pub lychee: Option<OsString>,
+    pub git_cliff: Option<OsString>,
 }
 
 impl Overrides {
-    /// `RELKIT_BETTERLEAKS` and `RELKIT_LYCHEE`; an empty value is no override.
+    /// The overrides the process environment names.
     pub fn from_env() -> Overrides {
-        let read = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+        Overrides::from_lookup(|name| std::env::var_os(name))
+    }
+
+    /// The overrides `lookup` names: `RELKIT_` and the engine's name in capitals with
+    /// `-` written as `_` (`RELKIT_GIT_CLIFF`), a name a POSIX shell and an ordinary
+    /// PowerShell assignment can set. The hyphenated name earlier releases read
+    /// (`RELKIT_GIT-CLIFF`) is still honoured when the new one is not set. An empty
+    /// value is no override.
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<OsString>) -> Overrides {
+        let read = |engine: &str| {
+            let upper = engine.to_ascii_uppercase();
+            [upper.replace('-', "_"), upper]
+                .into_iter()
+                .find_map(|name| {
+                    lookup(&format!("RELKIT_{name}")).filter(|value| !value.is_empty())
+                })
+        };
         Overrides {
-            betterleaks: read("RELKIT_BETTERLEAKS"),
-            lychee: read("RELKIT_LYCHEE"),
+            betterleaks: read(BETTERLEAKS.name),
+            lychee: read(LYCHEE.name),
+            git_cliff: read(GIT_CLIFF.name),
         }
     }
 
@@ -43,6 +61,7 @@ impl Overrides {
         match pin.name {
             "betterleaks" => self.betterleaks.as_deref(),
             "lychee" => self.lychee.as_deref(),
+            "git-cliff" => self.git_cliff.as_deref(),
             _ => None,
         }
     }

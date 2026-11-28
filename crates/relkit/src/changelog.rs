@@ -121,8 +121,24 @@ pub fn entry_for<'a>(
     Ok(Some(entry.trim_end_matches(['\r', '\n'])))
 }
 
+/// Whether any level-two heading outside code and comments names `version`.
+pub fn has_entry(changelog: &str, version: &str) -> bool {
+    let version = normalize(version);
+    pystr::splitlines(&visible(changelog))
+        .into_iter()
+        .any(|line| heading_label(line).map(normalize) == Some(version))
+}
+
+/// The zero-based line of the first heading outside code and comments that names a
+/// version; `Unreleased` names none.
+pub fn first_entry_line(changelog: &str) -> Option<usize> {
+    pystr::splitlines(&visible(changelog))
+        .into_iter()
+        .position(|line| heading_label(line).is_some_and(|label| is_version(normalize(label))))
+}
+
 /// Where each line of `text` starts, as `str.splitlines(keepends=True)` cuts it.
-fn line_starts(text: &str) -> Vec<usize> {
+pub(crate) fn line_starts(text: &str) -> Vec<usize> {
     let mut starts = Vec::new();
     let mut start = 0;
     let mut characters = text.char_indices().peekable();
