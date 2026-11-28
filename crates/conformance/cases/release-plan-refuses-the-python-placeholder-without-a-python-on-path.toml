@@ -1,0 +1,50 @@
+description = """
+A release command that uses {python} names the interpreter found on PATH, so with no
+Python on PATH release plan refuses it with exit 2, naming the placeholder, before any
+command runs and before anything is written. The reference names the interpreter that
+runs relkit and plans."""
+
+[fixture]
+without_python = true
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"VERSION" = "1.0.0\n"
+"CHANGELOG.md" = """
+## [1.0.0] (2026-09-02)
+
+### Highlights
+
+- First useful release.
+"""
+"relkit.toml" = '''
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[release]
+version_file = "VERSION"
+version_pattern = '^([0-9]+\.[0-9]+\.[0-9]+)$'
+assets = []
+checks = [["{python}", "-c", "pass"]]
+smoke = [["relkit-case-command", "expect-file", "VERSION"]]
+smoke_platforms = ["linux", "darwin", "win32"]
+'''
+
+[[steps]]
+args = ["release", "plan", "v1.0.0", "--json"]
+[steps.expect]
+exit = 2
+json = """
+{"errors": [{"code": "release_error", "message": "a release command uses {python}, and no Python interpreter is on PATH (python3 or python); install one or name the interpreter in relkit.toml"}]}
+"""
+files_absent = [".git/relkit"]
+
+[[steps]]
+args = ["release", "prepare", "v1.0.0"]
+[steps.expect]
+exit = 2
+stderr = ["a release command uses {python}, and no Python interpreter is on PATH"]
+files_absent = [".git/relkit/candidates", ".git/relkit/release.lock"]

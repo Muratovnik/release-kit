@@ -38,3 +38,4 @@
 "delegate-update-runs-itself" = "DIFFERENCES.md#dx-delegate-1"
 "delegate-a-tree-on-the-zipapp-layout-is-judged-without-starting-the-zipapp" = "DIFFERENCES.md#dx-delegate-1"
 "delegate-a-failure-before-the-pinned-build-runs-exits-3" = "DIFFERENCES.md#dx-delegate-1"
+"release-plan-refuses-the-python-placeholder-without-a-python-on-path" = "DIFFERENCES.md#dx-python-1"

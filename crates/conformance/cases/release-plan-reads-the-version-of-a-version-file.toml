@@ -1,0 +1,77 @@
+description = """
+release plan reads the version from a VERSION file holding only the version, with the
+pattern ^(X.Y.Z)$ matched line by line: without a final newline, with one, and with CRLF
+line endings, each the one match the plan needs."""
+
+[fixture]
+# The identity the steps commit with.
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"VERSION" = "1.0.0"
+"CHANGELOG.md" = """
+## [1.0.0] (2026-09-02)
+
+### Highlights
+
+- First useful release.
+"""
+"relkit.toml" = '''
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[release]
+version_file = "VERSION"
+version_pattern = '^([0-9]+\.[0-9]+\.[0-9]+)$'
+assets = []
+checks = [["relkit-case-command", "expect-file", "VERSION"]]
+smoke = [["relkit-case-command", "expect-file", "VERSION"]]
+smoke_platforms = ["linux", "darwin", "win32"]
+'''
+
+[[steps]]
+args = ["release", "plan", "v1.0.0", "--json"]
+[steps.expect]
+exit = 0
+json = """{"data": {"plan": {"version": "1.0.0", "sha": "${rev:HEAD}"}}}"""
+files_absent = [".git/relkit"]
+
+[[steps]]
+program = "relkit-case-command"
+args = ["write", "VERSION", "1.0.0\n"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["commit", "-q", "-a", "-m", "chore: end the version file with a newline"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["release", "plan", "v1.0.0", "--json"]
+[steps.expect]
+exit = 0
+json = """{"data": {"plan": {"version": "1.0.0", "sha": "${rev:HEAD}"}}}"""
+
+[[steps]]
+program = "relkit-case-command"
+args = ["write", "VERSION", "1.0.0\r\n"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["commit", "-q", "-a", "-m", "chore: end the version file with CRLF"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["release", "plan", "v1.0.0", "--json"]
+[steps.expect]
+exit = 0
+json = """{"data": {"plan": {"version": "1.0.0", "sha": "${rev:HEAD}"}}}"""

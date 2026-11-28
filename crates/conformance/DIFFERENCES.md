@@ -323,10 +323,10 @@ that fact, and a push should not pass on it.
 without `.github/relkit.pin`, the Rust implementation refuses the `release` actions that
 write release state, with exit 2 and a `release_error` that names `relkit update` and
 `python .github/relkit.pyz release <action>`, before it reads or writes anything under
-`.git/relkit/`. The actions it carries so far that refuse are `unlock` and `abandon`.
-The reading actions, `next` and `status`, are not refused. The reference knows no other
-layout and carries out the action: `unlock` removes a stale lock, `abandon` takes the
-lock and records the outcome. The case
+`.git/relkit/`. The actions it carries so far that refuse are `prepare`, `run`,
+`resume`, `verify`, `unlock` and `abandon`. The reading actions, `next`, `plan` and
+`status`, are not refused. The reference knows no other layout and carries out the
+action: `unlock` removes a stale lock, `abandon` takes the lock and records the outcome. The case
 `release-unlock-and-abandon-refuse-in-a-tree-on-the-zipapp-layout` holds the refusal.
 
 **Why.** One implementation runs a repository's releases: a release the pinned Python
@@ -405,3 +405,24 @@ the Rust unit tests in `crates/relkit/src/delegate/tests.rs`. The case
 **Why.** The installed relkit starts no Python. A repository that pins its build is
 judged by that build wherever relkit is run from, and the exact behaviour of a pinned
 zipapp stays available as `python .github/relkit.pyz`.
+
+## <a id="dx-python-1"></a>dx-python-1. The `{python}` placeholder
+
+**What differs.** In the commands of `[release]` (`checks`, `build`, `smoke`),
+`{python}` names the first `python3`, then `python`, found on `PATH`; on Windows the
+first `python.exe`, since `python3` there is usually only the installer stub. A release
+whose commands use `{python}` with no such interpreter on `PATH` is refused by `release
+plan`, and so by `prepare` and `run`, with exit 2 and a `release_error` that names the
+placeholder, before any command runs and before anything is written
+(`release-plan-refuses-the-python-placeholder-without-a-python-on-path`). A project
+command that fails names the interpreter `{python}` stood for under its output. The
+reference names the interpreter that runs relkit itself, whatever `PATH` holds. The unit
+tests `python_names_the_interpreter_found_and_only_when_a_command_uses_it` and
+`a_failed_command_names_the_interpreter_python_stood_for` in
+`crates/relkit/src/release/checks.rs` hold the substitution and the message.
+
+**Why.** The Rust implementation has no interpreter of its own to name, and a project's
+checks should not depend on the interpreter of the release tool: the one on `PATH` is
+the one a developer runs the same commands with.
+
+Made under the maintainer's direction of 2026-11-26 to improve the tool for its purpose.

@@ -1,0 +1,86 @@
+description = """
+release plan reads the version from a Python module's __version__ = "X.Y.Z" line, the
+pattern anchored at both ends of that line among the module's other lines: without a
+final newline, with one, and with CRLF line endings, each the one match the plan needs."""
+
+[fixture]
+# The identity the steps commit with.
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"example/__init__.py" = '''
+"""An example package."""
+
+__version__ = "1.0.0"
+__all__ = ["__version__"]'''
+"CHANGELOG.md" = """
+## [1.0.0] (2026-09-02)
+
+### Highlights
+
+- First useful release.
+"""
+"relkit.toml" = '''
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[release]
+version_file = "example/__init__.py"
+version_pattern = '^__version__ = "([0-9]+\.[0-9]+\.[0-9]+)"$'
+assets = []
+checks = [["relkit-case-command", "expect-file", "example/__init__.py"]]
+smoke = [["relkit-case-command", "expect-file", "example/__init__.py"]]
+smoke_platforms = ["linux", "darwin", "win32"]
+'''
+
+[[steps]]
+args = ["release", "plan", "v1.0.0", "--json"]
+[steps.expect]
+exit = 0
+json = """{"data": {"plan": {"version": "1.0.0", "sha": "${rev:HEAD}"}}}"""
+files_absent = [".git/relkit"]
+
+[[steps]]
+program = "relkit-case-command"
+args = ["write", "example/__init__.py", """
+\"\"\"An example package.\"\"\"
+
+__version__ = "1.0.0"
+__all__ = ["__version__"]
+"""]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["commit", "-q", "-a", "-m", "chore: end the module with a newline"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["release", "plan", "v1.0.0", "--json"]
+[steps.expect]
+exit = 0
+json = """{"data": {"plan": {"version": "1.0.0", "sha": "${rev:HEAD}"}}}"""
+
+[[steps]]
+program = "relkit-case-command"
+args = ["write", "example/__init__.py", "\"\"\"An example package.\"\"\"\r\n\r\n__version__ = \"1.0.0\"\r\n__all__ = [\"__version__\"]\r\n"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["commit", "-q", "-a", "-m", "chore: end the module's lines with CRLF"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["release", "plan", "v1.0.0", "--json"]
+[steps.expect]
+exit = 0
+json = """{"data": {"plan": {"version": "1.0.0", "sha": "${rev:HEAD}"}}}"""
