@@ -37,11 +37,6 @@
 "release-run-prepare-refuses-a-signed-statement-that-disagrees" = "the release coordinator's one-invocation run with the Actions publisher (release run --publish --prepare --ci-run)"
 "release-run-prepare-refuses-published-files-other-than-the-candidate" = "the release coordinator's one-invocation run with the Actions publisher (release run --publish --prepare --ci-run)"
 
-# Receipts, republished notes and versions
-"release-notes-a-rerun-edits-nothing-and-records-the-revision-once" = "the case expects the version the reference writes into the receipt (0.37.0), not the version of this build"
-"release-notes-publish-replaces-the-body-and-records-a-revision" = "the case expects the version the reference writes into the receipt (0.37.0), not the version of this build"
-"release-verify-accepts-a-compatible-receipt-of-an-older-version" = "the case expects the version the reference writes into the receipt (0.37.0), not the version of this build"
-
 # CI candidates, cleanup and withdrawn release surfaces
 "release-bundle-refuses-an-asset-named-like-the-candidate-manifest" = "the release coordinator's Actions adapter (release bundle)"
 "release-candidate-is-bundled-prepared-promoted-and-its-draft-checked" = "the release coordinator's Actions adapter (release bundle, prepare --ci-run, plan, promote, draft)"

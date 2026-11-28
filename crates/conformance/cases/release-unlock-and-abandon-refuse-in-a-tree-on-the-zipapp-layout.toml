@@ -1,9 +1,9 @@
 description = """
 In a tree that runs the pinned Python zipapp, `.github/relkit.pyz` without a
-`.github/relkit.pin`, release unlock and release abandon write no release state: they
-refuse, name `relkit update` and the zipapp, and leave the lock as it was. The Python
-reference has no such refusal: it removes the stale lock and reads the missing receipt
-(DIFFERENCES.md#dx-release-1)."""
+`.github/relkit.pin`, release unlock, release abandon and release notes --publish write
+no release state: they refuse, name `relkit update` and the zipapp, and leave the lock
+as it was. The Python reference has no such refusal: it removes the stale lock and reads
+the missing receipt (DIFFERENCES.md#dx-release-1)."""
 
 [[fixture.commits]]
 message = "feat: prepare example release"
@@ -64,6 +64,15 @@ args = ["release", "abandon", "v1.0.0", "--reason", "never published"]
 [steps.expect]
 exit = 2
 stderr = ["release abandon writes release state, and this tree runs its releases with the pinned Python zipapp .github/relkit.pyz", "`python .github/relkit.pyz release abandon`"]
+files_absent = [".git/relkit/releases"]
+[steps.expect.files]
+".git/relkit/release.lock" = { contains = ['"pid": ${dead_pid}', '"tag": "v1.0.0"'] }
+
+[[steps]]
+args = ["release", "notes", "v1.0.0", "--publish"]
+[steps.expect]
+exit = 2
+stderr = ["release notes writes release state, and this tree runs its releases with the pinned Python zipapp .github/relkit.pyz", "`python .github/relkit.pyz release notes`"]
 files_absent = [".git/relkit/releases"]
 [steps.expect.files]
 ".git/relkit/release.lock" = { contains = ['"pid": ${dead_pid}', '"tag": "v1.0.0"'] }

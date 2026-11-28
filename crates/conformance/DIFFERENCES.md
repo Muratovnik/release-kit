@@ -324,8 +324,8 @@ without `.github/relkit.pin`, the Rust implementation refuses the `release` acti
 write release state, with exit 2 and a `release_error` that names `relkit update` and
 `python .github/relkit.pyz release <action>`, before it reads or writes anything under
 `.git/relkit/`. The actions it carries so far that refuse are `prepare`, `run`,
-`resume`, `verify`, `unlock` and `abandon`. The reading actions, `next`, `plan` and
-`status`, are not refused. The reference knows no other layout and carries out the
+`resume`, `verify`, `notes --publish`, `unlock` and `abandon`. The reading actions,
+`next`, `plan`, `status` and `notes` without `--publish`, are not refused. The reference knows no other layout and carries out the
 action: `unlock` removes a stale lock, `abandon` takes the lock and records the outcome. The case
 `release-unlock-and-abandon-refuse-in-a-tree-on-the-zipapp-layout` holds the refusal.
 

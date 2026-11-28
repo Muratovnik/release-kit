@@ -145,6 +145,13 @@ state = '''
 }
 '''
 
+# The version of the relkit under test, which records it in what it writes.
+[[steps]]
+args = ["--version", "--json"]
+capture = { version = "/tool_version" }
+[steps.expect]
+exit = 0
+
 [[steps]]
 args = ["release", "notes", "v1.0.0", "--publish", "--json"]
 [steps.expect]
@@ -161,7 +168,7 @@ json = """
       "differs": true,
       "recorded": true,
       "edited": true,
-      "revision": {"source": "${rev:HEAD}", "notes_sha256": "00e3c823fa9469672be610b7b3eb64e992f0ce97db86affbcdbb1e857554d9a1", "previous_notes_sha256": "d4c77465572434a83dd6a7e426a9db79b6c5afff791d202df0b6a58a196ebb1e", "edited": true, "at": "${any}", "tool_version": "0.37.0"}
+      "revision": {"source": "${rev:HEAD}", "notes_sha256": "00e3c823fa9469672be610b7b3eb64e992f0ce97db86affbcdbb1e857554d9a1", "previous_notes_sha256": "d4c77465572434a83dd6a7e426a9db79b6c5afff791d202df0b6a58a196ebb1e", "edited": true, "at": "${any}", "tool_version": "${captured:version}"}
     }
   }
 }
@@ -169,7 +176,7 @@ json = """
 files_absent = [".git/relkit/release.lock", ".git/relkit/tmp/notes-*"]
 [steps.expect.files]
 ".git/relkit/releases/v1.0.0/state.json" = { json = """
-{"publication": "published", "notes_revisions": [{"source": "${rev:HEAD}", "notes_sha256": "00e3c823fa9469672be610b7b3eb64e992f0ce97db86affbcdbb1e857554d9a1", "previous_notes_sha256": "d4c77465572434a83dd6a7e426a9db79b6c5afff791d202df0b6a58a196ebb1e", "edited": true, "at": "${any}", "tool_version": "0.37.0"}]}
+{"publication": "published", "notes_revisions": [{"source": "${rev:HEAD}", "notes_sha256": "00e3c823fa9469672be610b7b3eb64e992f0ce97db86affbcdbb1e857554d9a1", "previous_notes_sha256": "d4c77465572434a83dd6a7e426a9db79b6c5afff791d202df0b6a58a196ebb1e", "edited": true, "at": "${any}", "tool_version": "${captured:version}"}]}
 """ }
 [steps.expect.github]
 mutations = ["edit-notes v1.0.0"]
