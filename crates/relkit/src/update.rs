@@ -1476,6 +1476,10 @@ fn undo(tree: &Tree, written: &Written, stop: Stop) -> Stop {
     let paths = written.paths().join(" ");
     match restore(tree.root, written, tree.cancel) {
         Ok(()) if interrupted => Stop::Interrupted,
+        // A refresh writes no file of the tree, so there is nothing to put back.
+        Ok(()) if paths.is_empty() => {
+            Stop::Failed(format!("{message}; no file of the tree was written"))
+        }
         Ok(()) => Stop::Failed(format!(
             "{message}; the tree is restored as HEAD has it ({paths})"
         )),
