@@ -9,7 +9,8 @@
 //! `release plan` shows what a release of a version would do (`plan`), `release prepare`
 //! builds and smokes its local candidate (`local`), and `release run`, `resume` and
 //! `verify` publish it with a local publisher and verify the publication
-//! (`publication`).
+//! (`publication`). `release notes` republishes a published release's notes from a later
+//! committed changelog entry (`republish`).
 //!
 //! A tree on the zipapp layout runs its releases with the Python implementation, so the
 //! actions that write release state refuse there; the reading ones stay available.
@@ -27,6 +28,7 @@ pub mod lock;
 pub mod plan;
 pub mod publication;
 pub mod repo;
+pub mod republish;
 pub mod saved;
 pub mod scratch;
 pub mod semver;
@@ -244,6 +246,7 @@ pub enum Action {
     Run,
     Resume,
     Verify,
+    Notes,
     Status,
     Unlock,
     Abandon,
@@ -258,6 +261,7 @@ impl Action {
             Action::Run => "run",
             Action::Resume => "resume",
             Action::Verify => "verify",
+            Action::Notes => "notes",
             Action::Status => "status",
             Action::Unlock => "unlock",
             Action::Abandon => "abandon",
@@ -332,7 +336,7 @@ fn act(
     let spelled = storage::root_spelling(request.root)
         .map_err(|error| refused(format!("{}: {error}", request.root.display())))?;
     let root = storage::checked(&spelled)?;
-    let repo = Repo { root, cancel };
+    let repo = Repo::new(root, cancel);
     repo.check()?;
     match request.action {
         Action::Next => next(request, &repo, report),
@@ -343,6 +347,7 @@ fn act(
             require_native_layout(request, &repo)?;
             publication::run(request, &repo, report, held, written)
         }
+        Action::Notes => republish::run(request, &repo, report, held),
         Action::Status => status(request, &repo, report),
         Action::Unlock => unlock(request, &repo, report),
         Action::Abandon => abandon(request, &repo, report, held),

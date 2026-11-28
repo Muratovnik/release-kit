@@ -58,6 +58,14 @@ pub fn from_pinned(text: &str) -> Result<(Settings, Changelog)> {
     Ok((settings, changelog(raw.get("changelog"))?))
 }
 
+/// The `[changelog]` of a committed relkit.toml's text, read as a pinned one is: the
+/// profile notes republished from a later commit are held to.
+pub fn changelog_of(text: &str) -> Result<Changelog> {
+    let raw = crate::config::parse_toml(text)
+        .map_err(|error| refused(format!("committed relkit.toml could not be read: {error}")))?;
+    changelog(raw.get("changelog"))
+}
+
 /// `[release]` with `candidate_artifact` taken out of it before it is validated.
 fn read(mut raw: toml::Value) -> Result<Settings> {
     let candidate_artifact = match raw

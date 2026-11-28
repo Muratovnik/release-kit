@@ -4,15 +4,20 @@
 //!
 //! Every child runs in the root with optional locks and replace objects off, for at most
 //! its timeout. Its arguments and environment are never part of a message: they may
-//! carry a credential.
+//! carry a credential. While a release log is set, each child's exit and output are
+//! appended to it under the program's name alone, with the user information of every
+//! URL in the output replaced.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
 use super::{Error, Result};
 use crate::process::{self, Cancel, Options, RunError};
+use crate::storage;
 use crate::text::pystr;
 
 /// How long one Git or `gh` command may take.
@@ -25,42 +30,97 @@ pub struct Ran {
     pub stderr: Vec<u8>,
 }
 
+/// What the release log keeps of a child's output.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Logged {
+    /// Its standard output and standard error.
+    Output,
+    /// Only how it exited: its output is a file's bytes.
+    ExitOnly,
+}
+
 /// The checkout at `root`, its spelling already the release root's.
 pub struct Repo<'a> {
     pub root: PathBuf,
     pub cancel: &'a Cancel,
+    /// The release log of the moment, which every child's output goes to.
+    log: RefCell<Option<PathBuf>>,
 }
 
-impl Repo<'_> {
+impl<'a> Repo<'a> {
+    pub fn new(root: PathBuf, cancel: &'a Cancel) -> Repo<'a> {
+        Repo {
+            root,
+            cancel,
+            log: RefCell::new(None),
+        }
+    }
+
+    pub fn log(&self) -> Option<PathBuf> {
+        self.log.borrow().clone()
+    }
+
+    /// Make `log` the release log of the moment and return the one it replaces.
+    pub fn set_log(&self, log: Option<PathBuf>) -> Option<PathBuf> {
+        self.log.replace(log)
+    }
+
     /// Run `program` with `arguments` in the root and return how it ended; a timeout is
     /// pending work, as the reference reports it, and an interruption stops the command.
     pub fn run(&self, program: &str, arguments: &[&str], timeout: Duration) -> Result<Ran> {
+        self.run_logged(program, arguments, timeout, Logged::Output)
+    }
+
+    /// [`Repo::run`], the log keeping of the child what `logged` says.
+    pub fn run_logged(
+        &self,
+        program: &str,
+        arguments: &[&str],
+        timeout: Duration,
+        logged: Logged,
+    ) -> Result<Ran> {
         let mut command = Command::new(program);
-        command
-            .args(arguments)
-            .current_dir(&self.root)
-            .env("GIT_OPTIONAL_LOCKS", "0")
-            .env("GIT_NO_REPLACE_OBJECTS", "1")
-            .env("GH_HOST", "github.com")
-            .env("GH_PROMPT_DISABLED", "1")
-            .env("GH_NO_UPDATE_NOTIFIER", "1");
-        match process::run(command, Options::capture(timeout, self.cancel)) {
-            Ok(finished) => Ok(Ran {
-                code: finished.returncode(),
-                stdout: finished.stdout,
-                stderr: finished.stderr,
-            }),
-            Err(RunError::TimedOut) => Err(Error::Pending(format!(
-                "{program} timed out after {}s; if it changed remote state, reconcile with \
-                 `relkit release resume VERSION --publish`",
-                timeout.as_secs()
-            ))),
-            Err(RunError::Spawn(error) | RunError::Io(error)) => {
-                Err(Error::Refused(format!("cannot execute {program}: {error}")))
+        command.args(arguments).current_dir(&self.root);
+        child_environment(&mut command, None);
+        self.run_command(command, program, timeout, logged)
+    }
+
+    /// Run `command`, named `program` in the log and in messages, to its end within
+    /// `timeout`; its exit and, as `logged` says, its output go to the release log.
+    pub fn run_command(
+        &self,
+        command: Command,
+        program: &str,
+        timeout: Duration,
+        logged: Logged,
+    ) -> Result<Ran> {
+        let finished = match process::run(command, Options::capture(timeout, self.cancel)) {
+            Ok(finished) => finished,
+            Err(RunError::TimedOut) => {
+                return Err(Error::Pending(format!(
+                    "{program} timed out after {}s; if it changed remote state, reconcile with \
+                     `relkit release resume VERSION --publish`",
+                    timeout.as_secs()
+                )));
             }
-            Err(RunError::Interrupted) => Err(Error::interrupted()),
-            Err(RunError::CleanupUnconfirmed(message)) => Err(Error::CleanupUnconfirmed(message)),
+            Err(RunError::Spawn(error) | RunError::Io(error)) => {
+                return Err(Error::Refused(format!("cannot execute {program}: {error}")));
+            }
+            Err(RunError::Interrupted) => return Err(Error::interrupted()),
+            Err(RunError::CleanupUnconfirmed(message)) => {
+                return Err(Error::CleanupUnconfirmed(message));
+            }
+        };
+        let ran = Ran {
+            code: finished.returncode(),
+            stdout: finished.stdout,
+            stderr: finished.stderr,
+        };
+        if let Some(log) = self.log() {
+            // A log that cannot be written does not fail the command it records.
+            let _ = append_to(&log, &record(program, &ran, logged), false);
         }
+        Ok(ran)
     }
 
     /// The standard output of a command that must succeed, as UTF-8.
@@ -290,12 +350,124 @@ impl Repo<'_> {
     }
 }
 
-/// A command that exited with `code`, named by its program and subcommand only.
+/// A command that exited with `code`, named by its program and Git's subcommand only,
+/// and where its output is.
 fn failed(program: &str, arguments: &[&str], code: i64) -> String {
     match arguments.first().filter(|_| program == "git") {
-        Some(subcommand) => format!("git {subcommand} exited {code}"),
-        None => format!("{program} exited {code}"),
+        Some(subcommand) => format!("git {subcommand} {}", exited(code)),
+        None => format!("{program} {}", exited(code)),
     }
+}
+
+/// How a failed command ended, pointing to the release log that holds its output.
+pub fn exited(code: i64) -> String {
+    format!("exited {code}; see the release log")
+}
+
+/// The environment of every child a release runs, and a project command's temporary
+/// directory when it has one.
+pub fn child_environment(command: &mut Command, temporary: Option<&Path>) {
+    command
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .env("GH_HOST", "github.com")
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("GH_NO_UPDATE_NOTIFIER", "1");
+    if let Some(temporary) = temporary {
+        for key in [
+            "TMP",
+            "TEMP",
+            "TMPDIR",
+            "XDG_CACHE_HOME",
+            "XDG_STATE_HOME",
+            "XDG_DATA_HOME",
+        ] {
+            command.env(key, temporary);
+        }
+        command.env("PYTHONDONTWRITEBYTECODE", "1");
+    }
+}
+
+/// What the release log records of the child `program` that ended as `ran`: a line
+/// naming the program and its exit, never its arguments, then its standard output and
+/// standard error as `logged` says, each URL in them without its user information.
+fn record(program: &str, ran: &Ran, logged: Logged) -> Vec<u8> {
+    let mut record = format!("\n[{program} exit={}]\n", ran.code).into_bytes();
+    if logged == Logged::Output {
+        record.extend(without_url_credentials(&ran.stdout));
+        record.extend(without_url_credentials(&ran.stderr));
+    }
+    record
+}
+
+/// Append `bytes` to the log at `path`, after a newline when the log does not end on
+/// one and `own_line` asks for it.
+pub fn append_to(path: &Path, bytes: &[u8], own_line: bool) -> std::io::Result<()> {
+    let path = storage::checked(path).map_err(|fault| std::io::Error::other(fault.to_string()))?;
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .append(true)
+        .create(true)
+        .open(path)?;
+    if own_line {
+        let end = file.seek(SeekFrom::End(0))?;
+        if end > 0 {
+            file.seek(SeekFrom::Start(end - 1))?;
+            let mut last = [0u8; 1];
+            file.read_exact(&mut last)?;
+            if last[0] != b'\n' {
+                file.write_all(b"\n")?;
+            }
+        }
+    }
+    file.write_all(bytes)
+}
+
+/// `output` with the user information of each URL in it, which can carry a token,
+/// replaced by `***`: a scheme, `://`, then an authority up to `/`, `?`, `#`, a space or
+/// a quote, its user information everything before its last `@`. An address such as
+/// `git@host:path` carries no password and stays as it is.
+fn without_url_credentials(output: &[u8]) -> Vec<u8> {
+    let scheme_byte = |byte: u8| byte.is_ascii_alphanumeric() || b"+.-".contains(&byte);
+    let ends_authority =
+        |byte: u8| byte.is_ascii_whitespace() || b"/?#\"'`<>()[]{},;".contains(&byte);
+    let mut kept = Vec::with_capacity(output.len());
+    let mut position = 0;
+    while let Some(found) = output[position..]
+        .windows(3)
+        .position(|window| window == b"://")
+        .map(|offset| position + offset)
+    {
+        let mut start = found;
+        while start > position && scheme_byte(output[start - 1]) {
+            start -= 1;
+        }
+        // A scheme starts with a letter.
+        while start < found && !output[start].is_ascii_alphabetic() {
+            start += 1;
+        }
+        let authority = found + 3;
+        let end = output[authority..]
+            .iter()
+            .position(|&byte| ends_authority(byte))
+            .map_or(output.len(), |offset| authority + offset);
+        match output[authority..end]
+            .iter()
+            .rposition(|&byte| byte == b'@')
+        {
+            Some(at) if start < found => {
+                kept.extend_from_slice(&output[position..authority]);
+                kept.extend_from_slice(b"***");
+                position = authority + at;
+            }
+            _ => {
+                kept.extend_from_slice(&output[position..authority]);
+                position = authority;
+            }
+        }
+    }
+    kept.extend_from_slice(&output[position..]);
+    kept
 }
 
 fn invalid_remote_ref() -> Error {
@@ -419,6 +591,70 @@ mod tests {
         ] {
             assert_eq!(without_credentials(url), shown, "{url}");
         }
+    }
+
+    #[test]
+    fn a_child_is_logged_by_its_program_and_output_without_credentials() {
+        let token = "x".repeat(8);
+        let ran = Ran {
+            code: 1,
+            stdout: format!(
+                "https://user:{token}@github.com/someone/project.git\ngit@example.invalid:a/b\n"
+            )
+            .into_bytes(),
+            stderr: format!(
+                "fatal: unable to access 'https://{token}@github.com/someone/': denied\n\
+                 see https://docs.github.com/a@b and ssh://git@example.invalid/x\n"
+            )
+            .into_bytes(),
+        };
+        let logged = String::from_utf8(record("gh", &ran, Logged::Output)).expect("UTF-8");
+        assert_eq!(
+            logged,
+            "\n[gh exit=1]\nhttps://***@github.com/someone/project.git\n\
+             git@example.invalid:a/b\nfatal: unable to access 'https://***@github.com/someone/': \
+             denied\nsee https://docs.github.com/a@b and ssh://***@example.invalid/x\n"
+        );
+        assert!(!logged.contains(&token));
+        // A download's bytes are a file, not a message: only its exit is kept.
+        assert_eq!(record("gh", &ran, Logged::ExitOnly), b"\n[gh exit=1]\n");
+        // Output that is not UTF-8 is kept as it is.
+        let binary = Ran {
+            code: 0,
+            stdout: vec![0xff, b'a', b':', b'/', b'/'],
+            stderr: Vec::new(),
+        };
+        assert_eq!(
+            record("git", &binary, Logged::Output),
+            b"\n[git exit=0]\n\xffa://"
+        );
+    }
+
+    #[test]
+    fn a_failed_command_appends_its_exit_to_the_release_log_and_never_its_arguments() {
+        let directory = tempfile::tempdir().expect("scratch");
+        let root = dunce::canonicalize(directory.path()).expect("root");
+        let cancel = Cancel::new();
+        let repo = Repo::new(root.clone(), &cancel);
+        let log = root.join("run.log");
+        repo.set_log(Some(log.clone()));
+        // An absent key: Git exits 1 and prints nothing.
+        let secret = format!("relkit.argument-{}", "s".repeat(8));
+        let refusal = repo
+            .call(
+                "git",
+                &["config", "--file", "absent.config", "--get", &secret],
+            )
+            .expect_err("refused");
+        assert_eq!(
+            refusal.to_string(),
+            "git config exited 1; see the release log"
+        );
+        let logged = std::fs::read_to_string(&log).expect("log");
+        assert_eq!(logged, "\n[git exit=1]\n");
+        repo.set_log(None);
+        repo.git(&["--version"]).expect("git");
+        assert_eq!(std::fs::read_to_string(&log).expect("log"), logged);
     }
 
     #[test]

@@ -603,7 +603,24 @@ pub fn notes_for(
     sha: &str,
     previous: Option<&Value>,
 ) -> Result<String> {
-    let text = repo.source(sha, &release.changelog)?;
+    notes_at(repo, policy, release, version, tag, sha, previous, sha)
+}
+
+/// [`notes_for`], the entry read from the changelog committed at `changelog_at`, a
+/// later commit for notes republished after the release; every link is still checked
+/// against the release boundary `sha`.
+#[allow(clippy::too_many_arguments)]
+pub fn notes_at(
+    repo: &Repo,
+    policy: &Changelog,
+    release: &Release,
+    version: &str,
+    tag: &str,
+    sha: &str,
+    previous: Option<&Value>,
+    changelog_at: &str,
+) -> Result<String> {
+    let text = repo.source(changelog_at, &release.changelog)?;
     let entry = changelog::entry_for(
         &text,
         version,

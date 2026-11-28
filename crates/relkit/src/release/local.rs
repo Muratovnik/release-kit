@@ -633,10 +633,7 @@ mod tests {
         let plan = json!({"tag": "v1.0.0", "assets": ["app.bin"], "checksum_file": ""});
         let (_scratch, root, attempt) = prepared(&plan, &[("app.bin", "bytes")]);
         let cancel = Cancel::new();
-        let repo = Repo {
-            root: root.clone(),
-            cancel: &cancel,
-        };
+        let repo = Repo::new(root.clone(), &cancel);
         let proof = ready(&repo, &plan).expect("ready").expect("a proof");
         assert_eq!(proof["kind"], "local");
         assert_eq!(proof["attempt"], attempt.as_str());
@@ -668,10 +665,7 @@ mod tests {
         state["candidate"]["host"] = "elsewhere".into();
         save(&ready_path, &state).expect("edit");
         let cancel = Cancel::new();
-        let repo = Repo {
-            root,
-            cancel: &cancel,
-        };
+        let repo = Repo::new(root, &cancel);
         let refusal = ready(&repo, &plan).expect_err("an edited receipt");
         assert!(
             refusal.to_string().contains("fingerprint differs"),

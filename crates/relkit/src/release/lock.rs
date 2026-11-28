@@ -543,10 +543,7 @@ mod tests {
     fn a_receipt_left_mid_stage_blocks_removal_where_commands_outlive_their_owner() {
         let (_directory, root) = checkout();
         let cancel = Cancel::new();
-        let repo = Repo {
-            root: root.clone(),
-            cancel: &cancel,
-        };
+        let repo = Repo::new(root.clone(), &cancel);
         let service = root.join(".git").join("relkit");
         let lock = service.join("release.lock");
         write(&lock, "{}");

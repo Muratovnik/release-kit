@@ -12,7 +12,7 @@
 //! verdict.
 
 use std::cell::RefCell;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::LazyLock;
@@ -21,13 +21,11 @@ use std::time::Duration;
 use regex::Regex;
 use serde_json::Value;
 
-use super::repo::Repo;
+use super::repo::{Logged, Ran, Repo, append_to, child_environment};
 use super::{Error, Result, refused, saved};
 use crate::config::release::fill_fields;
 use crate::config::{self, Release};
 use crate::output::{self, StageLog};
-use crate::process::{self, Options, RunError};
-use crate::storage;
 use crate::text::pystr;
 
 /// One release action's context, as the reference's `Runner` carries it: the
@@ -37,8 +35,6 @@ pub struct Runner<'a> {
     pub repo: &'a Repo<'a>,
     /// Progress lines go to standard error, so standard output stays the envelope.
     pub json: bool,
-    /// The log command output and stage lines go to.
-    log: RefCell<Option<PathBuf>>,
     /// The invocation's own `run.log`, which also takes the stage lines.
     run_log: RefCell<Option<PathBuf>>,
 }
@@ -48,7 +44,6 @@ impl<'a> Runner<'a> {
         Runner {
             repo,
             json,
-            log: RefCell::new(None),
             run_log: RefCell::new(None),
         }
     }
@@ -64,24 +59,18 @@ impl<'a> Runner<'a> {
         }
     }
 
+    /// The log of the moment, which every child's output goes to: the repository's.
     pub fn log(&self) -> Option<PathBuf> {
-        self.log.borrow().clone()
+        self.repo.log()
     }
 
     /// Make `log` the log of the moment and return the one it replaces.
     pub fn set_log(&self, log: Option<PathBuf>) -> Option<PathBuf> {
-        self.log.replace(log)
+        self.repo.set_log(log)
     }
 
     pub fn set_run_log(&self, log: Option<PathBuf>) {
         self.run_log.replace(log);
-    }
-
-    /// Append `bytes` to the log of the moment; a log that cannot be written is skipped.
-    fn append(&self, bytes: &[u8]) {
-        if let Some(log) = self.log() {
-            let _ = append_to(&log, bytes, false);
-        }
     }
 
     /// Run `work` as the stage `name` of the logs of the moment, which record its start,
@@ -106,29 +95,6 @@ impl<'a> Runner<'a> {
         )
         .stage(name, |_| work())
     }
-}
-
-/// Append `bytes` to the log at `path`, after a newline when the log does not end on
-/// one and `own_line` asks for it.
-fn append_to(path: &Path, bytes: &[u8], own_line: bool) -> std::io::Result<()> {
-    let path = storage::checked(path).map_err(|fault| std::io::Error::other(fault.to_string()))?;
-    let mut file = std::fs::OpenOptions::new()
-        .read(true)
-        .append(true)
-        .create(true)
-        .open(path)?;
-    if own_line {
-        let end = file.seek(SeekFrom::End(0))?;
-        if end > 0 {
-            file.seek(SeekFrom::Start(end - 1))?;
-            let mut last = [0u8; 1];
-            file.read_exact(&mut last)?;
-            if last[0] != b'\n' {
-                file.write_all(b"\n")?;
-            }
-        }
-    }
-    file.write_all(bytes)
 }
 
 /// The stage lines' sink: the logs of the moment, each line on a line of its own.
@@ -464,67 +430,12 @@ pub fn require_python(release: &Release) -> Result<()> {
     Ok(())
 }
 
-/// The environment of every child a release runs, and a project command's temporary
-/// directory when it has one.
-fn child_environment(command: &mut Command, temporary: Option<&Path>) {
-    command
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_NO_REPLACE_OBJECTS", "1")
-        .env("GH_HOST", "github.com")
-        .env("GH_PROMPT_DISABLED", "1")
-        .env("GH_NO_UPDATE_NOTIFIER", "1");
-    if let Some(temporary) = temporary {
-        for key in [
-            "TMP",
-            "TEMP",
-            "TMPDIR",
-            "XDG_CACHE_HOME",
-            "XDG_STATE_HOME",
-            "XDG_DATA_HOME",
-        ] {
-            command.env(key, temporary);
-        }
-        command.env("PYTHONDONTWRITEBYTECODE", "1");
-    }
-}
-
-/// How a child ended, with its output.
-struct Ended {
-    code: i64,
-    stdout: Vec<u8>,
-    stderr: Vec<u8>,
-}
-
 /// Run `command` to its end within `timeout`, its output recorded in the log of the
 /// moment under the program's name and never its arguments, which may carry a secret.
-fn run_child(runner: &Runner, command: Command, program: &str, timeout: Duration) -> Result<Ended> {
-    let finished = match process::run(command, Options::capture(timeout, runner.repo.cancel)) {
-        Ok(finished) => finished,
-        Err(RunError::TimedOut) => {
-            return Err(Error::Pending(format!(
-                "{program} timed out after {}s; if it changed remote state, reconcile with \
-                 `relkit release resume VERSION --publish`",
-                timeout.as_secs()
-            )));
-        }
-        Err(RunError::Spawn(error) | RunError::Io(error)) => {
-            return Err(refused(format!("cannot execute {program}: {error}")));
-        }
-        Err(RunError::Interrupted) => return Err(Error::interrupted()),
-        Err(RunError::CleanupUnconfirmed(message)) => {
-            return Err(Error::CleanupUnconfirmed(message));
-        }
-    };
-    let code = finished.returncode();
-    let mut record = format!("\n[{program} exit={code}]\n").into_bytes();
-    record.extend_from_slice(&finished.stdout);
-    record.extend_from_slice(&finished.stderr);
-    runner.append(&record);
-    Ok(Ended {
-        code,
-        stdout: finished.stdout,
-        stderr: finished.stderr,
-    })
+fn run_child(runner: &Runner, command: Command, program: &str, timeout: Duration) -> Result<Ran> {
+    runner
+        .repo
+        .run_command(command, program, timeout, Logged::Output)
 }
 
 /// Where a phase of project commands runs and what its placeholders name.
@@ -589,7 +500,7 @@ pub fn commands(runner: &Runner, plan: &Value, phase: &Phase) -> Result<()> {
 fn project_failure(
     label: &str,
     configured: &[String],
-    ended: &Ended,
+    ended: &Ran,
     python: Option<&Path>,
     log: Option<&Path>,
 ) -> String {
@@ -827,7 +738,7 @@ mod tests {
 
     #[test]
     fn a_failed_command_names_the_interpreter_python_stood_for() {
-        let ended = Ended {
+        let ended = Ran {
             code: 1,
             stdout: b"Traceback: boom\n".to_vec(),
             stderr: Vec::new(),

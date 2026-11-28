@@ -133,10 +133,7 @@ mod tests {
     fn an_unchanged_recorded_file_is_removed_and_a_changed_one_kept() {
         let (_directory, root) = repository();
         let cancel = Cancel::new();
-        let repo = Repo {
-            root,
-            cancel: &cancel,
-        };
+        let repo = Repo::new(root, &cancel);
         let mut scratch = Scratch::create(&repo, "release-").expect("workspace");
         let source = scratch.path().join("source");
         std::fs::create_dir_all(source.join("deep")).expect("source");

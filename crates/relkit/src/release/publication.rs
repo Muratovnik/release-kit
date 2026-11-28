@@ -5,8 +5,8 @@
 //!
 //! The publishers this implementation carries here are the local ones: `directory`
 //! publishes and verifies; `github` pushes the tag, publishes a draft through `gh` and
-//! verifies it in the run that publishes it. The Actions publisher, and `verify` of a
-//! GitHub release on its own, are refused before anything is written.
+//! verifies it, in the run that publishes it and again in each `verify`. The Actions
+//! publisher is refused before anything is written.
 //!
 //! Every step reconciles first: the tag this run owns, the destination's release and the
 //! previous publication are read again before a write, and a write is recorded as
@@ -27,8 +27,8 @@ use super::scratch::Scratch;
 use super::semver::Version;
 use super::state::{self, release_view, save, validate_saved_plan};
 use super::{
-    Action, Error, Published, Publisher, Request, Result, feedback, local, refused, shown, utc_now,
-    versions,
+    Action, Error, Published, Publisher, Request, Result, feedback, local, refused, republish,
+    shown, utc_now, versions,
 };
 use crate::canonical;
 use crate::config::release::filename;
@@ -165,19 +165,13 @@ fn record_result(report: &mut Report, state: &Value, path: &Path) {
     report.next_action = feedback::next_action(state);
 }
 
-/// Refuse what this implementation does not carry yet: the Actions publisher, and the
-/// verification of a GitHub release on its own.
+/// Refuse what this implementation does not carry yet: the Actions publisher.
 fn require_carried(action: Action, settings: &Value) -> Result<()> {
     let publisher = settings
         .get("publisher")
         .and_then(Value::as_str)
         .unwrap_or("github-actions");
-    let carried = match publisher {
-        "directory" => true,
-        "github" => action != Action::Verify,
-        _ => false,
-    };
-    if !carried {
+    if !matches!(publisher, "directory" | "github") {
         return Err(Error::NotCarried(format!(
             "release {} with the {publisher} publisher is not carried by this relkit yet",
             action.name()
@@ -1083,7 +1077,7 @@ pub(super) fn asset_set(assets: &[Value], names: &Value) -> Result<Vec<Value>> {
 
 /// The body of `release` as the notes comparison reads it: line ends as LF, without the
 /// newlines it ends on. A directory's manifest records it as its notes.
-fn body_text(store: &Publisher, release: &Published) -> String {
+pub(super) fn body_text(store: &Publisher, release: &Published) -> String {
     let key = match store {
         Publisher::Directory(_) => "notes",
         Publisher::GitHub(_) => "body",
@@ -1166,6 +1160,25 @@ fn attested_assets(
     Ok(assets)
 }
 
+/// Refuse reported `assets` that are not exactly the files and SHA-256 digests the signed
+/// release statement names as `attested`.
+fn require_attested(attested: &BTreeMap<String, String>, assets: &[Value]) -> Result<()> {
+    let reported: BTreeMap<String, String> = assets
+        .iter()
+        .map(|asset| {
+            let digest = text(&asset["digest"]);
+            let digest = digest.strip_prefix("sha256:").unwrap_or(digest);
+            (text(&asset["name"]).to_owned(), digest.to_owned())
+        })
+        .collect();
+    if *attested != reported {
+        return Err(refused(
+            "GitHub's signed release attestation does not match the reported assets or digests",
+        ));
+    }
+    Ok(())
+}
+
 /// Whether `plan` verifies build provenance; a receipt older than the setting was made
 /// when provenance was unconditional, so a missing key reads as required.
 fn required_provenance(plan: &Value) -> bool {
@@ -1209,20 +1222,7 @@ fn published_identity(
             // rewritten answer cannot decide what was published.
             let statement = github.release_attestation(text(&plan["tag"]))?;
             let attested = attested_assets(&statement, plan, release, tag_oid)?;
-            let reported: BTreeMap<String, String> = assets
-                .iter()
-                .map(|asset| {
-                    let digest = text(&asset["digest"]);
-                    let digest = digest.strip_prefix("sha256:").unwrap_or(digest);
-                    (text(&asset["name"]).to_owned(), digest.to_owned())
-                })
-                .collect();
-            if attested != reported {
-                return Err(refused(
-                    "GitHub's signed release attestation does not match the reported assets or \
-                     digests",
-                ));
-            }
+            require_attested(&attested, &assets)?;
         }
     }
     Ok(json!({
@@ -1230,18 +1230,6 @@ fn published_identity(
         "assets": assets,
         "notes_sha256": canonical::fingerprint(&Value::from(notes)),
     }))
-}
-
-/// The notes a verified publication must carry: the plan's entry, while no revision of
-/// them is recorded.
-fn expected_notes(state: &Value) -> Result<String> {
-    if state.get("notes_revisions").is_some_and(versions::truthy) {
-        return Err(Error::NotCarried(
-            "verifying a release whose notes were republished is not carried by this relkit yet"
-                .into(),
-        ));
-    }
-    Ok(text(&state["plan"]["notes"]).to_owned())
 }
 
 /// Whether the observed identity is the recorded one, up to recorded notes revisions.
@@ -1261,6 +1249,22 @@ fn same_artifacts(state: &Value, recorded: &Value, observed: &Value) -> bool {
     without(recorded) == without(observed)
         && explained.contains(&recorded["notes_sha256"])
         && explained.contains(&observed["notes_sha256"])
+}
+
+/// Refuse the downloaded file `destination` unless it has the size and SHA-256 the
+/// published `asset` reports.
+fn check_download(destination: &Path, asset: &Value) -> Result<()> {
+    let size = std::fs::metadata(destination)
+        .map(|metadata| metadata.len())
+        .ok();
+    let expected = text(&asset["digest"]).get(7..).unwrap_or_default();
+    if size != asset["size"].as_u64() || digest(destination)? != expected {
+        return Err(refused(format!(
+            "downloaded checksum/size mismatch: {}",
+            text(&asset["name"])
+        )));
+    }
+    Ok(())
 }
 
 /// Verify the publication `release` of the run `state` records: its identity, its
@@ -1283,7 +1287,7 @@ fn verify_publication(
     stage(runner, path, state, "publication-verification", "running")?;
     let tag_oid = text(&state["tag_oid"]).to_owned();
     let (identity, directory, notes) = runner.stage("publication-verification", || {
-        let notes = expected_notes(state)?;
+        let notes = republish::expected_notes(runner.repo, state)?;
         let identity = published_identity(store, &plan, release, &tag_oid, &notes)?;
         if let Some(recorded) = state
             .get("artifacts")
@@ -1306,15 +1310,7 @@ fn verify_publication(
                 let destination = directory.join(name);
                 store.download(text(&plan["tag"]), asset, &destination)?;
                 workspace.remember(&destination)?;
-                let size = std::fs::metadata(&destination)
-                    .map(|metadata| metadata.len())
-                    .ok();
-                let expected = text(&asset["digest"]).get(7..).unwrap_or_default();
-                if size != asset["size"].as_u64() || digest(&destination)? != expected {
-                    return Err(refused(format!(
-                        "downloaded checksum/size mismatch: {name}"
-                    )));
-                }
+                check_download(&destination, asset)?;
             }
             Ok(())
         })?;
@@ -1548,5 +1544,128 @@ mod tests {
         observed = recorded.clone();
         observed["release_id"] = 2.into();
         assert!(!same_artifacts(&state, &recorded, &observed));
+    }
+
+    fn release(body: &str) -> Published {
+        Published {
+            id: 7.into(),
+            tag_name: "v1.0.0".into(),
+            draft: false,
+            prerelease: false,
+            record: json!({"id": 7, "tag_name": "v1.0.0", "draft": false, "prerelease": false,
+                           "immutable": true, "body": body}),
+        }
+    }
+
+    #[test]
+    fn verify_refuses_a_hosted_body_that_is_not_the_expected_notes() {
+        let cancel = crate::process::Cancel::new();
+        let repo = Repo::new(PathBuf::from("/nonexistent"), &cancel);
+        let store = Publisher::GitHub(super::super::github::GitHub {
+            repo: &repo,
+            repository: "example/project".into(),
+        });
+        let plan = json!({"version": "1.0.0", "tag": "v1.0.0", "assets": []});
+        // The body is decided before anything is asked of GitHub.
+        let refusal = published_identity(
+            &store,
+            &plan,
+            &release("## 1.0.0\n\n- Edited."),
+            "",
+            "## 1.0.0\n\n- First.",
+        )
+        .expect_err("a changed body");
+        assert_eq!(
+            refusal.to_string(),
+            "published notes differ from the committed changelog entry"
+        );
+        // Line ends and the newlines a body ends on are not a change.
+        assert_eq!(
+            body_text(&store, &release("## 1.0.0\r\n\r\n- First.\r\n\n")),
+            "## 1.0.0\n\n- First."
+        );
+    }
+
+    #[test]
+    fn verify_refuses_reported_files_the_signed_statement_does_not_name() {
+        let digest = "a".repeat(64);
+        let assets = [asset("app.txt")];
+        let attested = BTreeMap::from([("app.txt".to_owned(), digest.clone())]);
+        require_attested(&attested, &assets).expect("the statement names them");
+        let refusals = [
+            BTreeMap::from([("app.txt".to_owned(), "b".repeat(64))]),
+            BTreeMap::from([("other.txt".to_owned(), digest.clone())]),
+            BTreeMap::new(),
+            BTreeMap::from([
+                ("app.txt".to_owned(), digest.clone()),
+                ("extra.txt".to_owned(), digest),
+            ]),
+        ];
+        for attested in refusals {
+            let refusal = require_attested(&attested, &assets).expect_err("disagrees");
+            assert_eq!(
+                refusal.to_string(),
+                "GitHub's signed release attestation does not match the reported assets or digests",
+                "{attested:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn verify_refuses_a_download_whose_bytes_are_not_the_published_ones() {
+        let directory = tempfile::tempdir().expect("scratch");
+        let file = directory.path().join("app.txt");
+        std::fs::write(&file, b"app").expect("file");
+        let sha256 = digest(&file).expect("digest");
+        let asset = json!({"name": "app.txt", "size": 3, "digest": format!("sha256:{sha256}")});
+        check_download(&file, &asset).expect("the published bytes");
+        std::fs::write(&file, b"apP").expect("same size, other bytes");
+        let refusal = check_download(&file, &asset).expect_err("corrupt");
+        assert_eq!(
+            refusal.to_string(),
+            "downloaded checksum/size mismatch: app.txt"
+        );
+        std::fs::write(&file, b"app corrupt").expect("longer");
+        assert!(check_download(&file, &asset).is_err());
+    }
+
+    fn git(root: &Path, words: &[&str]) -> String {
+        let output = std::process::Command::new("git")
+            .args(words)
+            .current_dir(root)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_NAME", "Example Maintainer")
+            .env("GIT_AUTHOR_EMAIL", "maintainer@example.invalid")
+            .env("GIT_COMMITTER_NAME", "Example Maintainer")
+            .env("GIT_COMMITTER_EMAIL", "maintainer@example.invalid")
+            .output()
+            .expect("git");
+        assert!(output.status.success(), "git {words:?}");
+        String::from_utf8(output.stdout)
+            .expect("UTF-8")
+            .trim()
+            .to_owned()
+    }
+
+    #[test]
+    fn verify_refuses_a_local_tag_that_is_no_longer_the_one_the_run_made() {
+        let directory = tempfile::tempdir().expect("scratch");
+        let root = dunce::canonicalize(directory.path()).expect("root");
+        git(&root, &["init", "--quiet"]);
+        git(
+            &root,
+            &["commit", "--quiet", "--allow-empty", "-m", "feat: start"],
+        );
+        let sha = git(&root, &["rev-parse", "HEAD"]);
+        let plan = json!({"version": "1.0.0", "tag": "v1.0.0", "sha": sha});
+        git(&root, &["tag", "-a", "v1.0.0", "-m", &tag_message(&plan)]);
+        let tag_oid = git(&root, &["rev-parse", "refs/tags/v1.0.0"]);
+        let state = json!({"plan": plan, "tag_oid": tag_oid, "tag_intent": {"sha": sha}});
+        let cancel = crate::process::Cancel::new();
+        let repo = Repo::new(root.clone(), &cancel);
+        assert_eq!(owned_tag(&repo, &state).expect("owned"), Some(tag_oid));
+        git(&root, &["tag", "-f", "v1.0.0"]);
+        let refusal = owned_tag(&repo, &state).expect_err("moved");
+        assert_eq!(refusal.to_string(), "owned local tag object changed");
     }
 }

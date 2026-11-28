@@ -285,6 +285,7 @@ enum ReleaseAction {
     Resume,
     Status,
     Verify,
+    Notes,
     Unlock,
     Abandon,
 }
@@ -506,6 +507,7 @@ fn run_release(arguments: &Release, json: bool) -> Ended {
         ReleaseAction::Run => release::Action::Run,
         ReleaseAction::Resume => release::Action::Resume,
         ReleaseAction::Verify => release::Action::Verify,
+        ReleaseAction::Notes => release::Action::Notes,
         ReleaseAction::Status => release::Action::Status,
         ReleaseAction::Unlock => release::Action::Unlock,
         ReleaseAction::Abandon => release::Action::Abandon,

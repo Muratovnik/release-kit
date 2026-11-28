@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::repo::{Ran, Repo, TIMEOUT};
+use super::repo::{Logged, Ran, Repo, TIMEOUT, exited};
 use super::semver::Version;
 use super::{Error, Published, Result, refused};
 use crate::output;
@@ -71,7 +71,7 @@ impl GitHub<'_> {
             if optional && missing {
                 return Ok(None);
             }
-            return Err(refused(format!("gh exited {}", ran.code)));
+            return Err(refused(format!("gh {}", exited(ran.code))));
         }
         serde_json::from_slice(&ran.stdout)
             .map(Some)
@@ -230,11 +230,36 @@ impl GitHub<'_> {
 
     /// Run `gh` with `arguments` for at most `timeout`, refused unless it succeeds.
     fn call(&self, arguments: &[&str], timeout: Duration) -> Result<Ran> {
-        let ran = self.repo.run("gh", arguments, timeout)?;
+        self.call_logged(arguments, timeout, Logged::Output)
+    }
+
+    /// [`GitHub::call`], the release log keeping of it what `logged` says.
+    fn call_logged(&self, arguments: &[&str], timeout: Duration, logged: Logged) -> Result<Ran> {
+        let ran = self.repo.run_logged("gh", arguments, timeout, logged)?;
         if ran.code != 0 {
-            return Err(refused(format!("gh exited {}", ran.code)));
+            return Err(refused(format!("gh {}", exited(ran.code))));
         }
         Ok(ran)
+    }
+
+    /// Replace the body of the published release `identifier` with `body` and return the
+    /// release as GitHub answers. GitHub lets the body of an immutable release change;
+    /// its tag and files stay. The body travels in the request file
+    /// `notes.request.json` under `directory`, never on the command line, and the file
+    /// is removed whether the request succeeds or not.
+    pub fn edit_notes(&self, identifier: u64, body: &str, directory: &Path) -> Result<Value> {
+        let request = directory.join("notes.request.json");
+        std::fs::write(&request, output::dumps(&json!({"body": body})))
+            .map_err(|error| refused(format!("{}: {error}", request.display())))?;
+        let edited = self.request(
+            "PATCH",
+            &format!("/releases/{identifier}"),
+            Some(&request),
+            false,
+            false,
+        );
+        let _ = std::fs::remove_file(&request);
+        Ok(edited?.unwrap_or_default())
     }
 
     /// Upload the file `path` to the draft of `tag`. Never with `--clobber`: a resumed
@@ -296,7 +321,8 @@ impl GitHub<'_> {
             "-H",
             "Accept: application/octet-stream",
         ];
-        let ran = self.call(&arguments, TRANSFER)?;
+        // The log takes the download's exit, not the file's bytes.
+        let ran = self.call_logged(&arguments, TRANSFER, Logged::ExitOnly)?;
         std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
