@@ -430,6 +430,14 @@ impl World<'_> {
             &mut revisions,
             &mut differences,
         )?;
+        checks::files_text_absent(
+            &scratch.root,
+            &expect.files_text_absent,
+            &normaliser,
+            &mut inputs,
+            &mut revisions,
+            &mut differences,
+        )?;
         inspect::index(scratch, &expect.index, &mut differences)?;
         if let Some(staged) = &expect.staged {
             inspect::staged(scratch, staged, &mut differences)?;

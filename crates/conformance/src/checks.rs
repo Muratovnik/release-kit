@@ -99,6 +99,47 @@ pub fn files(
     Ok(())
 }
 
+/// `files_text_absent`: each named file must exist and hold none of its texts. A file
+/// that is not there fails, so a command that writes nothing cannot pass for one that
+/// wrote nothing forbidden. `inputs` expands a path, `revisions` a text.
+pub fn files_text_absent(
+    root: &Path,
+    expected: &BTreeMap<String, Vec<String>>,
+    normaliser: &Normaliser,
+    inputs: &mut Resolve,
+    revisions: &mut Resolve,
+    differences: &mut Vec<String>,
+) -> Result<(), String> {
+    for (name, texts) in expected {
+        let found = paths(&root.join(matching::expand(name, inputs)?))?;
+        if found.is_empty() {
+            differences.push(format!("file {name}: no path matches"));
+        }
+        for path in found {
+            let label = if name.contains('*') {
+                format!("file {name} ({})", normaliser.text(&path.to_string_lossy()))
+            } else {
+                format!("file {name}")
+            };
+            let bytes = match std::fs::read(&path) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    differences.push(format!("{label}: cannot be read: {error}"));
+                    continue;
+                }
+            };
+            for text in texts {
+                let text = matching::expand(text, revisions)?;
+                let needle = text.as_bytes();
+                if needle.is_empty() || bytes.windows(needle.len()).any(|part| part == needle) {
+                    differences.push(format!("{label}: contains {text:?}"));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The paths a name stands for: itself, or with a `*` in some of its names, every
 /// existing path they match, in order.
 fn paths(pattern: &Path) -> Result<Vec<PathBuf>, String> {

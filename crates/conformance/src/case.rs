@@ -332,6 +332,10 @@ pub struct Expect {
     /// the command has run.
     #[serde(default)]
     pub files_absent: Vec<String>,
+    /// Files, named as in `files` and with the same patterns, each of which must exist and
+    /// hold none of its texts: such as a Git trace log that must not carry a private value.
+    #[serde(default)]
+    pub files_text_absent: BTreeMap<String, Vec<String>>,
     /// Text each of which must occur in the normalised standard error.
     #[serde(default)]
     pub stderr: Vec<String>,

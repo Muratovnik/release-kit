@@ -91,6 +91,42 @@ fn a_relkit_that_writes_nothing_misses_the_output_and_file_expectations() {
 }
 
 #[test]
+fn a_file_that_holds_a_forbidden_text_or_is_missing_misses_the_case() {
+    let stub = Path::new(env!("CARGO_BIN_EXE_relkit-stub"));
+    let directory = tempfile::tempdir().expect("a directory for the case");
+    let path = directory.path().join("file-text-absent.toml");
+    std::fs::write(
+        &path,
+        "description = \"files that must not hold a text\"\n\
+         [fixture.worktree.files]\n\
+         \"held.log\" = \"a line naming Someservice\\n\"\n\
+         \"clean.log\" = \"a line naming nothing\\n\"\n\
+         [run]\nargs = [\"notes\", \"v1.2.0\"]\n\
+         [expect]\nexit = 0\n\
+         [expect.files_text_absent]\n\
+         \"held.log\" = [\"Someservice\"]\n\
+         \"clean.log\" = [\"Someservice\"]\n\
+         \"missing.log\" = [\"Someservice\"]\n",
+    )
+    .expect("the case file");
+
+    let outcome = run_case(&path, stub, &tools());
+
+    let Ok(Verdict::Misses(problem)) = outcome else {
+        panic!("a forbidden text and a missing file must be reported: {outcome:?}");
+    };
+    assert!(
+        problem.contains("file held.log: contains \"Someservice\""),
+        "{problem}"
+    );
+    assert!(
+        problem.contains("file missing.log: cannot be read"),
+        "{problem}"
+    );
+    assert!(!problem.contains("file clean.log"), "{problem}");
+}
+
+#[test]
 fn without_an_executable_under_test_the_suite_fails_with_a_reason() {
     for value in [None, Some(OsString::new())] {
         let problem = under_test(value).expect_err("an unset variable must fail");
