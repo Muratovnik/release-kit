@@ -52,3 +52,5 @@
 "update-withdrawn-options-name-what-replaced-them" = "DIFFERENCES.md#dx-update-1"
 "update-from-a-mirror-needs-the-release-named" = "DIFFERENCES.md#dx-update-1"
 "update-on-the-zipapp-layout-refuses-the-move-this-build-does-not-carry" = "DIFFERENCES.md#dx-update-1"
+"update-refresh-re-pins-a-changed-input-at-the-pinned-version" = "DIFFERENCES.md#dx-update-1"
+"update-refresh-without-a-guard-names-protect-install" = "DIFFERENCES.md#dx-update-1"

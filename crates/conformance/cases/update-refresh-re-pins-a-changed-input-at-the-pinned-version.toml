@@ -1,0 +1,169 @@
+description = """
+`relkit update --refresh-guard` at the version the tree already pins is mode `refresh`.
+The tree first pins the relkit under test by an update of the version, so the pinned
+build is that relkit and is in the cache. Then relkit.toml changes: the refresh re-pins
+relkit.toml in the guard and says "re-pinned" for it alone, runs the pinned build as the
+candidate, asks the mirror for nothing, and leaves the pin, the wrappers and the index
+as they were. A real push through the refreshed guard then passes. The Rust
+implementation runs the commands itself (RELKIT_DELEGATE=0)."""
+
+[fixture]
+remote = true
+mirror = true
+next_release = true
+without_python = true
+pin_layout = true
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[[steps]]
+program = "git"
+args = ["update-index", "--chmod=+x", "--", ".github/relkit"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["protect", "install"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 0
+mirror_requests = ["GET ${archive} 200"]
+
+[[steps]]
+program = "git"
+args = ["add", "--", ".gitattributes"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["commit", "--no-verify", "--quiet", "--message", "chore: keep the wrappers LF"]
+[steps.expect]
+exit = 0
+
+# The tree pins the relkit under test, which places its build in the cache.
+[[steps]]
+args = ["update", "--release", "v${relkit_version}", "--yes"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${next_mirror}"
+RELKIT_DELEGATE = "0"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 0
+staged = [".github/relkit.pin"]
+
+[[steps]]
+program = "git"
+args = ["commit", "--no-verify", "--quiet", "--message", "chore: pin relkit ${relkit_version}"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "relkit-case-command"
+args = ["write", "relkit.toml", "[exposure]\n# reviewed later\n"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["commit", "--no-verify", "--quiet", "--all", "--message", "chore: change the settings"]
+[steps.expect]
+exit = 0
+
+# The mirror named here serves another release: a download would show in its requests.
+[[steps]]
+args = ["update", "--refresh-guard", "--yes", "--json"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 0
+stderr = [
+  "relkit update: plan for ${root}: refresh",
+  "relkit update:   relkit ${relkit_version} -> ${relkit_version}",
+  "relkit update:   no file of the tree changes",
+  "relkit update:   re-pinned in the guard: relkit.toml: ",
+  "relkit update: relkit ${relkit_version} stays pinned; its candidate passed --version and the audit",
+  "relkit update: rewrote the guard: both hooks run ${root}/.git/hooks/relkit-guard/relkit with relkit ${relkit_version}",
+]
+stderr_absent = [
+  "re-pinned in the guard: .github/relkit",
+  "relkit wrapper:",
+]
+json = """
+{
+  "command": ["update"],
+  "status": "ok",
+  "data": {
+    "mode": "refresh",
+    "state": "installed",
+    "written": [],
+    "plan": {
+      "mode": "refresh",
+      "pinned": {"version": "${relkit_version}"},
+      "release": {"version": "${relkit_version}"},
+      "files": [],
+      "repinned": [{"input": "relkit.toml"}]
+    }
+  },
+  "errors": [],
+  "warnings": []
+}
+"""
+staged = []
+mirror_requests = ["GET ${archive} 200"]
+
+[steps.expect.files]
+".github/relkit.pin" = { contains = [
+  "version ${relkit_version}\n",
+  " ${next_archive} ${next_archive_size} ${next_archive_sha256}\n",
+] }
+".git/hooks/relkit-guard/relkit.pin" = { contains = ["version ${relkit_version}\n"] }
+".git/hooks/relkit-guard/guard.toml" = { contains = [
+  "\"relkit.toml\" = [\"${sha256:relkit.toml}\"]\n",
+  "\".github/relkit.pin\" = [\"${sha256:.github/relkit.pin}\"]\n",
+] }
+
+[steps.expect.index]
+".github/relkit" = "100755"
+
+[[steps]]
+program = "git"
+args = ["status", "--porcelain=v1", "--untracked-files=all"]
+[steps.expect]
+exit = 0
+stdout_exact = ""
+
+# No mirror from here on: the refreshed guard judges the push with the cached build.
+[[steps]]
+program = "git"
+args = ["push", "origin", "main"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+[steps.expect]
+exit = 0
+stdout = ["relkit audit: passed (4 pushed commit(s) checked) (owner policy enforced)"]
+stderr = ["main -> main"]
+stderr_absent = ["relkit wrapper:", "drifted", "failed"]
+mirror_requests = ["GET ${archive} 200"]

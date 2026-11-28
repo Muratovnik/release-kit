@@ -444,6 +444,8 @@ native build is not carried yet.
 The cases `update-version-pins-the-next-release-and-rewrites-the-guard-both-hooks-run`,
 `update-current-says-the-release-is-pinned-and-re-pins-nothing`,
 `update-version-refuses-a-changed-input-it-does-not-write-without-refresh-guard`,
+`update-refresh-re-pins-a-changed-input-at-the-pinned-version`,
+`update-refresh-without-a-guard-names-protect-install`,
 `update-dry-run-writes-nothing-and-plan-hash-binds-the-apply`,
 `update-failed-candidate-restores-the-tree`,
 `update-indexes-the-sh-wrapper-as-a-program-and-keeps-the-wrappers-lf`,

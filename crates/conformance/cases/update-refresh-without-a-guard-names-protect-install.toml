@@ -1,0 +1,49 @@
+description = """
+`relkit update --refresh-guard` at the pinned version refreshes the guard and nothing
+else, so in a tree with no guard installed it refuses with exit 2 and names `relkit
+protect install`. It downloads nothing and writes nothing: no hook, no guard directory,
+no change to the tree or the index."""
+
+[fixture]
+mirror = true
+pin_layout = true
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[run]
+args = ["update", "--refresh-guard", "--yes", "--json"]
+
+[run.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+
+[expect]
+exit = 2
+stderr = [
+  "relkit update: ${root} has no guard to refresh; install one with `relkit protect install`",
+]
+json = """
+{
+  "command": ["update"],
+  "status": "refused",
+  "data": {"mode": "refresh"},
+  "errors": [{"code": "update_error"}]
+}
+"""
+staged = []
+mirror_requests = []
+files_absent = [
+  ".git/hooks/pre-push",
+  ".git/hooks/commit-msg",
+  ".git/hooks/relkit-guard",
+  ".gitattributes",
+]
+
+[expect.files]
+".github/relkit.pin" = { contains = ["version 0.0.0-conformance\n"] }
