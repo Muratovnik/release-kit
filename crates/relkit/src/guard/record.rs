@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use super::{hex_digest, repository_path};
+use super::{hex_digest, repository_path, same_path};
 use crate::config::{self, CONFIG_NAME, Config};
 use crate::git;
 use crate::pin::{self, Layout};
@@ -347,6 +347,37 @@ impl Sets {
         if !carriers.iter().any(|known| known == worktree) {
             carriers.push(worktree.to_path_buf());
         }
+    }
+
+    /// Each digest the set of `input` in `section` holds, with the worktrees that carry
+    /// it, in digest order.
+    pub fn carriers(&self, section: Section, input: &str) -> Vec<(&str, &[PathBuf])> {
+        self.sets
+            .get(&(section, input.to_owned()))
+            .map(|digests| {
+                digests
+                    .iter()
+                    .map(|(digest, worktrees)| (digest.as_str(), worktrees.as_slice()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Make `worktree` carry `entry` for `input` in `section` in place of what it carries
+    /// now, as a command that is about to write that input there records it; a digest no
+    /// worktree carries any more leaves the set.
+    pub fn replace(&mut self, section: Section, input: &str, worktree: &Path, entry: &str) {
+        let mut spelled = worktree.to_path_buf();
+        if let Some(digests) = self.sets.get_mut(&(section, input.to_owned())) {
+            for carriers in digests.values_mut() {
+                if let Some(known) = carriers.iter().find(|known| same_path(known, worktree)) {
+                    spelled = known.clone();
+                }
+                carriers.retain(|known| !same_path(known, worktree));
+            }
+            digests.retain(|_, carriers| !carriers.is_empty());
+        }
+        self.add(section, input, entry, &spelled);
     }
 
     /// Take every input of one worktree, refusing, by the worktree and the file, an

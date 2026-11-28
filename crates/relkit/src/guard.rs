@@ -14,6 +14,7 @@
 //! is judged by the native guard, [`native`], instead; [`verify`] tells which judges.
 
 mod distribution;
+pub mod install;
 pub mod native;
 pub mod record;
 

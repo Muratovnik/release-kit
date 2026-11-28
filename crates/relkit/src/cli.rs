@@ -28,6 +28,7 @@ use crate::notes;
 use crate::output::{Report, VERSION, dumps};
 use crate::owner;
 use crate::process;
+use crate::protect;
 use crate::release;
 
 #[derive(Debug, Parser)]
@@ -58,6 +59,30 @@ enum Command {
     Notes(Notes),
     /// Choose the next version, read a saved receipt, remove a stale lock or abandon an attempt.
     Release(Release),
+    /// Install or verify the owner-side guards: pre-push publication and per-commit.
+    Protect(Protect),
+}
+
+/// The arguments of `relkit protect`, every one the reference accepts.
+#[derive(Debug, Args)]
+#[command(args_override_self = true)]
+struct Protect {
+    action: ProtectAction,
+    /// Repository to protect
+    #[arg(long, default_value = ".")]
+    root: PathBuf,
+    /// Preview the exact owned hook change
+    #[arg(long)]
+    dry_run: bool,
+    /// Require a reviewed installation plan
+    #[arg(long, default_value = "")]
+    plan_hash: String,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum ProtectAction {
+    Install,
+    Check,
 }
 
 /// The arguments of `relkit audit`, every one the reference accepts.
@@ -281,6 +306,7 @@ fn execute(arguments: &[OsString], json: bool) -> Option<Ended> {
             stdout_is_data: arguments.output().is_none(),
         }),
         Some(Command::Release(arguments)) => Some(run_release(&arguments, json)),
+        Some(Command::Protect(arguments)) => Some(run_protect(&arguments, json)),
         None => {
             let error =
                 Invocation::command().error(ErrorKind::MissingSubcommand, "a command is required");
@@ -439,6 +465,36 @@ fn run_release(arguments: &Release, json: bool) -> Ended {
     }
     Ended {
         command: format!("release {name}"),
+        status: None,
+        code: exit_code,
+        stdout_is_data: false,
+    }
+}
+
+fn run_protect(arguments: &Protect, json: bool) -> Ended {
+    let action = match arguments.action {
+        ProtectAction::Install => protect::Action::Install,
+        ProtectAction::Check => protect::Action::Check,
+    };
+    let request = protect::Request {
+        root: &arguments.root,
+        action,
+        dry_run: arguments.dry_run,
+        plan_hash: &arguments.plan_hash,
+        json,
+    };
+    let mut report = Report::default();
+    let exit_code = protect::run(&request, &mut report);
+    if json {
+        let root = absolute(&arguments.root);
+        print_envelope(report.envelope(
+            &["protect", action.name()],
+            Some(&root.to_string_lossy()),
+            exit_code,
+        ));
+    }
+    Ended {
+        command: format!("protect {}", action.name()),
         status: None,
         code: exit_code,
         stdout_is_data: false,
@@ -761,6 +817,31 @@ mod tests {
         for scope in ["--history", "--staged", "--push", "--commit"] {
             assert!(parse(&["audit", scope]).is_ok(), "{scope}");
         }
+    }
+
+    #[test]
+    fn every_protect_flag_of_the_reference_parses() {
+        let invocation = parse(&[
+            "protect",
+            "install",
+            "--root",
+            "repository",
+            "--dry-run",
+            "--plan-hash",
+            "abc",
+            "--json",
+        ])
+        .expect("valid arguments");
+        let Some(Command::Protect(protect)) = invocation.command else {
+            panic!("not protect");
+        };
+        assert!(matches!(protect.action, ProtectAction::Install));
+        assert_eq!(protect.root, Path::new("repository"));
+        assert!(protect.dry_run && invocation.json);
+        assert_eq!(protect.plan_hash, "abc");
+        assert!(parse(&["protect", "check"]).is_ok());
+        assert!(parse(&["protect", "uninstall"]).is_err());
+        assert!(parse(&["protect", "install", "--dry"]).is_err());
     }
 
     #[test]

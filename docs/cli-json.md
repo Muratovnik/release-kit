@@ -196,6 +196,19 @@ refuse (`protection_error`) when the pinned projection is older than 0.33.0, who
 or `skipped` from `install`; an invalid or skipped commit guard adds a `commit_guard`
 warning naming the reason and does not change the exit code. The plan's `commit_guard`
 object holds its `status`, `reason`, hook and copy paths and their before/after hashes.
+In a tree on the pin layout the native implementation writes the native guard; a tree
+on the zipapp layout is refused (`protection_error`) with `relkit update` named. Its
+plan adds `guard`: the `directory` beside the hooks, its `wrapper`, `pin` (with the
+`version`, the `source` pin it was copied from, the `target` and `archive_sha256` the
+copy runs) and `record` files with their before/after hashes, the record's `sets` by
+section and input, the `changes` it makes to the installed record (`added` with the
+`worktrees` that carry the digest, `dropped`), `skipped_worktrees` and `left_in_place`;
+and `tree`, the tree's wrappers and `.gitattributes` with their hashes. There the
+commit guard's copy is the wrapper copy, and `inputs` holds `""` for an absent optional
+input. `install` then returns `written`, the files it wrote (empty when the guard was
+already installed as planned), and `cache`: `state` `present`, `placed` or `failed` and
+the cache `entry` (`null` when it failed); a failed one adds a `guard_cache` warning and does not change the
+exit code, since the first push downloads the build instead.
 Review project-required hook permission separately. [Guard updates](updates.md) retain backup/recovery.
 
 ### Release planning and execution

@@ -21,6 +21,7 @@ pub mod output;
 pub mod owner;
 pub mod pin;
 pub mod process;
+pub mod protect;
 pub mod release;
 pub mod rules;
 pub mod storage;
