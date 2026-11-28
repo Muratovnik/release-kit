@@ -68,6 +68,20 @@ pub fn files(
                         }
                     }
                 }
+                FileExpectation::Stages(file) => {
+                    stage_lines(&bytes, &file.stages, &label, differences);
+                    for name in &file.stages_absent {
+                        let lines = stage_names(&bytes)
+                            .iter()
+                            .filter(|found| *found == name)
+                            .count();
+                        if lines > 0 {
+                            differences.push(format!(
+                                "{label}: the stage {name} has {lines} line(s), expected none"
+                            ));
+                        }
+                    }
+                }
             }
         }
     }
@@ -133,6 +147,105 @@ fn wildcard(pattern: &str, name: &str) -> bool {
                 .any(|index| wildcard(tail, &rest[index..]))
         }
     }
+}
+
+/// `{ stages = [...] }` of [`FileExpectation`]: the named stages' lines in order, every
+/// stage line in its documented shape.
+fn stage_lines(bytes: &[u8], wanted: &[String], label: &str, differences: &mut Vec<String>) {
+    let named: Vec<&str> = wanted
+        .iter()
+        .filter_map(|entry| entry.split(' ').next())
+        .collect();
+    let mut found = Vec::new();
+    // Every stage of the file, for a reader of a difference.
+    let mut all = Vec::new();
+    for line in String::from_utf8_lossy(bytes).lines() {
+        let Some(rest) = line.strip_prefix('[') else {
+            continue;
+        };
+        if !rest.contains("] stage ") {
+            continue;
+        }
+        match stage_line(rest) {
+            Some((name, Some(event))) => {
+                all.push(format!("{name} {event}"));
+                if named.contains(&name) {
+                    found.push(format!("{name} {event}"));
+                }
+            }
+            Some(_) => {}
+            None => differences.push(format!("{label}: a stage line out of shape: {line:?}")),
+        }
+    }
+    if found != wanted {
+        differences.push(format!(
+            "{label}: expected the stage lines {wanted:?}, got {found:?}; the file's stages: {all:?}"
+        ));
+    }
+}
+
+/// The stage of every stage line in shape, heartbeats included.
+fn stage_names(bytes: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(bytes)
+        .lines()
+        .filter_map(|line| {
+            let (name, _) = stage_line(line.strip_prefix('[')?)?;
+            Some(name.to_owned())
+        })
+        .collect()
+}
+
+/// The stage and its event of `TIME] stage NAME: EVENT`, the event `None` for a
+/// heartbeat; `None` for a line out of shape.
+fn stage_line(line: &str) -> Option<(&str, Option<&'static str>)> {
+    let (time, rest) = line.split_once("] stage ")?;
+    let (name, event) = rest.split_once(": ")?;
+    let shape = |text: &str, pattern: &str| {
+        text.len() == pattern.len()
+            && text
+                .bytes()
+                .zip(pattern.bytes())
+                .all(|(byte, model)| match model {
+                    b'9' => byte.is_ascii_digit(),
+                    b'+' => byte == b'+' || byte == b'-',
+                    _ => byte == model,
+                })
+    };
+    // Seconds, or seconds to a tenth, then `s)`.
+    let seconds = |text: &str, tenths: bool| {
+        let Some(number) = text.strip_suffix("s)") else {
+            return false;
+        };
+        let (whole, tenth) = match number.split_once('.') {
+            Some((whole, tenth)) if tenths => (whole, Some(tenth)),
+            None if !tenths => (number, None),
+            _ => return false,
+        };
+        !whole.is_empty()
+            && whole.bytes().all(|byte| byte.is_ascii_digit())
+            && tenth.is_none_or(|tenth| tenth.len() == 1 && tenth.as_bytes()[0].is_ascii_digit())
+    };
+    if !shape(time, "9999-99-99T99:99:99+99:99")
+        || name.is_empty()
+        || !name
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+    {
+        return None;
+    }
+    // The event, and whether its duration is in shape.
+    let (event, in_shape) = if event == "start" {
+        (Some("start"), true)
+    } else if let Some(duration) = event.strip_prefix("done (") {
+        (Some("done"), seconds(duration, true))
+    } else if let Some(duration) = event.strip_prefix("failed (") {
+        (Some("failed"), seconds(duration, true))
+    } else if let Some(duration) = event.strip_prefix("running (") {
+        (None, seconds(duration, false))
+    } else {
+        (None, false)
+    };
+    in_shape.then_some((name, event))
 }
 
 /// `[expect.github]`: the changes the step's calls made (the journal from `before`)
@@ -251,6 +364,59 @@ mod tests {
         assert!(wildcard("a*b*c", "aXbYc"));
         assert!(!wildcard("a*b", "ab/c"));
         assert!(wildcard("ready.json", "ready.json"));
+    }
+
+    #[test]
+    fn stage_lines_are_read_in_their_documented_shape() {
+        assert_eq!(
+            stage_line("2026-10-16T12:34:56+03:00] stage local-checks: start"),
+            Some(("local-checks", Some("start")))
+        );
+        assert_eq!(
+            stage_line("2026-10-16T12:35:41-05:00] stage push: done (45.2s)"),
+            Some(("push", Some("done")))
+        );
+        assert_eq!(
+            stage_line("2026-10-16T12:35:41+00:00] stage ci: failed (0.0s)"),
+            Some(("ci", Some("failed")))
+        );
+        assert_eq!(
+            stage_line("2026-10-16T12:35:26+03:00] stage ci: running (30s)"),
+            Some(("ci", None))
+        );
+        for line in [
+            "2026-10-16 12:34:56] stage ci: start",
+            "2026-10-16T12:34:56+03:00] stage ci: done (45s)",
+            "2026-10-16T12:34:56+03:00] stage ci: running (3.0s)",
+            "2026-10-16T12:34:56+03:00] stage CI: start",
+            "2026-10-16T12:34:56+03:00] stage ci: begun",
+        ] {
+            assert_eq!(stage_line(line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn the_named_stages_must_be_the_list_in_order() {
+        let log = b"[2026-10-16T12:34:56+03:00] stage preflight: start\n\
+            project output\n\
+            [2026-10-16T12:34:56+03:00] stage betterleaks: start\n\
+            [2026-10-16T12:34:57+03:00] stage preflight: running (1s)\n\
+            [2026-10-16T12:34:58+03:00] stage preflight: done (2.0s)\n";
+        let mut differences = Vec::new();
+        let wanted = ["preflight start", "preflight done"].map(str::to_owned);
+        stage_lines(log, &wanted, "log", &mut differences);
+        assert!(differences.is_empty(), "{differences:?}");
+        let wanted = ["preflight done", "preflight start"].map(str::to_owned);
+        stage_lines(log, &wanted, "log", &mut differences);
+        assert_eq!(differences.len(), 1, "{differences:?}");
+        let mut differences = Vec::new();
+        stage_lines(
+            b"[2026-10-16T12:34:56] stage preflight: start\n",
+            &[],
+            "log",
+            &mut differences,
+        );
+        assert_eq!(differences.len(), 1, "{differences:?}");
     }
 
     #[test]

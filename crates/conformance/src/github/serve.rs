@@ -963,6 +963,7 @@ fn apply(op: &Op, world: &mut World, changes: &mut Vec<String>) -> Result<Vec<u8
                 target_commitish: text("target_commitish").unwrap_or("main").to_owned(),
                 assets: Vec::new(),
                 on_tag_push: false,
+                attested: None,
             });
             changes.push(format!("create-draft {tag}"));
             Ok(body(&world.json(world.state.releases.len() - 1)))
@@ -1051,7 +1052,8 @@ fn apply(op: &Op, world: &mut World, changes: &mut Vec<String>) -> Result<Vec<u8
                 "uri": format!("pkg:github/{}@{tag}", world.state.repository),
                 "digest": {"sha1": object},
             })];
-            subject.extend(release.assets.iter().map(|asset| {
+            let attested = release.attested.as_ref().unwrap_or(&release.assets);
+            subject.extend(attested.iter().map(|asset| {
                 json!({
                     "name": asset.name,
                     "digest": {"sha256": asset.digest.trim_start_matches("sha256:")},

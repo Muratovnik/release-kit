@@ -191,6 +191,9 @@ pub struct ReleaseSeed {
     /// `refs/tags/TAG` is in `${remote}`, so a case needs no clock.
     #[serde(default)]
     pub on_tag_push: bool,
+    /// The assets GitHub's signed release statement names, when it names others than
+    /// the release has: a statement that disagrees with the REST answer.
+    pub attested: Option<Vec<AssetSeed>>,
 }
 
 /// One asset of a seeded release, by name and text.
@@ -267,6 +270,9 @@ pub struct Release {
     pub target_commitish: String,
     pub assets: Vec<Asset>,
     pub on_tag_push: bool,
+    /// The assets the signed statement names instead of `assets`.
+    #[serde(default)]
+    pub attested: Option<Vec<Asset>>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -398,6 +404,23 @@ pub fn seed(
             },
             assets,
             on_tag_push: seed.on_tag_push,
+            attested: match &seed.attested {
+                Some(attested) => Some(
+                    attested
+                        .iter()
+                        .map(|asset| {
+                            let bytes = expand(&asset.text)?.into_bytes();
+                            Ok(Asset {
+                                id: 0,
+                                name: asset.name.clone(),
+                                size: bytes.len() as u64,
+                                digest: format!("sha256:{}", sha256::hex_digest(&bytes)),
+                            })
+                        })
+                        .collect::<Result<_, String>>()?,
+                ),
+                None => None,
+            },
         });
     }
     let mut runs = Vec::new();

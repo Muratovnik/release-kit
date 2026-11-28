@@ -360,13 +360,15 @@ pub struct Expect {
     pub remote: Option<ExpectRemote>,
 }
 
-/// One file of [`Expect::files`]: its exact text, a JSON pattern, or text it contains.
+/// One file of [`Expect::files`]: its exact text, a JSON pattern, text it contains or
+/// its stage lines.
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 pub enum FileExpectation {
     Text(String),
     Json(JsonFile),
     Contains(ContainsFile),
+    Stages(StageFile),
 }
 
 /// `{ contains = ["TEXT", ...] }`: text each of which must occur in the file, normalised
@@ -381,6 +383,21 @@ pub struct ContainsFile {
 #[serde(deny_unknown_fields)]
 pub struct JsonFile {
     pub json: String,
+}
+
+/// `{ stages = ["NAME EVENT", ...] }`: the stage lines of a log such as a release's
+/// `run.log`, `[TIME] stage NAME: EVENT`. Each is reduced to `NAME start`, `NAME done` or
+/// `NAME failed`; those of the stages the list names must be the list, in order. A
+/// heartbeat (`running (Ns)`) is left out, since how many there are depends on time.
+/// Every stage line of the file, named or not, must have the documented shape: a
+/// timestamp to the second with its UTC offset, and an end with its duration in seconds
+/// to a tenth. `stages_absent` names stages that must have no line at all.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StageFile {
+    pub stages: Vec<String>,
+    #[serde(default)]
+    pub stages_absent: Vec<String>,
 }
 
 /// `[expect.remote]`: refs of the bare `origin`, as `git ls-remote` names them: a ref,
