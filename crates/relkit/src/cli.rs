@@ -30,6 +30,7 @@ use crate::owner;
 use crate::process;
 use crate::protect;
 use crate::release;
+use crate::update;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -61,6 +62,67 @@ enum Command {
     Release(Release),
     /// Install or verify the owner-side guards: pre-push publication and per-commit.
     Protect(Protect),
+    /// Pin another release of relkit in this tree, or re-pin its guard, after review.
+    Update(Update),
+}
+
+/// The arguments of `relkit update`, and the reference's options it withdrew, which are
+/// refused by name with what replaced them.
+#[derive(Debug, Args)]
+#[command(args_override_self = true)]
+struct Update {
+    /// Repository whose pin to update
+    #[arg(long, default_value = ".")]
+    root: PathBuf,
+    /// Release tag to pin, vX.Y.Z (default: the latest published release)
+    #[arg(long, default_value = "")]
+    release: String,
+    /// Show the plan and its hash; run no candidate code and write nothing
+    #[arg(long)]
+    dry_run: bool,
+    /// Confirm the reviewed plan without a prompt
+    #[arg(long)]
+    yes: bool,
+    /// Re-pin every guarded input the live worktrees carry, each one the plan names
+    #[arg(long)]
+    refresh_guard: bool,
+    /// Require the exact reviewed plan
+    #[arg(long, default_value = "")]
+    plan_hash: String,
+    /// Forbid engine downloads during the candidate's audit
+    #[arg(long)]
+    no_download: bool,
+    /// Withdrawn: Git holds the previous files
+    #[arg(long, hide = true)]
+    rollback: bool,
+    /// Withdrawn: update keeps no backups
+    #[arg(long, hide = true)]
+    prune_backups: bool,
+    /// Withdrawn: the release comes from this build's repository or a mirror
+    #[arg(long, hide = true)]
+    repository: Option<String>,
+    /// Withdrawn: serve the archives from a mirror named by RELKIT_DOWNLOAD_URL
+    #[arg(long, hide = true)]
+    artifact: Option<PathBuf>,
+    /// Withdrawn: every archive is checked against the release's sha256.sum
+    #[arg(long, hide = true)]
+    sha256: Option<String>,
+}
+
+impl Update {
+    /// The withdrawn flags given, in the order of their declaration.
+    fn withdrawn(&self) -> Vec<update::Withdrawn> {
+        [
+            (self.rollback, update::Withdrawn::Rollback),
+            (self.prune_backups, update::Withdrawn::PruneBackups),
+            (self.repository.is_some(), update::Withdrawn::Repository),
+            (self.artifact.is_some(), update::Withdrawn::Artifact),
+            (self.sha256.is_some(), update::Withdrawn::Sha256),
+        ]
+        .into_iter()
+        .filter_map(|(given, flag)| given.then_some(flag))
+        .collect()
+    }
 }
 
 /// The arguments of `relkit protect`, every one the reference accepts.
@@ -315,6 +377,7 @@ fn execute(arguments: &[OsString], json: bool) -> Option<Ended> {
         }),
         Some(Command::Release(arguments)) => Some(run_release(&arguments, json)),
         Some(Command::Protect(arguments)) => Some(run_protect(&arguments, json)),
+        Some(Command::Update(arguments)) => Some(run_update(&arguments, json)),
         None => {
             let error =
                 Invocation::command().error(ErrorKind::MissingSubcommand, "a command is required");
@@ -509,6 +572,33 @@ fn run_protect(arguments: &Protect, json: bool) -> Ended {
     }
     Ended {
         command: format!("protect {}", action.name()),
+        status: None,
+        code: exit_code,
+        stdout_is_data: false,
+    }
+}
+
+fn run_update(arguments: &Update, json: bool) -> Ended {
+    let withdrawn = arguments.withdrawn();
+    let request = update::Request {
+        root: &arguments.root,
+        release: &arguments.release,
+        refresh_guard: arguments.refresh_guard,
+        dry_run: arguments.dry_run,
+        yes: arguments.yes,
+        plan_hash: &arguments.plan_hash,
+        no_download: arguments.no_download,
+        json,
+        withdrawn: &withdrawn,
+    };
+    let mut report = Report::default();
+    let exit_code = update::run(&request, &mut report);
+    if json {
+        let root = absolute(&arguments.root);
+        print_envelope(report.envelope(&["update"], Some(&root.to_string_lossy()), exit_code));
+    }
+    Ended {
+        command: "update".into(),
         status: None,
         code: exit_code,
         stdout_is_data: false,
@@ -856,6 +946,59 @@ mod tests {
         assert!(parse(&["protect", "check"]).is_ok());
         assert!(parse(&["protect", "uninstall"]).is_err());
         assert!(parse(&["protect", "install", "--dry"]).is_err());
+    }
+
+    #[test]
+    fn update_parses_its_flags_and_keeps_the_withdrawn_ones_for_their_refusal() {
+        let invocation = parse(&[
+            "update",
+            "--root",
+            "repository",
+            "--release",
+            "v1.1.0",
+            "--dry-run",
+            "--yes",
+            "--refresh-guard",
+            "--plan-hash",
+            "abc",
+            "--no-download",
+            "--json",
+        ])
+        .expect("valid arguments");
+        let Some(Command::Update(arguments)) = invocation.command else {
+            panic!("not update");
+        };
+        assert_eq!(arguments.root, Path::new("repository"));
+        assert_eq!(arguments.release, "v1.1.0");
+        assert!(arguments.dry_run && arguments.yes && arguments.refresh_guard);
+        assert!(arguments.no_download && invocation.json);
+        assert!(arguments.withdrawn().is_empty());
+        let invocation = parse(&[
+            "update",
+            "--sha256",
+            "00",
+            "--rollback",
+            "--artifact",
+            "relkit.pyz",
+            "--prune-backups",
+            "--repository",
+            "example/release-kit",
+        ])
+        .expect("withdrawn flags still parse");
+        let Some(Command::Update(arguments)) = invocation.command else {
+            panic!("not update");
+        };
+        assert_eq!(
+            arguments.withdrawn(),
+            [
+                update::Withdrawn::Rollback,
+                update::Withdrawn::PruneBackups,
+                update::Withdrawn::Repository,
+                update::Withdrawn::Artifact,
+                update::Withdrawn::Sha256,
+            ]
+        );
+        assert!(parse(&["update", "--rel", "v1"]).is_err());
     }
 
     #[test]

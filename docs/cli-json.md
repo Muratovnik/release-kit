@@ -343,6 +343,19 @@ commands have stopped before selecting an explicit recovery action.
 receipt can restore), and, after confirmation, `removed`. Preview stops after
 `superseded`.
 
+In a tree on the pin layout, `update` also returns `data.mode` (`version`, `refresh`,
+`current`) and `state` `planned`, `unchanged`, `restored` (a failed candidate; the tree
+is back as `HEAD` has it) or `installed`, with `written` (the tree's paths it wrote and
+staged) and `guard` (`written`, `cache`; `null` without a guard). Its schema-1 plan
+holds `mode`, `pinned` (`version`, `sha256` of the pin), `release` (`version`, `url`,
+`source` — `RELKIT_DOWNLOAD_URL` for a mirror, never its value — and `assets`), `files`
+(`path`, `action` `create`/`write`/`mode`, `before_sha256`, `after_sha256`, `mode`),
+`repinned` (each guarded `input` whose accepted digests change, with `added` digests and
+their `worktrees`, and `dropped`) and `guard` (the `protect install` plan, or `null`).
+A guard that no longer accepts the tree in mode `current` is a `guard_not_current`
+warning. `--rollback`, `--prune-backups`, `--repository`, `--artifact` and `--sha256`
+are withdrawn there: `invalid_arguments`, naming what replaced each.
+
 ## Reviewed update plans
 
 `update --dry-run --json` does not execute candidate code, replace the projection,

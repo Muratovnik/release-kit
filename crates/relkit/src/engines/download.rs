@@ -158,6 +158,28 @@ impl Network {
         }
     }
 
+    /// Where `url` redirects to, as its `Location` header names it, without following
+    /// the redirect: such as the release `…/releases/latest` names. `None` when the
+    /// answer is not a redirect.
+    pub fn location(&self, url: &str) -> Result<Option<String>, Failure> {
+        let response = self
+            .agent()
+            .get(url)
+            .config()
+            .max_redirects(0)
+            .build()
+            .call()
+            .map_err(Failure::Network)?;
+        if !response.status().is_redirection() {
+            return Ok(None);
+        }
+        Ok(response
+            .headers()
+            .get("location")
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned))
+    }
+
     fn explain(&self, url: &str, error: &ureq::Error) -> String {
         let via = match &self.proxy {
             Some(proxy) => format!(" through the proxy {}", shown(proxy)),

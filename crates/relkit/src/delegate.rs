@@ -55,7 +55,8 @@ pub const PREFIX: &str = "relkit wrapper:";
 /// The exit code of such a failure.
 pub const EXIT: u8 = 3;
 
-const ATTEMPTS: u64 = 3;
+/// How many times a download is tried.
+pub const ATTEMPTS: u64 = 3;
 /// How long the lookup of the repository's top may take, as the reference allows it.
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(30);
 /// What a run killed this long ago left in `.partial/` is removed on a miss.
@@ -244,7 +245,7 @@ pub fn delegated(entry: &Path, arguments: &[OsString], cwd: Option<&Path>) -> Co
 
 /// The cache entry of the build the pin at `top` names for this system, downloaded and
 /// published first when the cache does not hold it.
-fn provision(top: &Path) -> Result<PathBuf, String> {
+pub fn provision(top: &Path) -> Result<PathBuf, String> {
     let bytes = std::fs::read(top.join(pin::PIN_PATH))
         .map_err(|error| format!("cannot read {}: {error}", pin::PIN_PATH))?;
     let pin = pin::parse(&bytes).map_err(|error| format!("{}: {error}", pin::PIN_PATH))?;
@@ -281,48 +282,69 @@ fn download(pin: &Pin, asset: &Asset, archive: &Path, cancel: &Cancel) -> Result
     };
     let address = format!("{}/{}", base.strip_suffix('/').unwrap_or(&base), asset.file);
     let network = Network::from_env().allowing_http();
-    let interrupted = || format!("interrupted while downloading {}", asset.file);
+    let check = |path: &Path| binary_cache::verify(path, asset).map_err(|fault| fault.to_string());
+    match attempts(&network, &address, archive, check, cancel) {
+        Ok(()) => Ok(()),
+        Err(None) => Err(format!("interrupted while downloading {}", asset.file)),
+        Err(Some(problem)) => Err(format!(
+            "could not download {} of relkit {} from {source} after {ATTEMPTS} attempts: \
+             {problem}",
+            asset.file, pin.version
+        )),
+    }
+}
+
+/// Download `address` as `destination` and check it with `check`, in up to three
+/// attempts with a pause of one and then two seconds between them. `Err(None)` is an
+/// interruption, `Err(Some(problem))` the last attempt's problem, which names neither the
+/// address nor what the network said about it: either may carry a user name and
+/// password.
+pub fn attempts(
+    network: &Network,
+    address: &str,
+    destination: &Path,
+    check: impl Fn(&Path) -> Result<(), String>,
+    cancel: &Cancel,
+) -> Result<(), Option<String>> {
     let mut attempt = 1;
     loop {
-        let problem = match fetch(&network, &address, archive, asset, cancel) {
+        let problem = match fetch(network, address, destination, &check, cancel) {
             Ok(()) => return Ok(()),
-            Err(None) => return Err(interrupted()),
+            Err(None) => return Err(None),
             Err(Some(problem)) => problem,
         };
         if attempt == ATTEMPTS {
-            return Err(format!(
-                "could not download {} of relkit {} from {source} after {ATTEMPTS} attempts: \
-                 {problem}",
-                asset.file, pin.version
-            ));
+            return Err(Some(problem));
         }
         if !pause(Duration::from_secs(attempt), cancel) {
-            return Err(interrupted());
+            return Err(None);
         }
         attempt += 1;
     }
 }
 
-/// One attempt: the download, then the size, then the digest. `Err(None)` is an
-/// interruption.
+/// One attempt: the download, then `check`, such as the size and then the digest.
+/// `Err(None)` is an interruption.
 fn fetch(
     network: &Network,
     address: &str,
-    archive: &Path,
-    asset: &Asset,
+    destination: &Path,
+    check: &impl Fn(&Path) -> Result<(), String>,
     cancel: &Cancel,
 ) -> Result<(), Option<String>> {
-    let mut file = File::create(archive)
-        .map_err(|error| Some(format!("cannot write {}: {error}", archive.display())))?;
+    let mut file = File::create(destination)
+        .map_err(|error| Some(format!("cannot write {}: {error}", destination.display())))?;
     network
         .transfer(address, &mut file, cancel)
         .map_err(|failure| match failure {
             Failure::Network(error) => Some(download::reason(&error)),
-            Failure::Store(error) => Some(format!("cannot write {}: {error}", archive.display())),
+            Failure::Store(error) => {
+                Some(format!("cannot write {}: {error}", destination.display()))
+            }
             Failure::Interrupted => None,
         })?;
     drop(file);
-    binary_cache::verify(archive, asset).map_err(|fault| Some(fault.to_string()))
+    check(destination).map_err(Some)
 }
 
 /// Wait `duration` unless a stop is requested first; whether the wait ran out.

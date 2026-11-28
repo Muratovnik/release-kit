@@ -87,6 +87,25 @@ impl Pin {
     pub fn asset(&self, target: &str) -> Option<&Asset> {
         self.assets.iter().find(|asset| asset.target == target)
     }
+
+    /// The pin's text as `relkit update` writes it: ASCII with LF line ends, a comment
+    /// saying what reads it, then `format`, `version`, `url` and one `asset` line per
+    /// target in this pin's order. [`parse`] reads it back as the same pin.
+    pub fn to_text(&self) -> String {
+        let mut text = format!(
+            "# relkit pin: written by `relkit update`; review a change like code.\n\
+             # .github/relkit and .github/relkit.ps1 read it.\n\
+             format {FORMAT}\nversion {}\nurl {}\n",
+            self.version, self.url
+        );
+        for asset in &self.assets {
+            text.push_str(&format!(
+                "asset {} {} {} {}\n",
+                asset.target, asset.file, asset.size, asset.sha256
+            ));
+        }
+        text
+    }
 }
 
 /// Why a pin was refused, with the line it was refused on when there is one.

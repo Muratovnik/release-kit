@@ -1,0 +1,454 @@
+//! Unit tests of `relkit update` for what a case cannot isolate: the plan's bytes and
+//! fingerprint, the sets a version update writes against a drifted input, the restore
+//! after a failed candidate, the withdrawn flags, and the readers of what Git and a
+//! release print.
+
+use std::path::{Path, PathBuf};
+
+use super::*;
+use crate::guard::record::{self, Section, Sets};
+
+fn digest(character: char) -> String {
+    character.to_string().repeat(64)
+}
+
+/// A plan of fixed parts, as a version update from 1.0.0 to 1.1.0 makes it.
+fn fixed_plan() -> Value {
+    let release = Release {
+        version: "1.1.0".to_owned(),
+        url: "https://github.com/example/release-kit/releases/download/v1.1.0".to_owned(),
+        source: DOWNLOAD_URL.to_owned(),
+    };
+    let assets = [Asset {
+        target: "x86_64-unknown-linux-gnu".to_owned(),
+        file: "relkit-x86_64-unknown-linux-gnu.tar.gz".to_owned(),
+        size: 42,
+        sha256: digest('c'),
+    }];
+    let files = [TreeFile {
+        path: pin::PIN_PATH,
+        bytes: b"pin".to_vec(),
+        executable: false,
+        before: Some(digest('a')),
+        after: digest('b'),
+        action: "write",
+    }];
+    let repinned = [Repinned {
+        input: pin::PIN_PATH.to_owned(),
+        added: vec![(digest('b'), vec![PathBuf::from("/tree")])],
+        dropped: vec![digest('a')],
+    }];
+    let old = digest('a');
+    plan_json(&PlanParts {
+        root: Path::new("/tree"),
+        mode: Mode::Version,
+        pinned: ("1.0.0", &old),
+        release: &release,
+        assets: &assets,
+        files: &files,
+        repinned: &repinned,
+        guard: None,
+    })
+}
+
+/// `value` with every object's keys inserted in the reverse order.
+fn reversed(value: &Value) -> Value {
+    match value {
+        Value::Object(object) => {
+            let mut keys: Vec<&String> = object.keys().collect();
+            keys.reverse();
+            Value::Object(
+                keys.into_iter()
+                    .map(|key| (key.clone(), reversed(&object[key])))
+                    .collect(),
+            )
+        }
+        Value::Array(items) => Value::Array(items.iter().map(reversed).collect()),
+        other => other.clone(),
+    }
+}
+
+#[test]
+fn the_plan_is_compact_json_with_sorted_keys_and_its_hash_is_that_texts_digest() {
+    let (a, b, c) = (digest('a'), digest('b'), digest('c'));
+    // Written out by hand from the documented form: sorted keys, no spaces.
+    let expected = format!(
+        "{{\"files\":[{{\"action\":\"write\",\"after_sha256\":\"{b}\",\"before_sha256\":\"{a}\",\
+         \"mode\":\"100644\",\"path\":\".github/relkit.pin\"}}],\"guard\":null,\
+         \"mode\":\"version\",\"pinned\":{{\"sha256\":\"{a}\",\"version\":\"1.0.0\"}},\
+         \"release\":{{\"assets\":[{{\"file\":\"relkit-x86_64-unknown-linux-gnu.tar.gz\",\
+         \"sha256\":\"{c}\",\"size\":42,\"target\":\"x86_64-unknown-linux-gnu\"}}],\
+         \"source\":\"RELKIT_DOWNLOAD_URL\",\
+         \"url\":\"https://github.com/example/release-kit/releases/download/v1.1.0\",\
+         \"version\":\"1.1.0\"}},\"repinned\":[{{\"added\":[{{\"digest\":\"{b}\",\
+         \"worktrees\":[\"/tree\"]}}],\"dropped\":[\"{a}\"],\"input\":\".github/relkit.pin\"}}],\
+         \"root\":\"/tree\",\"schema\":1,\"tool_version\":\"{VERSION}\"}}"
+    );
+    let plan = fixed_plan();
+    assert_eq!(canonical::dumps(&plan), expected);
+    let independent: String = Sha256::digest(expected.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    assert_eq!(canonical::fingerprint(&plan), independent);
+    // Another run makes the same bytes, and the order the keys were made in is not part
+    // of them.
+    assert_eq!(canonical::dumps(&fixed_plan()), expected);
+    assert_eq!(canonical::fingerprint(&reversed(&plan)), independent);
+    // Any change of a planned digest is a different plan.
+    let mut changed = plan.clone();
+    changed["release"]["assets"][0]["sha256"] = digest('d').into();
+    assert_ne!(canonical::fingerprint(&changed), independent);
+}
+
+fn previous_record(pin: &str, policy: &str, wrapper: &str) -> record::Record {
+    record::parse(
+        format!(
+            "format = 1\ntemplate = 1\nwrapper = \"{wrapper}\"\npin = \"{pin}\"\n\n[accepted]\n\
+             \".github/relkit.pin\" = [\"{pin}\"]\n\"relkit.toml\" = [\"{policy}\"]\n"
+        )
+        .as_bytes(),
+    )
+    .expect("a record")
+}
+
+#[test]
+fn a_version_update_re_pins_only_the_pin_it_writes_and_names_the_drifted_policy() {
+    let (old_pin, new_pin) = (digest('a'), digest('b'));
+    let (reviewed, edited, wrapper) = (digest('c'), digest('d'), digest('e'));
+    let main = Path::new("/work/main");
+    let second = Path::new("/work/second");
+    let previous = previous_record(&old_pin, &reviewed, &wrapper);
+
+    // The tree being updated carries an edited policy no review accepted; another live
+    // worktree still carries the reviewed policy and the old pin.
+    let mut sets = Sets::default();
+    sets.add(Section::Accepted, pin::PIN_PATH, &old_pin, main);
+    sets.add(Section::Accepted, "relkit.toml", &edited, main);
+    sets.add(Section::Accepted, pin::PIN_PATH, &old_pin, second);
+    sets.add(Section::Accepted, "relkit.toml", &reviewed, second);
+    sets.replace(Section::Accepted, pin::PIN_PATH, main, &new_pin);
+
+    let record = sets.record(&wrapper, &new_pin);
+    assert_eq!(
+        record.set(Section::Accepted, pin::PIN_PATH),
+        Some(&[old_pin.clone(), new_pin.clone()][..]),
+        "the other worktree's pin stays accepted beside the new one"
+    );
+    assert_eq!(
+        record.set(Section::Accepted, "relkit.toml"),
+        Some(&[reviewed.clone(), edited.clone()][..])
+    );
+
+    let changes = sets.changes(Some(&previous));
+    let written = vec![(pin::PIN_PATH.to_owned(), new_pin.clone())];
+    assert_eq!(
+        drifted(&changes, &written),
+        vec![(
+            "relkit.toml".to_owned(),
+            edited.clone(),
+            vec![main.to_path_buf()]
+        )]
+    );
+    let inputs: Vec<String> = repinned(&changes)
+        .into_iter()
+        .map(|entry| entry.input)
+        .collect();
+    assert_eq!(inputs, [pin::PIN_PATH, "relkit.toml"]);
+
+    // With the tree's policy reviewed again, only the pin it writes is new.
+    let mut reviewed_sets = Sets::default();
+    reviewed_sets.add(Section::Accepted, pin::PIN_PATH, &old_pin, main);
+    reviewed_sets.add(Section::Accepted, "relkit.toml", &reviewed, main);
+    reviewed_sets.replace(Section::Accepted, pin::PIN_PATH, main, &new_pin);
+    let changes = reviewed_sets.changes(Some(&previous));
+    assert_eq!(drifted(&changes, &written), Vec::new());
+    assert_eq!(
+        repinned(&changes),
+        vec![Repinned {
+            input: pin::PIN_PATH.to_owned(),
+            added: vec![(new_pin.clone(), vec![main.to_path_buf()])],
+            dropped: vec![old_pin.clone()],
+        }],
+        "no live worktree carries the old pin any more, so it leaves the set"
+    );
+}
+
+#[test]
+fn an_input_that_only_loses_digests_is_not_re_pinned() {
+    let changes = [Change::Dropped {
+        section: Section::Accepted,
+        input: "relkit.toml".to_owned(),
+        digest: digest('a'),
+    }];
+    assert!(repinned(&changes).is_empty());
+    assert!(drifted(&changes, &[]).is_empty());
+}
+
+struct Repository {
+    _directory: tempfile::TempDir,
+    root: PathBuf,
+}
+
+impl Repository {
+    fn new() -> Repository {
+        let directory = tempfile::tempdir().expect("directory");
+        let root = dunce::canonicalize(directory.path()).expect("canonical");
+        let repository = Repository {
+            _directory: directory,
+            root,
+        };
+        repository.git(&["init", "-q", "-b", "main"]);
+        repository.git(&["config", "core.autocrlf", "false"]);
+        repository
+    }
+
+    fn git(&self, arguments: &[&str]) -> String {
+        let output = git::run(&self.root, arguments, None, &Cancel::new()).expect("git");
+        assert!(
+            output.success(),
+            "git {arguments:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    fn write(&self, relative: &str, text: &str) {
+        let path = path_in(&self.root, relative);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("directories");
+        std::fs::write(path, text).expect("write");
+    }
+
+    fn read(&self, relative: &str) -> Option<String> {
+        std::fs::read_to_string(path_in(&self.root, relative)).ok()
+    }
+}
+
+#[test]
+fn a_restore_puts_written_paths_back_from_head_and_removes_created_ones() {
+    let repository = Repository::new();
+    repository.write(pin::PIN_PATH, "old pin\n");
+    repository.write(".github/relkit", "old sh\n");
+    repository.write("README.md", "# Example\n");
+    repository.git(&["add", "-A"]);
+    repository.git(&[
+        "-c",
+        "user.name=Example",
+        "-c",
+        "user.email=example@example.invalid",
+        "commit",
+        "-q",
+        "--no-verify",
+        "-m",
+        "build: pin relkit",
+    ]);
+    let head_modes = repository.git(&["ls-files", "-s"]);
+
+    // What an update writes and stages before its candidate fails.
+    repository.write(pin::PIN_PATH, "new pin\n");
+    repository.write(".github/relkit", "new sh\n");
+    repository.write(".gitattributes", "/.github/relkit text eol=lf\n");
+    repository.git(&["add", "--chmod=+x", "--", ".github/relkit"]);
+    repository.git(&["add", "--", pin::PIN_PATH, ".gitattributes"]);
+    assert_ne!(repository.git(&["status", "--porcelain"]), "");
+
+    let written = Written {
+        existing: vec![pin::PIN_PATH, ".github/relkit"],
+        created: vec![".gitattributes"],
+    };
+    restore(&repository.root, &written, &Cancel::new()).expect("restored");
+
+    assert_eq!(repository.read(pin::PIN_PATH).as_deref(), Some("old pin\n"));
+    assert_eq!(
+        repository.read(".github/relkit").as_deref(),
+        Some("old sh\n")
+    );
+    assert_eq!(repository.read(".gitattributes"), None);
+    assert_eq!(repository.read("README.md").as_deref(), Some("# Example\n"));
+    assert_eq!(
+        repository.git(&["status", "--porcelain", "--untracked-files=all"]),
+        "",
+        "index and worktree are HEAD's again, and nothing is left untracked"
+    );
+    assert_eq!(repository.git(&["ls-files", "-s"]), head_modes);
+
+    // A restore that found nothing to remove, as after a failure before anything was
+    // created, still succeeds.
+    restore(&repository.root, &written, &Cancel::new()).expect("restored again");
+}
+
+#[test]
+fn each_withdrawn_flag_names_what_replaced_it() {
+    let cases: [(Withdrawn, &[&str]); 5] = [
+        (
+            Withdrawn::Rollback,
+            &[
+                "git restore --source=HEAD --staged --worktree",
+                "git revert",
+            ],
+        ),
+        (
+            Withdrawn::PruneBackups,
+            &["keeps no backups", "relkit-update-*"],
+        ),
+        (Withdrawn::Repository, &["RELKIT_DOWNLOAD_URL", "--release"]),
+        (Withdrawn::Artifact, &["RELKIT_DOWNLOAD_URL", "sha256.sum"]),
+        (Withdrawn::Sha256, &["RELKIT_DOWNLOAD_URL", "sha256.sum"]),
+    ];
+    for (flag, named) in cases {
+        let message = withdrawn_message(&[flag]);
+        assert!(
+            message.starts_with(&format!("{} is withdrawn: ", flag.flag())),
+            "{message}"
+        );
+        for text in named {
+            assert!(message.contains(text), "{flag:?}: {message}");
+        }
+    }
+    let both = withdrawn_message(&[Withdrawn::Artifact, Withdrawn::Sha256]);
+    assert!(both.contains("--artifact is withdrawn") && both.contains("; --sha256 is withdrawn"));
+}
+
+#[test]
+fn sha256_sum_gives_the_relkit_archives_in_its_order_and_refuses_a_bad_line() {
+    let (a, b, c) = (digest('a'), digest('b'), digest('c'));
+    let sums = format!(
+        "{a} *relkit-x86_64-pc-windows-msvc.zip\r\n{b}  relkit-aarch64-apple-darwin.tar.gz\n\
+         {c} *relkit-installer.sh\n\n{c} *source.tar.gz\n"
+    );
+    assert_eq!(
+        archives(&sums).expect("archives"),
+        vec![
+            (a.clone(), "relkit-x86_64-pc-windows-msvc.zip".to_owned()),
+            (b.clone(), "relkit-aarch64-apple-darwin.tar.gz".to_owned()),
+        ]
+    );
+    assert_eq!(target_of("relkit-installer.sh"), None);
+    assert_eq!(
+        target_of("relkit-x86_64-unknown-linux-gnu.tar.gz"),
+        Some("x86_64-unknown-linux-gnu")
+    );
+    assert!(archives(&format!("{c} *source.tar.gz\n")).is_err());
+    assert!(archives("not-a-digest *relkit-x.zip\n").is_err());
+    assert!(archives(&format!("{a}\n")).is_err());
+}
+
+#[test]
+fn the_release_tag_and_its_source() {
+    assert_eq!(parse_release("v1.2.3"), Ok("1.2.3".to_owned()));
+    assert_eq!(parse_release("1.0.0-pilot"), Ok("1.0.0-pilot".to_owned()));
+    assert!(parse_release("latest").is_err());
+    assert!(parse_release("v1.2").is_err());
+
+    assert_eq!(
+        latest_tag("https://github.com/example/release-kit/releases/tag/v1.4.0"),
+        Some("v1.4.0".to_owned())
+    );
+    assert_eq!(
+        latest_tag("https://github.com/example/release-kit/releases"),
+        None
+    );
+    assert_eq!(
+        latest_tag("https://github.com/example/release-kit/releases/tag/"),
+        None
+    );
+
+    let pinned = "https://example.invalid/release-kit/releases/download/v1.0.0";
+    let from_build = Source::new("https://github.com/example/release-kit.git/", pinned, None);
+    assert_eq!(
+        from_build.canonical("v1.1.0"),
+        Ok("https://github.com/example/release-kit/releases/download/v1.1.0".to_owned())
+    );
+    let from_pin = Source::new("", pinned, Some("http://127.0.0.1:1/".to_owned()));
+    assert_eq!(
+        from_pin.canonical("v1.1.0"),
+        Ok("https://example.invalid/release-kit/releases/download/v1.1.0".to_owned())
+    );
+    assert_eq!(from_pin.base("v1.1.0"), "http://127.0.0.1:1");
+    // The mirror is named by its variable, never by its value.
+    let mirrored = Source::new(
+        "",
+        pinned,
+        Some(format!("https://user:{}@mirror.example.invalid", "secret")),
+    );
+    assert_eq!(mirrored.shown("v1.1.0"), DOWNLOAD_URL);
+    assert!(
+        Source::new("", "https://example.invalid/relkit", None)
+            .canonical("v1.1.0")
+            .is_err()
+    );
+}
+
+#[test]
+fn what_git_prints_about_changes_and_modes_is_read_by_path() {
+    let status = b" M relkit.toml\0R  new.txt\0old.txt\0A  added.txt\0";
+    assert_eq!(
+        changed_paths(status),
+        ["relkit.toml", "new.txt", "added.txt"]
+    );
+    let listed = b"100755 0123456789abcdef0123456789abcdef01234567 0\t.github/relkit\0\
+                   100644 0123456789abcdef0123456789abcdef01234567 0\t.github/relkit.pin\0";
+    assert_eq!(
+        index_modes(listed),
+        vec![
+            (".github/relkit".to_owned(), "100755".to_owned()),
+            (".github/relkit.pin".to_owned(), "100644".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn the_candidate_audit_passes_only_with_exit_0_status_ok_and_its_own_version() {
+    let envelope = |status: &str, version: &str| {
+        format!(
+            "{{\"tool_version\": \"{version}\", \"command\": [\"audit\"], \"status\": \
+             \"{status}\", \"errors\": [{{\"code\": \"check_failed\", \"message\": \"a finding\"}}]}}"
+        )
+    };
+    assert_eq!(
+        audit_verdict(envelope("ok", "1.1.0").as_bytes(), 0, "1.1.0"),
+        Ok(())
+    );
+    let failed = audit_verdict(envelope("failed", "1.1.0").as_bytes(), 1, "1.1.0")
+        .expect_err("a failed audit");
+    assert!(failed.contains("exited 1 (failed): a finding"), "{failed}");
+    assert!(audit_verdict(envelope("ok", "1.0.0").as_bytes(), 0, "1.1.0").is_err());
+    assert!(audit_verdict(envelope("ok", "1.1.0").as_bytes(), 1, "1.1.0").is_err());
+    assert!(audit_verdict(b"not json", 0, "1.1.0").is_err());
+}
+
+#[test]
+fn a_written_pin_reads_back_as_the_same_pin() {
+    let pin = Pin {
+        version: "1.1.0".to_owned(),
+        url: "https://github.com/example/release-kit/releases/download/v1.1.0".to_owned(),
+        assets: vec![Asset {
+            target: "x86_64-pc-windows-msvc".to_owned(),
+            file: "relkit-x86_64-pc-windows-msvc.zip".to_owned(),
+            size: 7,
+            sha256: digest('a'),
+        }],
+    };
+    let text = pin.to_text();
+    assert!(text.is_ascii() && !text.contains('\r') && text.ends_with('\n'));
+    assert_eq!(pin::parse(text.as_bytes()), Ok(pin));
+}
+
+#[test]
+fn the_written_paths_are_split_by_whether_head_has_them() {
+    let file = |path: &'static str, action: &'static str| TreeFile {
+        path,
+        bytes: Vec::new(),
+        executable: false,
+        before: None,
+        after: digest('a'),
+        action,
+    };
+    let written = Written::of(&[
+        file(pin::PIN_PATH, "write"),
+        file(".github/relkit", "mode"),
+        file(".gitattributes", "create"),
+    ]);
+    assert_eq!(written.existing, [pin::PIN_PATH, ".github/relkit"]);
+    assert_eq!(written.created, [".gitattributes"]);
+}

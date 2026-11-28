@@ -174,18 +174,40 @@ fn zipapp_refusal(root: &Path) -> String {
 /// Read the installation for the tree at `root`, resolved, refusing what the guard
 /// cannot be installed over. Nothing is written.
 pub fn plan(root: &Path, cancel: &Cancel) -> Result<Plan, String> {
+    plan_with_pin(root, cancel, None, root)
+}
+
+/// Whether a guard is installed in the repository of the tree at `root`: its pre-push
+/// hook or the native guard's record is there, whoever wrote the hook.
+pub fn installed(root: &Path) -> Result<bool, String> {
+    let located = Located::find(root)?;
+    let record = located.hooks.join(native::DIRECTORY).join(native::RECORD);
+    Ok(read_optional(&located.pre_push)?.is_some() || read_optional(&record)?.is_some())
+}
+
+/// Refuse the hooks the guard cannot be installed over, before anything else is read:
+/// a `core.hooksPath` dispatcher that does not chain to it and a repository pre-push
+/// hook release-kit did not write. `relkit update` calls it before it downloads.
+/// The hooks and the guard must stay inside `project`: the tree at `root`, or for
+/// `relkit update` in a linked worktree the main worktree, whose Git directory holds them.
+pub fn check_hooks(root: &Path, project: &Path) -> Result<(), String> {
+    check_located(root, project).map(|_| ())
+}
+
+/// [`check_hooks`], giving the located hooks to [`plan_with_pin`].
+fn check_located(root: &Path, project: &Path) -> Result<Located, String> {
     let located = Located::find(root)?;
     let guard = located.hooks.join(native::DIRECTORY);
     let commit_copy = guard.join(native::WRAPPER);
     for path in [
-        root.join(".git").join("hooks").join("pre-push"),
+        project.join(".git").join("hooks").join("pre-push"),
         located.pre_push.clone(),
         located.commit_msg.clone(),
         commit_copy.clone(),
         guard.join(native::PIN),
         guard.join(native::RECORD),
     ] {
-        storage::inside(root, &path).map_err(|fault| fault.to_string())?;
+        storage::inside(project, &path).map_err(|fault| fault.to_string())?;
     }
     let effective = &located.effective_pre_push;
     let dispatcher = !same_path(effective, &located.pre_push);
@@ -195,6 +217,33 @@ pub fn plan(root: &Path, cancel: &Cancel) -> Result<Plan, String> {
     {
         return Err(problem);
     }
+    if let Some(existing) = read_optional(&located.pre_push)?
+        && foreign(&existing, MARKER, PRE_PUSH)
+    {
+        return Err(format!(
+            "refusing to replace an unmanaged repository pre-push hook: {}; move it aside or \
+             fold its checks into a compatible dispatcher, then retry",
+            located.pre_push.display()
+        ));
+    }
+    Ok(located)
+}
+
+/// [`plan`] for the tree as it will be once its pin holds `pin`, such as the pin `relkit
+/// update` is about to write: the record takes that pin's digest for the tree, and the
+/// guard's copy may take that pin. `None` reads the pin the tree holds. The hooks stay
+/// inside `project`, as [`check_hooks`] says.
+pub fn plan_with_pin(
+    root: &Path,
+    cancel: &Cancel,
+    pin: Option<&[u8]>,
+    project: &Path,
+) -> Result<Plan, String> {
+    let located = check_located(root, project)?;
+    let guard = located.hooks.join(native::DIRECTORY);
+    let commit_copy = guard.join(native::WRAPPER);
+    let effective = &located.effective_pre_push;
+    let dispatcher = !same_path(effective, &located.pre_push);
     match pin::layout(root).map_err(|fault| fault.to_string())? {
         Layout::Pin => {}
         Layout::Zipapp => return Err(zipapp_refusal(root)),
@@ -210,15 +259,6 @@ pub fn plan(root: &Path, cancel: &Cancel) -> Result<Plan, String> {
     }
     let config = config::load(root).map_err(|error| error.to_string())?;
 
-    if let Some(existing) = read_optional(&located.pre_push)?
-        && foreign(&existing, MARKER, PRE_PUSH)
-    {
-        return Err(format!(
-            "refusing to replace an unmanaged repository pre-push hook: {}; move it aside or \
-             fold its checks into a compatible dispatcher, then retry",
-            located.pre_push.display()
-        ));
-    }
     let skipped_commit = read_optional(&located.commit_msg)?
         .filter(|existing| foreign(existing, COMMIT_MARKER, COMMIT_MSG))
         .map(|_| {
@@ -248,6 +288,9 @@ pub fn plan(root: &Path, cancel: &Cancel) -> Result<Plan, String> {
             wrapper.executable,
         )?);
     }
+    if let Some(bytes) = pin {
+        sets.replace(Section::Accepted, pin::PIN_PATH, root, &hex_digest(bytes));
+    }
     let attributes = root.join(wrappers::GITATTRIBUTES);
     let existing = match read_optional(&attributes)? {
         Some(bytes) => String::from_utf8(bytes)
@@ -262,12 +305,12 @@ pub fn plan(root: &Path, cancel: &Cancel) -> Result<Plan, String> {
             false,
         )?);
     }
-    let inputs = current_inputs(root, &config)?;
+    let inputs = current_inputs(root, &config, pin)?;
 
     let installed_record = native::reviewed(&guard).ok();
     let previous =
         read_optional(&guard.join(native::RECORD))?.and_then(|bytes| record::parse(&bytes).ok());
-    let chosen = choose_pin(root, &guard, installed_record.is_some(), &sets)?;
+    let chosen = choose_pin(root, &guard, installed_record.is_some(), &sets, pin)?;
     let record = sets.record(
         &hex_digest(wrappers::SH.as_bytes()),
         &hex_digest(&chosen.bytes),
@@ -533,6 +576,7 @@ fn choose_pin(
     guard: &Path,
     installed: bool,
     sets: &record::Sets,
+    pending: Option<&[u8]>,
 ) -> Result<Chosen, String> {
     let mut candidates = Vec::new();
     if installed {
@@ -544,7 +588,10 @@ fn choose_pin(
         }
     }
     let own = repository_path(root, pin::PIN_PATH);
-    let bytes = std::fs::read(&own).map_err(|error| format!("{}: {error}", own.display()))?;
+    let bytes = match pending {
+        Some(bytes) => bytes.to_vec(),
+        None => std::fs::read(&own).map_err(|error| format!("{}: {error}", own.display()))?,
+    };
     let pin = pin::parse(&bytes)
         .map_err(|error| format!("{} is not a pin relkit reads: {error}", own.display()))?;
     candidates.push(Candidate {
@@ -587,12 +634,20 @@ fn choose_pin(
 }
 
 /// The digest of every guarded input of the tree at `root` once its wrappers are this
-/// relkit's, as the zipapp guard's plan reports them: an absent optional input as `""`.
-fn current_inputs(root: &Path, config: &config::Config) -> Result<Value, String> {
+/// relkit's, and its pin `pin` when one is given, as the zipapp guard's plan reports
+/// them: an absent optional input as `""`.
+fn current_inputs(
+    root: &Path,
+    config: &config::Config,
+    pin: Option<&[u8]>,
+) -> Result<Value, String> {
     let mut inputs = Map::new();
     for (input, state) in record::observe(root, config, Layout::Pin) {
         let digest = match (wrappers::ALL.iter().find(|w| w.path == input.path), state) {
             (Some(wrapper), _) => hex_digest(wrapper.text.as_bytes()),
+            (None, _) if input.path == pin::PIN_PATH && pin.is_some() => {
+                hex_digest(pin.unwrap_or_default())
+            }
             (None, State::Entry(entry)) if entry == record::ABSENT => String::new(),
             (None, State::Entry(entry)) => entry,
             (None, State::Missing) => {
