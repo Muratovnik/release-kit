@@ -57,10 +57,12 @@ impl Scratch {
                         .strip_prefix(self.path())
                         .map(Path::to_path_buf)
                         .unwrap_or_default();
-                    if !self.files.contains_key(&relative) {
+                    if let std::collections::btree_map::Entry::Vacant(slot) =
+                        self.files.entry(relative)
+                    {
                         let identity =
                             storage::identity(&item).map_err(|error| unreadable(&item, error))?;
-                        self.files.insert(relative, (digest(&item)?, identity));
+                        slot.insert((digest(&item)?, identity));
                     }
                 }
                 Entry::Missing => {}
