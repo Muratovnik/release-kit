@@ -24,6 +24,7 @@ pub mod release;
 pub mod rules;
 pub mod storage;
 pub mod text;
+pub mod wrappers;
 
 // The conformance suite's digest, which its JSON writer that `canonical`'s tests compare
 // against names as `crate::sha256`.
