@@ -5,6 +5,7 @@
 
 pub mod audit;
 pub mod binary_cache;
+pub mod canonical;
 pub mod changelog;
 pub mod cli;
 pub mod config;
@@ -22,3 +23,9 @@ pub mod process;
 pub mod rules;
 pub mod storage;
 pub mod text;
+
+// The conformance suite's digest, which its JSON writer that `canonical`'s tests compare
+// against names as `crate::sha256`.
+#[cfg(test)]
+#[path = "../../conformance/src/sha256.rs"]
+mod sha256;

@@ -128,7 +128,7 @@ fn write_value(text: &mut String, value: &Value) {
     }
 }
 
-fn write_number(text: &mut String, number: &Number) {
+pub(crate) fn write_number(text: &mut String, number: &Number) {
     if let Some(integer) = number.as_u64() {
         let _ = write!(text, "{integer}");
     } else if let Some(integer) = number.as_i64() {
@@ -179,7 +179,7 @@ fn float_repr(value: f64) -> String {
     format!("{sign}{body}")
 }
 
-fn write_string(text: &mut String, string: &str) {
+pub(crate) fn write_string(text: &mut String, string: &str) {
     text.push('"');
     for character in string.chars() {
         match character {

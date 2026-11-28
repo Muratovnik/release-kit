@@ -102,6 +102,33 @@ pub fn abspath(path: &Path) -> io::Result<PathBuf> {
     Ok(normal)
 }
 
+/// The one spelling of a release root: [`abspath`], then on Windows without the `\\?\`
+/// prefix and with an upper-case drive letter. No link is resolved. A release writes
+/// this spelling into its plan, lock and receipts and compares a stored root after the
+/// same step, so `c:/x`, `C:\x` and `\\?\C:\x` name one checkout. Off Windows the
+/// absolute path is kept as it is.
+pub fn root_spelling(path: &Path) -> io::Result<PathBuf> {
+    let absolute = abspath(path)?;
+    Ok(if cfg!(windows) {
+        PathBuf::from(windows_root_spelling(
+            &dunce::simplified(&absolute).to_string_lossy(),
+        ))
+    } else {
+        absolute
+    })
+}
+
+/// An absolute Windows path with its drive letter in upper case.
+fn windows_root_spelling(path: &str) -> String {
+    let mut characters = path.chars();
+    match (characters.next(), characters.next()) {
+        (Some(drive), Some(':')) if drive.is_ascii_alphabetic() => {
+            format!("{}{}", drive.to_ascii_uppercase(), &path[1..])
+        }
+        _ => path.to_owned(),
+    }
+}
+
 /// `path`, refused when it or an ancestor is a link or junction, or it is a hard-linked
 /// file: a service path relkit writes or removes must be the one it names.
 pub fn checked(path: &Path) -> Result<PathBuf, Fault> {
@@ -806,6 +833,54 @@ mod tests {
             base.join("a").join("c")
         );
         assert_eq!(abspath(Path::new(".")).expect("path"), base);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_release_root_has_one_spelling_on_windows() {
+        for spelled in ["c:/x", r"C:\x", r"\\?\C:\x", r"c:\x\.\y\..", "C:/x/"] {
+            assert_eq!(
+                root_spelling(Path::new(spelled)).expect("absolute"),
+                PathBuf::from(r"C:\x"),
+                "{spelled}"
+            );
+        }
+        let directory = std::env::current_dir().expect("working directory");
+        let relative = root_spelling(Path::new("a/./b")).expect("absolute");
+        let expected = windows_root_spelling(&directory.join("a").join("b").to_string_lossy());
+        assert_eq!(relative, PathBuf::from(expected));
+        assert!(relative.to_string_lossy().as_bytes()[0].is_ascii_uppercase());
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_release_root_keeps_its_spelling_off_windows() {
+        for spelled in ["/srv/x", "/srv/X", "/c:/x", r"/srv/c:\x"] {
+            assert_eq!(
+                root_spelling(Path::new(spelled)).expect("absolute"),
+                PathBuf::from(spelled)
+            );
+        }
+        assert_eq!(
+            root_spelling(Path::new("/srv/./x/../y")).expect("absolute"),
+            PathBuf::from("/srv/y")
+        );
+        let directory = std::env::current_dir().expect("working directory");
+        assert_eq!(
+            root_spelling(Path::new("a/./b")).expect("absolute"),
+            directory.join("a").join("b")
+        );
+    }
+
+    #[test]
+    fn only_a_drive_letter_is_raised() {
+        assert_eq!(windows_root_spelling(r"c:\x\y"), r"C:\x\y");
+        assert_eq!(windows_root_spelling(r"C:\x"), r"C:\x");
+        assert_eq!(
+            windows_root_spelling(r"\\server\share\x"),
+            r"\\server\share\x"
+        );
+        assert_eq!(windows_root_spelling("/c:/x"), "/c:/x");
     }
 
     #[test]
