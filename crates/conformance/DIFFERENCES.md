@@ -305,3 +305,20 @@ shows the native guard naming the input and the error.
 
 **Why.** Absence is a fact the guard records. An input the guard cannot read is not
 that fact, and a push should not pass on it.
+
+## <a id="dx-release-1"></a>dx-release-1. Release actions that write in a tree on the zipapp layout
+
+**What differs.** In a tree on the zipapp layout, one with `.github/relkit.pyz` and
+without `.github/relkit.pin`, the Rust implementation refuses the `release` actions that
+write release state, with exit 2 and a `release_error` that names `relkit update` and
+`python .github/relkit.pyz release <action>`, before it reads or writes anything under
+`.git/relkit/`. The actions it carries so far that refuse are `unlock` and `abandon`.
+The reading actions, `next` and `status`, are not refused. The reference knows no other
+layout and carries out the action: `unlock` removes a stale lock, `abandon` takes the
+lock and records the outcome. The case
+`release-unlock-and-abandon-refuse-in-a-tree-on-the-zipapp-layout` holds the refusal.
+
+**Why.** One implementation runs a repository's releases: a release the pinned Python
+zipapp left unfinished, its lock and its receipts, never meet the Rust coordinator. A
+tree moves to the native pin with `relkit update`, after which both actions are carried
+out.

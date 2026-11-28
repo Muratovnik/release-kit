@@ -25,3 +25,4 @@
 "audit-owner-native-guard-judges-a-zipapp-tree-by-its-legacy-digests" = "DIFFERENCES.md#dx-guard-2"
 "push-owner-native-guard-refuses-a-changed-zipapp-by-name" = "DIFFERENCES.md#dx-guard-2"
 "audit-owner-native-guard-input-that-cannot-be-examined-refuses" = "DIFFERENCES.md#dx-guard-3"
+"release-unlock-and-abandon-refuse-in-a-tree-on-the-zipapp-layout" = "DIFFERENCES.md#dx-release-1"
