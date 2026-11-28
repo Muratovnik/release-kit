@@ -24,7 +24,7 @@ use super::{
     commit_hook_content, dispatcher_problem, executable, hex_digest, same_path, universal_newlines,
     zipapp_template,
 };
-use crate::config::{self, Config};
+use crate::config::{self, CONFIG_NAME, Config};
 use crate::pin::{self, Layout};
 
 /// The pre-push hook of the native guard, byte for byte.
@@ -157,7 +157,8 @@ pub(super) fn pre_push_problem(
 ///
 /// Nothing here fails the commit: a tree the native guard does not judge, a policy that
 /// does not load, or a record that is missing or cannot be read gives no warning, and
-/// the pre-push guard reports it. A commit that touches no guarded input reads only
+/// the pre-push guard reports it. The one exception is a policy the commit removes:
+/// relkit.toml is a required input of every tree, so its removal is named. A commit that touches no guarded input reads only
 /// `relkit.toml` and starts no Git process.
 pub fn commit_warnings(root: &Path, touched: &[String]) -> Vec<(String, String)> {
     if touched.is_empty() {
@@ -169,11 +170,22 @@ pub fn commit_warnings(root: &Path, touched: &[String]) -> Vec<(String, String)>
     if layout == Layout::Neither {
         return Vec::new();
     }
-    let Ok(config) = config::load(root) else {
-        return Vec::new();
+    // Without its policy the tree's guarded inputs cannot be named, but relkit.toml is
+    // one of them in every tree: a commit that removes it is told so by name.
+    let (loaded, guarded) = match config::load(root) {
+        Ok(config) => (
+            true,
+            record::touched(record::inputs(&config, layout), touched),
+        ),
+        Err(_) => (false, Vec::new()),
     };
-    let guarded = record::touched(record::inputs(&config, layout), touched);
-    if guarded.is_empty() {
+    let policy_gone = !loaded
+        && touched.iter().any(|path| path == CONFIG_NAME)
+        && matches!(
+            record::classify(std::fs::read(root.join(CONFIG_NAME)), false),
+            State::Missing
+        );
+    if guarded.is_empty() && !policy_gone {
         return Vec::new();
     }
     let Ok(located) = Located::find(root) else {
@@ -192,7 +204,18 @@ pub fn commit_warnings(root: &Path, touched: &[String]) -> Vec<(String, String)>
     let Ok(record) = record::parse(&bytes) else {
         return Vec::new();
     };
-    input_changes(&record, record::observe_each(root, guarded))
+    let drifts = if policy_gone {
+        // The pre-push guard cannot even be verified without it, and no refresh can
+        // record a required input as absent.
+        vec![Drift {
+            input: CONFIG_NAME.to_owned(),
+            detail: "missing from the tree".to_owned(),
+            missing: true,
+        }]
+    } else {
+        input_changes(&record, record::observe_each(root, guarded))
+    };
+    drifts
         .into_iter()
         .map(|drift| {
             let message = commit_warning(&drift);
