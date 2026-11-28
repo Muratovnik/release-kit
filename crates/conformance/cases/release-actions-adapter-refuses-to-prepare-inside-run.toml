@@ -52,6 +52,9 @@ smoke_platforms = ["win32", "linux", "darwin"]
 repository = "example/project"
 repository_id = 4242
 
+[[fixture.github.workflows]]
+id = 1
+path = ".github/workflows/release.yml"
 
 [[steps]]
 args = ["release", "run", "v1.0.0", "--publish", "--prepare"]
