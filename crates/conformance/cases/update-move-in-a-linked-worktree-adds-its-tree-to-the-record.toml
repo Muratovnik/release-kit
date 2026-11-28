@@ -1,0 +1,163 @@
+description = """
+The move is one per tree. After the main worktree moved and committed the move, a linked
+worktree on a branch from before it, still on the zipapp layout, is moved with
+`relkit update --root`: it writes and stages its own pin and wrappers and removes its own
+zipapp, and the record of the repository only gains that tree's entry, `moved`. The
+hooks' part of the record stays the first move's: the hooks are native by then, so
+nothing of them is recorded again or removed, and the main worktree's index is left as
+it was. The guard accepts both trees. The Rust implementation runs the commands itself
+(RELKIT_DELEGATE=0)."""
+
+[fixture]
+mirror = true
+zipapp = true
+without_python = true
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+# A linked worktree's audit keeps its service files in the ignored local cache.
+".gitignore" = ".cache/\n"
+
+[fixture.git_dir."hooks/pre-push"]
+guard = "pre-push"
+executable = true
+
+[fixture.git_dir."hooks/commit-msg"]
+guard = "commit-msg"
+executable = true
+
+[fixture.git_dir."hooks/relkit-commit-guard.pyz"]
+copy = ".github/relkit.pyz"
+
+# The receipt names no inputs, so the reference's update refuses it before it asks GitHub
+# for the release, which no case serves.
+[fixture.git_dir."relkit-update.json"]
+text = '{"schema": 1, "state": "installed"}'
+
+[[steps]]
+args = ["update", "--release", "v${relkit_version}", "--yes"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 0
+stdout = ["relkit update: moved ${root} to the native build"]
+
+[[steps]]
+program = "git"
+args = ["commit", "--quiet", "--message", "build: move to the native relkit"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["worktree", "add", "--quiet", "-b", "release", "${scratch}/release", "HEAD~1"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["update", "--root", "${scratch}/release", "--release", "v${relkit_version}", "--yes", "--json"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 0
+stderr = [
+  "relkit update: plan for ${scratch}/release: move",
+  "relkit update:   remove .github/relkit.pyz: sha256:",
+  "relkit update: moved ${scratch}/release to the native build",
+  "relkit update: recorded the move in ${root}/.git/relkit-pyz-layout/record.json",
+]
+json = """
+{
+  "status": "ok",
+  "data": {
+    "mode": "move",
+    "state": "installed",
+    "written": [".github/relkit.pin", ".github/relkit", ".github/relkit.ps1", ".gitattributes"],
+    "removed": [".github/relkit.pyz"],
+    "record": "${root}/.git/relkit-pyz-layout/record.json",
+    "guard": {"removed": []},
+    "plan": {"root": "${scratch}/release", "record": "${root}/.git/relkit-pyz-layout/record.json"}
+  },
+  "errors": [],
+  "warnings": []
+}
+"""
+staged = []
+files_absent = ["${scratch}/release/.github/relkit.pyz"]
+
+[steps.expect.files_text_absent]
+".git/hooks/relkit-guard/guard.toml" = ["[legacy]"]
+
+[steps.expect.files]
+".github/relkit.pin" = { contains = ["version ${relkit_version}\n"] }
+".git/hooks/relkit-guard/guard.toml" = { contains = [
+  "${sha256:.github/relkit.pin}",
+  "${sha256:../release/.github/relkit.pin}",
+] }
+".git/relkit-pyz-layout/hooks/pre-push" = { contains = ["# managed by release-kit: owner publication guard v1"] }
+".git/relkit-pyz-layout/record.json" = { json = """
+{
+  "format": 1,
+  "state": "moved",
+  "hooks": {
+    "pre-push": {"present": true, "sha256": "${sha256:.git/relkit-pyz-layout/hooks/pre-push}", "saved": "hooks/pre-push"},
+    "relkit-commit-guard.pyz": {"present": true, "blob": "${rev:release:.github/relkit.pyz}", "saved": null}
+  },
+  "removed": ["${root}/.git/hooks/relkit-commit-guard.pyz"],
+  "trees": [
+    {"worktree": "${root}", "state": "moved", "head": "${rev:main~1}"},
+    {
+      "worktree": "${scratch}/release",
+      "state": "moved",
+      "head": "${rev:release}",
+      "files": [
+        {"path": ".github/relkit.pyz", "present": true, "blob": "${rev:release:.github/relkit.pyz}"},
+        {"path": ".github/relkit.pin", "present": false},
+        {"path": ".github/relkit", "present": false},
+        {"path": ".github/relkit.ps1", "present": false},
+        {"path": ".gitattributes", "present": false}
+      ],
+      "written": [".github/relkit.pin", ".github/relkit", ".github/relkit.ps1", ".gitattributes"],
+      "removed": [".github/relkit.pyz"]
+    }
+  ]
+}
+""" }
+
+[[steps]]
+program = "git"
+args = ["-C", "${scratch}/release", "diff", "--cached", "--name-only"]
+[steps.expect]
+exit = 0
+stdout_exact = ".gitattributes\n.github/relkit\n.github/relkit.pin\n.github/relkit.ps1\n.github/relkit.pyz\n"
+
+[[steps]]
+args = ["protect", "check", "--json"]
+[steps.env]
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 0
+json = """
+{"status": "ok", "data": {"guard": "valid", "commit_guard": "valid"}, "errors": [], "warnings": []}
+"""

@@ -1,0 +1,71 @@
+description = """
+A move writes the native guard from the tree as it is, so it would re-pin what the zipapp
+guard has not reviewed. When the installed zipapp guard does not accept the tree, here
+because relkit.toml changed after the guard pinned it, `relkit update` plans the move and
+refuses it with exit 2 before it writes anything: it names the change as the zipapp's
+`protect check` would and the zipapp's `python .github/relkit.pyz update --refresh-guard`
+that re-pins it after review. It writes no record and changes neither the tree nor the
+hooks. The Rust implementation runs the commands itself (RELKIT_DELEGATE=0)."""
+
+[fixture]
+mirror = true
+zipapp = true
+without_python = true
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[fixture.git_dir."hooks/pre-push"]
+guard = "pre-push"
+executable = true
+
+[fixture.git_dir."hooks/commit-msg"]
+guard = "commit-msg"
+executable = true
+
+[fixture.git_dir."hooks/relkit-commit-guard.pyz"]
+copy = ".github/relkit.pyz"
+
+# The receipt names no inputs, so the reference's update refuses it before it asks GitHub
+# for the release, which no case serves.
+[fixture.git_dir."relkit-update.json"]
+text = '{"schema": 1, "state": "installed"}'
+
+# The guarded input changes after the guard pinned it, and the change is committed
+# without the hooks.
+[[steps]]
+program = "relkit-case-command"
+args = ["write", "relkit.toml", "[exposure]\n\n# Reviewed later.\n"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["commit", "--quiet", "--no-verify", "--all", "--message", "build: change the policy"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["update", "--release", "v${relkit_version}", "--yes"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 2
+stdout = ["relkit update: plan for ${root}: move"]
+stderr = [
+  "relkit update: the zipapp guard does not accept this tree, so the move would re-pin what it has not reviewed: owner pre-push guard has drifted",
+  "relkit.toml",
+  "review it and re-pin it with `python .github/relkit.pyz update --refresh-guard`, then move the tree",
+]
+staged = []
+files_absent = [".github/relkit.pin", ".git/relkit-pyz-layout", ".git/hooks/relkit-guard"]
+
+[steps.expect.files]
+".git/hooks/pre-push" = { contains = ["# managed by release-kit: owner publication guard v1"] }

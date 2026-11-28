@@ -1,0 +1,251 @@
+description = """
+`relkit update` in a tree on the zipapp layout, with the reference's own guard installed
+by its zipapp, moves the tree to the native build once (mode `move`). The plan names the
+zipapp it removes and lists, without changing them, the Python update's receipt and
+backup with their total size, the tracked file that mentions relkit.pyz and the hook
+release-kit did not write that calls the zipapp; a dry run writes nothing. Applied, the
+move writes its record before the first change, then writes and stages the pin and the
+wrappers (the sh wrapper with mode 100755), removes .github/relkit.pyz with `git rm`,
+checks the candidate, and writes the native guard last: the record then says `moved` and
+holds the tree's files as HEAD had them, the earlier hooks' bytes beside it and, for the
+zipapp guard's copy, which Git holds as the tree's zipapp, only its blob; the copy is
+removed. A real commit and a real push run through the new hooks with no Python on the
+PATH, and the native guard accepts the tree. The Rust implementation runs the commands
+itself (RELKIT_DELEGATE=0)."""
+
+[fixture]
+remote = true
+mirror = true
+zipapp = true
+without_python = true
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+# Published long before the move, as a consumer's zipapp is.
+push = true
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n\nRun `python .github/relkit.pyz audit` before a push.\n"
+
+# The reference's guard as its `protect install` leaves it: both hooks, and the copy of
+# the zipapp the commit guard runs.
+[fixture.git_dir."hooks/pre-push"]
+guard = "pre-push"
+executable = true
+
+[fixture.git_dir."hooks/commit-msg"]
+guard = "commit-msg"
+executable = true
+
+[fixture.git_dir."hooks/relkit-commit-guard.pyz"]
+copy = ".github/relkit.pyz"
+
+# A hook of the project's own that calls the zipapp.
+[fixture.git_dir."hooks/post-merge"]
+text = "#!/bin/sh\nexec python .github/relkit.pyz audit --staged\n"
+executable = true
+
+# What the zipapp's own update left: its receipt and one backup of 15 bytes. The receipt
+# names no inputs, so the reference's update refuses it before it asks GitHub for the
+# release, which no case serves.
+[fixture.git_dir."relkit-update.json"]
+text = '{"schema": 1, "state": "installed"}'
+
+[fixture.git_dir."relkit-update-x1/relkit.pyz"]
+text = "0123456789"
+
+[fixture.git_dir."relkit-update-x1/pre-push"]
+text = "12345"
+
+[[steps]]
+args = ["update", "--release", "v${relkit_version}", "--dry-run", "--json"]
+capture = { plan = "/data/plan_sha256" }
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 0
+stderr = [
+  "relkit update: plan for ${root}: move",
+  " in .github/relkit.pyz -> ${relkit_version} (from RELKIT_DOWNLOAD_URL)",
+  "relkit update:   create .github/relkit.pin: none -> sha256:",
+  "relkit update:   create .github/relkit: none -> sha256:",
+  "relkit update:   remove .github/relkit.pyz: sha256:",
+  "relkit update:   left as they are: what the Python update kept in the Git directory, its receipt ${root}/.git/relkit-update.json and 1 backup(s) relkit-update-* of 15 bytes in total",
+  "relkit update:   left as they are: tracked files that mention relkit.pyz: README.md",
+  "relkit update:   left as they are: hooks release-kit did not write that call the zipapp: ${root}/.git/hooks/post-merge",
+  "relkit update:   the move is recorded first, in ${root}/.git/relkit-pyz-layout/record.json",
+  "relkit update: dry run; nothing was written",
+]
+json = """
+{
+  "command": ["update"],
+  "status": "ok",
+  "data": {
+    "mode": "move",
+    "state": "planned",
+    "plan": {
+      "mode": "move",
+      "pinned": {"version": "${any}", "sha256": "${any}"},
+      "release": {
+        "version": "${relkit_version}",
+        "url": "https://github.com/example/release-kit/releases/download/v${relkit_version}",
+        "source": "RELKIT_DOWNLOAD_URL"
+      },
+      "files": [
+        {"path": ".github/relkit.pin", "action": "create", "before_sha256": null, "mode": "100644"},
+        {"path": ".github/relkit", "action": "create", "mode": "100755"},
+        {"path": ".github/relkit.ps1", "action": "create", "mode": "100644"},
+        {"path": ".gitattributes", "action": "create", "mode": "100644"},
+        {"path": ".github/relkit.pyz", "action": "remove", "after_sha256": null, "mode": null}
+      ],
+      "lists": {
+        "python_update": {
+          "receipt": "${root}/.git/relkit-update.json",
+          "backups": [{"path": "${root}/.git/relkit-update-x1", "size": 15}],
+          "size": 15
+        },
+        "mentions": ["README.md"],
+        "hooks": ["${root}/.git/hooks/post-merge"]
+      },
+      "record": "${root}/.git/relkit-pyz-layout/record.json",
+      "guard": {"commit_guard": {"status": "install"}}
+    }
+  },
+  "errors": [],
+  "warnings": []
+}
+"""
+staged = []
+files_absent = [".github/relkit.pin", ".git/relkit-pyz-layout", ".git/hooks/relkit-guard"]
+
+[steps.expect.files]
+".git/hooks/pre-push" = { contains = ["# managed by release-kit: owner publication guard v1", "relkit_python"] }
+
+[[steps]]
+args = ["update", "--release", "v${relkit_version}", "--yes", "--plan-hash", "${captured:plan}", "--json"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 0
+stderr = [
+  "relkit update: moved ${root} to the native build: pinned relkit ${relkit_version} in .github/relkit.pin, wrote its wrappers and removed .github/relkit.pyz; its candidate passed --version and the audit",
+  "relkit update: rewrote the guard: both hooks run ${root}/.git/hooks/relkit-guard/relkit with relkit ${relkit_version}",
+  "relkit update: recorded the move in ${root}/.git/relkit-pyz-layout/record.json; docs/updates.md says how to restore the tree and the hooks from it",
+  "relkit update: review the staged change with `git diff --cached`, then commit it",
+]
+stderr_absent = ["relkit wrapper:"]
+json = """
+{
+  "status": "ok",
+  "data": {
+    "mode": "move",
+    "state": "installed",
+    "plan_sha256": "${captured:plan}",
+    "written": [".github/relkit.pin", ".github/relkit", ".github/relkit.ps1", ".gitattributes"],
+    "removed": [".github/relkit.pyz"],
+    "record": "${root}/.git/relkit-pyz-layout/record.json",
+    "guard": {"removed": ["${root}/.git/hooks/relkit-commit-guard.pyz"], "cache": "${any}"}
+  },
+  "errors": [],
+  "warnings": []
+}
+"""
+staged = [".gitattributes", ".github/relkit", ".github/relkit.pin", ".github/relkit.ps1", ".github/relkit.pyz"]
+files_absent = [
+  ".github/relkit.pyz",
+  ".git/hooks/relkit-commit-guard.pyz",
+  ".git/relkit-pyz-layout/hooks/relkit-commit-guard.pyz",
+]
+
+[steps.expect.index]
+".github/relkit" = "100755"
+".github/relkit.ps1" = "100644"
+".github/relkit.pin" = "100644"
+".gitattributes" = "100644"
+
+[steps.expect.files_text_absent]
+".git/hooks/relkit-guard/guard.toml" = ["[legacy]", "relkit.pyz"]
+
+[steps.expect.files]
+".git/relkit-pyz-layout/hooks/pre-push" = { contains = ["# managed by release-kit: owner publication guard v1", "relkit_python"] }
+".git/relkit-pyz-layout/hooks/commit-msg" = { contains = ["# managed by release-kit: owner commit guard v1", "relkit-commit-guard.pyz"] }
+".git/hooks/pre-push" = { contains = ["# native guard 1: the reviewed relkit in relkit-guard/ judges this push"] }
+".git/hooks/relkit-guard/guard.toml" = { contains = ["\".github/relkit.pin\" = [\"${sha256:.github/relkit.pin}\"]\n"] }
+".git/relkit-pyz-layout/record.json" = { json = """
+{
+  "format": 1,
+  "state": "moved",
+  "hooks_path": null,
+  "hooks": {
+    "pre-push": {"present": true, "sha256": "${sha256:.git/relkit-pyz-layout/hooks/pre-push}", "blob": null, "saved": "hooks/pre-push"},
+    "commit-msg": {"present": true, "sha256": "${sha256:.git/relkit-pyz-layout/hooks/commit-msg}", "blob": null, "saved": "hooks/commit-msg"},
+    "relkit-commit-guard.pyz": {"present": true, "blob": "${rev:HEAD:.github/relkit.pyz}", "saved": null}
+  },
+  "written": ["${root}/.git/hooks/relkit-guard", "${any}", "${any}", "${any}", "${any}", "${any}"],
+  "removed": ["${root}/.git/hooks/relkit-commit-guard.pyz"],
+  "trees": [
+    {
+      "worktree": "${root}",
+      "state": "moved",
+      "head": "${rev:HEAD}",
+      "files": [
+        {"path": ".github/relkit.pyz", "present": true, "mode": "100644", "blob": "${rev:HEAD:.github/relkit.pyz}", "sha256": "${any}"},
+        {"path": ".github/relkit.pin", "present": false, "mode": null, "blob": null, "sha256": null},
+        {"path": ".github/relkit", "present": false},
+        {"path": ".github/relkit.ps1", "present": false},
+        {"path": ".gitattributes", "present": false}
+      ],
+      "written": [".github/relkit.pin", ".github/relkit", ".github/relkit.ps1", ".gitattributes"],
+      "removed": [".github/relkit.pyz"]
+    }
+  ]
+}
+""" }
+
+[[steps]]
+args = ["protect", "check", "--json"]
+[steps.env]
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 0
+json = """
+{"status": "ok", "data": {"guard": "valid", "commit_guard": "valid"}, "errors": [], "warnings": []}
+"""
+
+# The project's own hook stays as it was, and is not run by a commit or a push.
+[[steps]]
+program = "git"
+args = ["commit", "--quiet", "--message", "build: move to the native relkit"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+[steps.expect]
+exit = 0
+stderr_absent = ["relkit wrapper:", "relkit audit", "python"]
+
+[[steps]]
+program = "git"
+args = ["push", "origin", "main"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+[steps.expect]
+exit = 0
+stdout = ["relkit audit: passed (1 pushed commit(s) checked) (owner policy enforced)"]
+stderr = ["main -> main"]
+stderr_absent = ["relkit wrapper:", "drifted", "failed"]
+
+[steps.expect.files]
+".git/hooks/post-merge" = "#!/bin/sh\nexec python .github/relkit.pyz audit --staged\n"

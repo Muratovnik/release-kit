@@ -437,9 +437,9 @@ It keeps no backups and has no `--rollback`, `--prune-backups` or `--repository`
 holds the previous files. A mirror named in `RELKIT_DOWNLOAD_URL` replaces `--artifact`
 and `--sha256`. An update of the version re-pins only the files it writes; any other
 changed guarded input refuses the update unless `--refresh-guard` is given. It also
-works in a linked worktree. In a tree on the zipapp layout this build refuses the update
-with exit 2 and names `python .github/relkit.pyz update`: moving such a tree to the
-native build is not carried yet.
+works in a linked worktree. In a tree on the zipapp layout it moves the tree to the native
+build once ([dx-update-2](#dx-update-2)); `--refresh-guard` there refuses with exit 2 and
+names both the zipapp's `python .github/relkit.pyz update --refresh-guard` and the move.
 
 The cases `update-version-pins-the-next-release-and-rewrites-the-guard-both-hooks-run`,
 `update-current-says-the-release-is-pinned-and-re-pins-nothing`,
@@ -455,13 +455,58 @@ The cases `update-version-pins-the-next-release-and-rewrites-the-guard-both-hook
 `update-refuses-while-an-earlier-update-is-pending`,
 `update-withdrawn-options-name-what-replaced-them`,
 `update-from-a-mirror-needs-the-release-named` and
-`update-on-the-zipapp-layout-refuses-the-move-this-build-does-not-carry` hold it; the
+`update-refresh-guard-on-the-zipapp-layout-names-both-commands` hold it; the
 plan's bytes and digest, the re-pinned sets and the restore are held by the Rust unit
 tests in `crates/relkit/src/update/tests.rs`. The case
 `update-json-without-yes-or-dry-run-needs-confirmation` is met by both.
 
 **Why.** The pin and the wrappers are ordinary tracked files, so Git already keeps
 every earlier state, and a reviewed diff of the index replaces the backup transaction.
+
+## <a id="dx-update-2"></a>dx-update-2. `relkit update` moves a zipapp tree to the pin
+
+**What differs.** In a tree on the zipapp layout, `.github/relkit.pyz` and no pin,
+`relkit update` plans and applies the mode `move`: the tree's one-time move to the native
+build. The reference has no such mode; its update replaces the zipapp with a newer one.
+The move first writes a record, `relkit-pyz-layout/record.json` in the Git common
+directory, in the state `pending`: the tree's files as its index had them, the earlier
+pre-push and commit-msg hooks, whose bytes it keeps beside the record, and the zipapp
+guard's copy `relkit-commit-guard.pyz`, which it names by its blob when Git holds those
+bytes as the tree's zipapp and keeps otherwise. It then writes and stages the pin and the
+wrappers, removes `.github/relkit.pyz` with `git rm`, checks the candidate and writes the
+native guard last; the record then says `moved`, with the paths the guard wrote and
+removed. A failed candidate restores the tree and removes the record. A later move, of a
+linked worktree, only adds its tree to the record. The plan lists, without changing them,
+the Python update's receipt and `relkit-update-*` backups with their total size, the
+tracked files that mention `relkit.pyz` and the hooks release-kit did not write that call
+the zipapp. While the record is pending, `relkit update` refuses and names the restore
+order in `docs/updates.md`, which is a sequence of steps, not a command.
+
+The cases `update-move-moves-a-zipapp-tree-to-the-pin-and-records-what-it-replaced`,
+`update-move-in-a-linked-worktree-adds-its-tree-to-the-record`,
+`update-move-restore-puts-the-zipapp-tree-and-its-hooks-back-from-the-record` and
+`update-move-interrupted-leaves-a-pending-record-that-names-the-restore` hold it; the
+record's bytes in both states, the entry of a later move, the hook bytes it keeps and the
+lists are held by the Rust unit tests in `crates/relkit/src/update/moving/tests.rs`.
+
+**Why.** The native build replaces the zipapp, and a tree on the zipapp layout needs one
+reviewed step to reach the pin layout. Git keeps the tree's earlier files, but not the
+hooks, so the record keeps what only it can restore.
+
+## <a id="dx-update-3"></a>dx-update-3. A move refuses a tree its guard does not accept
+
+**What differs.** A move refuses with exit 2, after it plans and before it writes, when the
+installed guard does not accept the tree: under the zipapp guard, when its
+`protect check` would fail, naming the change and the zipapp's
+`python .github/relkit.pyz update --refresh-guard`; under a native guard a moved tree
+already installed, when a guarded input other than the files the move writes has changed,
+naming `relkit update --refresh-guard` from a tree on the pin layout
+(`update-move-refuses-a-tree-the-zipapp-guard-does-not-accept`).
+
+**Why.** The move writes the native guard from the tree as it is, so without this check
+it would re-pin an input nobody reviewed, which an update of the version refuses too.
+
+Made under the maintainer's direction of 2026-11-26 to improve the tool for its purpose.
 
 ## <a id="dx-actions-1"></a>dx-actions-1. A draft the tag's workflow leaves
 

@@ -1,0 +1,44 @@
+description = """
+`relkit update --refresh-guard` re-pins the native guard of a tree on the pin layout. In
+a tree on the zipapp layout, .github/relkit.pyz and no pin, it refuses with exit 2 and
+names both commands that apply there: the zipapp's own
+`python .github/relkit.pyz update --refresh-guard`, which re-pins the zipapp guard, and
+`relkit update` without --refresh-guard, which moves the tree to the native build. It
+writes nothing and starts no Python: no Python is on its PATH."""
+
+[fixture]
+without_python = true
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[fixture.commits.hex]
+# An empty ZIP archive stands in for the zipapp.
+".github/relkit.pyz" = "504b0506000000000000000000000000000000000000"
+
+[[steps]]
+args = ["update", "--refresh-guard", "--yes", "--json"]
+[steps.env]
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 2
+stderr = [
+  "relkit update: ${root} is on the zipapp layout (.github/relkit.pyz and no .github/relkit.pin), and --refresh-guard re-pins the native guard of a tree on the pin layout; re-pin the zipapp guard with `python .github/relkit.pyz update --refresh-guard`, or move the tree to the native build with `relkit update` without --refresh-guard",
+]
+json = """
+{"command": ["update"], "status": "refused", "errors": [{"code": "update_error"}]}
+"""
+staged = []
+files_absent = [
+  ".github/relkit.pin",
+  ".github/relkit",
+  ".github/relkit.ps1",
+  ".gitattributes",
+  ".git/hooks/pre-push",
+  ".git/relkit-pyz-layout",
+]

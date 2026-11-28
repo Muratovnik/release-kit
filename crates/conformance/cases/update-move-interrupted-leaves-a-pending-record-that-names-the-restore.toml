@@ -1,0 +1,88 @@
+description = """
+A move to the native build that stopped after it wrote its record, before it changed the
+tree, leaves the record `pending`. `relkit update` then refuses with exit 2 before it
+reads the release or the tree, names the record and the restore order of docs/updates.md
+by its section, and changes, downloads and stages nothing: the tree still has its zipapp
+and the zipapp guard's hooks. Once the restore order is followed, here by removing the
+record's directory because nothing of the tree or the hooks had changed, the move is
+planned again. The Rust implementation runs the commands itself (RELKIT_DELEGATE=0)."""
+
+[fixture]
+mirror = true
+zipapp = true
+without_python = true
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[fixture.git_dir."hooks/pre-push"]
+guard = "pre-push"
+executable = true
+
+[fixture.git_dir."hooks/commit-msg"]
+guard = "commit-msg"
+executable = true
+
+[fixture.git_dir."hooks/relkit-commit-guard.pyz"]
+copy = ".github/relkit.pyz"
+
+# The receipt names no inputs, so the reference's update refuses it before it asks GitHub
+# for the release, which no case serves.
+[fixture.git_dir."relkit-update.json"]
+text = '{"schema": 1, "state": "installed"}'
+
+# What a move leaves when it stops right after its record: the record, pending, and the
+# earlier hooks' bytes beside it.
+[fixture.git_dir."relkit-pyz-layout/record.json"]
+text = '{"format": 1, "state": "pending", "hooks_path": null, "trees": [{"worktree": ".", "state": "pending"}]}'
+
+[fixture.git_dir."relkit-pyz-layout/hooks/pre-push"]
+guard = "pre-push"
+
+[fixture.git_dir."relkit-pyz-layout/hooks/commit-msg"]
+guard = "commit-msg"
+
+[[steps]]
+args = ["update", "--release", "v${relkit_version}", "--yes", "--json"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 2
+stderr = [
+  "relkit update: a move to the native build did not finish: ${root}/.git/relkit-pyz-layout/record.json is pending; restore the tree and the hooks it records as docs/updates.md describes under \"Restoring a tree moved to the native build\", then run `relkit update` again",
+]
+json = """
+{"command": ["update"], "status": "refused", "errors": [{"code": "update_error"}]}
+"""
+staged = []
+mirror_requests = []
+files_absent = [".github/relkit.pin", ".github/relkit", ".git/hooks/relkit-guard"]
+
+[steps.expect.files]
+".git/relkit-pyz-layout/record.json" = '{"format": 1, "state": "pending", "hooks_path": null, "trees": [{"worktree": ".", "state": "pending"}]}'
+".git/hooks/pre-push" = { contains = ["# managed by release-kit: owner publication guard v1"] }
+
+[[steps]]
+program = "relkit-case-command"
+args = ["remove", ".git/relkit-pyz-layout"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["update", "--release", "v${relkit_version}", "--dry-run"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 0
+stdout = [
+  "relkit update: plan for ${root}: move",
+  "relkit update: dry run; nothing was written",
+]
+files_absent = [".git/relkit-pyz-layout"]

@@ -1,0 +1,193 @@
+description = """
+A tree moved to the native build and committed is put back on the zipapp layout by the
+restore order docs/updates.md gives, from the record of the move: the move's commit is
+reverted, the earlier pre-push and commit-msg hooks are copied back from the record's
+directory with mode 0755, the commit guard's copy, which the record names by the blob of
+the tree's zipapp, is copied from the restored .github/relkit.pyz, and the native guard
+in hooks/relkit-guard/ is removed. Each restored file then has the SHA-256 digest the
+record holds, the zipapp's own `protect check` passes, a commit and a push run through the
+restored zipapp hooks, which need Python on the PATH, and removing the record's directory
+lets `relkit update` plan the move again. The Rust implementation runs the commands itself
+(RELKIT_DELEGATE=0)."""
+
+[fixture]
+remote = true
+mirror = true
+zipapp = true
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+# Published long before the move, as a consumer's zipapp is.
+push = true
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[fixture.git_dir."hooks/pre-push"]
+guard = "pre-push"
+executable = true
+
+[fixture.git_dir."hooks/commit-msg"]
+guard = "commit-msg"
+executable = true
+
+[fixture.git_dir."hooks/relkit-commit-guard.pyz"]
+copy = ".github/relkit.pyz"
+
+# The receipt names no inputs, so the reference's update refuses it before it asks GitHub
+# for the release, which no case serves.
+[fixture.git_dir."relkit-update.json"]
+text = '{"schema": 1, "state": "installed"}'
+
+[[steps]]
+args = ["update", "--release", "v${relkit_version}", "--yes"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 0
+stdout = ["relkit update: moved ${root} to the native build"]
+
+[[steps]]
+program = "git"
+args = ["commit", "--quiet", "--message", "build: move to the native relkit"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+[steps.expect]
+exit = 0
+
+# 1. The tree: the move is committed, so its commit is reverted.
+[[steps]]
+program = "git"
+args = ["revert", "--no-commit", "HEAD"]
+[steps.expect]
+exit = 0
+staged = [".gitattributes", ".github/relkit", ".github/relkit.pin", ".github/relkit.ps1", ".github/relkit.pyz"]
+files_absent = [".github/relkit.pin", ".github/relkit", ".github/relkit.ps1", ".gitattributes"]
+
+# 2. The hooks: the saved ones back with their mode, the commit guard's copy from the
+# restored zipapp, whose blob the record names, and the native guard removed.
+[[steps]]
+program = "relkit-case-command"
+args = ["copy", ".git/relkit-pyz-layout/hooks/pre-push", ".git/hooks/pre-push"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "relkit-case-command"
+args = ["executable", ".git/hooks/pre-push"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "relkit-case-command"
+args = ["copy", ".git/relkit-pyz-layout/hooks/commit-msg", ".git/hooks/commit-msg"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "relkit-case-command"
+args = ["executable", ".git/hooks/commit-msg"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "relkit-case-command"
+args = ["copy", ".github/relkit.pyz", ".git/hooks/relkit-commit-guard.pyz"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "relkit-case-command"
+args = ["remove", ".git/hooks/relkit-guard"]
+[steps.expect]
+exit = 0
+files_absent = [".git/hooks/relkit-guard"]
+
+# 3. The check: every restored file has the digest the record holds, and the zipapp's
+# own guard accepts the tree.
+[steps.expect.files]
+".git/relkit-pyz-layout/record.json" = { json = """
+{
+  "state": "moved",
+  "hooks": {
+    "pre-push": {"present": true, "sha256": "${sha256:.git/hooks/pre-push}"},
+    "commit-msg": {"present": true, "sha256": "${sha256:.git/hooks/commit-msg}"},
+    "relkit-commit-guard.pyz": {"present": true, "sha256": "${sha256:.git/hooks/relkit-commit-guard.pyz}", "blob": "${rev:HEAD~1:.github/relkit.pyz}"}
+  },
+  "trees": [
+    {
+      "worktree": "${root}",
+      "head": "${rev:HEAD~1}",
+      "files": [
+        {"path": ".github/relkit.pyz", "present": true, "sha256": "${sha256:.github/relkit.pyz}"},
+        {"path": ".github/relkit.pin", "present": false},
+        {"path": ".github/relkit", "present": false},
+        {"path": ".github/relkit.ps1", "present": false},
+        {"path": ".gitattributes", "present": false}
+      ]
+    }
+  ]
+}
+""" }
+
+[[steps]]
+program = "python"
+args = [".github/relkit.pyz", "protect", "check"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["commit", "--quiet", "--message", "build: restore the zipapp layout"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["push", "origin", "main"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+[steps.expect]
+exit = 0
+stdout = ["relkit audit: passed"]
+stderr = ["main -> main"]
+stderr_absent = ["native guard", "relkit-guard"]
+
+# 4. The record's directory goes once the restore is checked, and the tree can be moved
+# again.
+[[steps]]
+program = "relkit-case-command"
+args = ["remove", ".git/relkit-pyz-layout"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["update", "--release", "v${relkit_version}", "--dry-run"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 0
+stdout = [
+  "relkit update: plan for ${root}: move",
+  "relkit update:   remove .github/relkit.pyz: sha256:",
+  "relkit update: dry run; nothing was written",
+]
+files_absent = [".git/relkit-pyz-layout", ".git/hooks/relkit-guard"]
