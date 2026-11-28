@@ -28,6 +28,9 @@ pub enum Behaviour {
     FailFirst(u32),
     /// The full length announced, only this many bytes sent, then the connection closed.
     Truncate(usize),
+    /// The full length announced, only this many bytes sent, then the connection held
+    /// open without a byte more until the mirror stops, as a stalled download is.
+    Stall(usize),
     /// The file after a pause before the response's head.
     Pause(Duration),
     /// These bytes instead of the file's.
@@ -192,6 +195,7 @@ fn answer(stream: TcpStream, state: &State) -> io::Result<()> {
         .get(&file)
         .cloned()
         .unwrap_or(Behaviour::Serve);
+    let stall = matches!(behaviour, Behaviour::Stall(_));
     let seen = {
         let mut counts = lock(&state.counts);
         let count = counts.entry(file.clone()).or_insert(0);
@@ -215,7 +219,7 @@ fn answer(stream: TcpStream, state: &State) -> io::Result<()> {
         ("GET" | "HEAD", Behaviour::FailFirst(failures), _) if seen <= failures => {
             (500, b"failing on purpose\n".to_vec(), None)
         }
-        ("GET" | "HEAD", Behaviour::Truncate(keep), Some(bytes)) => {
+        ("GET" | "HEAD", Behaviour::Truncate(keep) | Behaviour::Stall(keep), Some(bytes)) => {
             let keep = keep.min(bytes.len());
             (200, bytes, Some(keep))
         }
@@ -252,6 +256,11 @@ fn answer(stream: TcpStream, state: &State) -> io::Result<()> {
         stream.write_all(&body[..end])?;
     }
     stream.flush()?;
+    if stall && status == 200 {
+        while !state.stopping.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
     stream.shutdown(Shutdown::Both)
 }
 

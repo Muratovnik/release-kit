@@ -1,11 +1,10 @@
 //! The pin layout a tree on the native relkit carries, for a case that sets
 //! `fixture.pin_layout`: `.github/relkit.pin` naming the release archive the suite's
-//! mirror serves for this host, the native implementation's sh wrapper as
-//! `.github/relkit`, and a stand-in for `.github/relkit.ps1`.
+//! mirror serves for this host, and the native implementation's wrappers as
+//! `.github/relkit` (sh) and `.github/relkit.ps1` (PowerShell).
 //!
-//! The wrapper is the native implementation's own file, read from its crate, so a case
-//! runs exactly what a tree would carry. The PowerShell wrapper does not exist yet; its
-//! stand-in is only ever hashed as a guarded input, never run.
+//! The wrappers are the native implementation's own files, read from its crate, so a
+//! case runs exactly what a tree would carry.
 
 use std::path::Path;
 
@@ -19,8 +18,16 @@ pub const PS1_WRAPPER: &str = ".github/relkit.ps1";
 /// The version the fixture's pin names: no published release has it.
 pub const VERSION: &str = "0.0.0-conformance";
 
-/// The native implementation's sh wrapper, relative to this crate.
-const SH_WRAPPER_SOURCE: &str = "../relkit/src/wrappers/relkit.sh";
+/// The native implementation's wrappers, relative to this crate.
+pub const SH_WRAPPER_SOURCE: &str = "../relkit/src/wrappers/relkit.sh";
+pub const PS1_WRAPPER_SOURCE: &str = "../relkit/src/wrappers/relkit.ps1";
+
+/// The bytes of the native implementation's wrapper at `source`, one of the two above.
+pub fn wrapper(source: &str) -> Result<Vec<u8>, String> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(source);
+    std::fs::read(&path)
+        .map_err(|error| format!("cannot read the wrapper {}: {error}", path.display()))
+}
 
 /// The pin naming `packed` for this host, with a canonical address that does not
 /// resolve: a case reaches the mirror through `RELKIT_DOWNLOAD_URL`.
@@ -38,17 +45,13 @@ pub fn pin_text(packed: &Packed) -> String {
 
 /// Write the layout below `root`, the sh wrapper with mode 0755 where files have one.
 pub fn write(root: &Path, packed: &Packed) -> Result<(), String> {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(SH_WRAPPER_SOURCE);
-    let wrapper = std::fs::read(&source)
-        .map_err(|error| format!("cannot read the sh wrapper {}: {error}", source.display()))?;
+    let sh = wrapper(SH_WRAPPER_SOURCE)?;
+    let ps1 = wrapper(PS1_WRAPPER_SOURCE)?;
     let pin = pin_text(packed);
     let files: [(&str, &[u8]); 3] = [
         (PIN, pin.as_bytes()),
-        (SH_WRAPPER, &wrapper),
-        (
-            PS1_WRAPPER,
-            b"# A stand-in for the PowerShell wrapper: hashed as a guarded input, never run.\n",
-        ),
+        (SH_WRAPPER, &sh),
+        (PS1_WRAPPER, &ps1),
     ];
     for (relative, bytes) in files {
         let path = root.join(relative);

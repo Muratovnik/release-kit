@@ -25,3 +25,9 @@ libtest-mimic = "0.8.2"
 [[test]]
 name = "cases"
 harness = false
+
+# The native implementation's wrappers under every shell of this platform, one test per
+# shell and case; see tests/wrappers.rs.
+[[test]]
+name = "wrappers"
+harness = false

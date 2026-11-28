@@ -128,9 +128,9 @@ pub struct Fixture {
     #[serde(default)]
     pub receipts: BTreeMap<String, crate::receipts::Seed>,
     /// Give the tree the native implementation's pin layout before the first commit,
-    /// which then carries it: `.github/relkit.pin` naming the mirror's archive, the sh
-    /// wrapper `.github/relkit` and a stand-in `.github/relkit.ps1` (see
-    /// `pin_layout`). Needs `mirror`.
+    /// which then carries it: `.github/relkit.pin` naming the mirror's archive and the
+    /// wrappers `.github/relkit` and `.github/relkit.ps1` (see `pin_layout`). Needs
+    /// `mirror`.
     #[serde(default)]
     pub pin_layout: bool,
 }

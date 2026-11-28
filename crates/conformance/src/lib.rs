@@ -70,6 +70,7 @@ pub mod pyjson;
 pub mod receipts;
 pub mod sha256;
 pub mod stand_in;
+pub mod wrapper_suite;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
