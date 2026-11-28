@@ -3,10 +3,11 @@
 //! published, recorded step by step in the receipt `.git/relkit/releases/<tag>/state.json`
 //! so an interrupted run resumes from what it proved rather than from what it hoped.
 //!
-//! The publishers this implementation carries here are the local ones: `directory`
-//! publishes and verifies; `github` pushes the tag, publishes a draft through `gh` and
-//! verifies it, in the run that publishes it and again in each `verify`. The Actions
-//! publisher is refused before anything is written.
+//! `directory` publishes and verifies; `github` pushes the tag, publishes a draft through
+//! `gh` and verifies it, in the run that publishes it and again in each `verify`;
+//! `github-actions` holds the CI candidate to its proof before the tag, waits for the tag's
+//! workflow and verifies what it published (`actions`). `verify` of an Actions release on
+//! its own is refused before anything is written.
 //!
 //! Every step reconciles first: the tag this run owns, the destination's release and the
 //! previous publication are read again before a write, and a write is recorded as
@@ -14,11 +15,14 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
-use super::candidate::{checksums, digest};
+use super::actions::{self, Hold};
+use super::candidate::{checksums, digest, report_retained};
 use super::checks::{Phase, Runner, clean, commands, list2cmdline, local_checks, require_guard};
+use super::github::{GitHub, Provenance};
 use super::lock::{self, Lock};
 use super::plan::{plan, platform, source_tree};
 use super::repo::Repo;
@@ -62,6 +66,9 @@ struct Recorded {
     state: Option<Value>,
     path: Option<PathBuf>,
     workspace: Option<Scratch>,
+    /// The candidate workspace a run that prepares its CI candidate keeps until the
+    /// publication is verified.
+    hold: Hold,
 }
 
 /// Run `request`, a `run`, `resume` or `verify`. A failure after the receipt exists is
@@ -76,6 +83,16 @@ pub fn run(
     let runner = Runner::new(repo, request.json);
     let mut recorded = Recorded::default();
     let outcome = carry(&runner, request, report, held, &mut recorded);
+    if let Err(error) = &outcome {
+        // The error decides the held candidate workspace's fate: an unconfirmed
+        // termination retains it, a completed failure keeps only what is not this run's.
+        recorded
+            .hold
+            .close(true, matches!(error, Error::CleanupUnconfirmed(_)));
+        if let Some(kept) = &recorded.hold.path {
+            report_retained(Some(kept));
+        }
+    }
     if let Err(error) = &outcome
         && let (Some(mut state), Some(path)) = (recorded.state.take(), recorded.path.take())
     {
@@ -151,8 +168,8 @@ fn record_failure(
     }
     if state.get("ci_problems").is_some_and(versions::truthy) {
         eprintln!(
-            "relkit release: review the failed CI run before resuming; a newer attempt requires \
-             --accept-ci-attempt N"
+            "relkit release: review the failed CI run; a rerun of it is not accepted, so the \
+             path forward is a new version"
         );
     }
 }
@@ -165,13 +182,31 @@ fn record_result(report: &mut Report, state: &Value, path: &Path) {
     report.next_action = feedback::next_action(state);
 }
 
-/// Refuse what this implementation does not carry yet: the Actions publisher.
+/// Refuse what this implementation does not carry: the verification of an Actions release
+/// on its own, and an Actions release without a CI candidate, whose tag-first workflow
+/// was withdrawn.
 fn require_carried(action: Action, settings: &Value) -> Result<()> {
     let publisher = settings
         .get("publisher")
         .and_then(Value::as_str)
         .unwrap_or("github-actions");
-    if !matches!(publisher, "directory" | "github") {
+    let candidates = settings["candidate_jobs"]
+        .as_array()
+        .is_some_and(|jobs| !jobs.is_empty());
+    if publisher == "github-actions" && action != Action::Verify && !candidates {
+        return Err(refused(format!(
+            "release {} publishes a CI candidate with the Actions adapter: configure \
+             release.candidate_jobs and a tagless release workflow; a tag-first workflow is \
+             not carried",
+            action.name()
+        )));
+    }
+    let carried = match publisher {
+        "directory" | "github" => true,
+        "github-actions" => action != Action::Verify,
+        _ => false,
+    };
+    if !carried {
         return Err(Error::NotCarried(format!(
             "release {} with the {publisher} publisher is not carried by this relkit yet",
             action.name()
@@ -208,6 +243,7 @@ fn carry(
     let path = storage::checked(&state::receipt_path(repo, &tag)?)?;
     let folder = path.parent().map(Path::to_path_buf).unwrap_or_default();
     let mut state;
+    let mut held = None;
     if action == Action::Run {
         if path.exists() {
             let Some(archived) = archive_abandoned(repo, &path, &tag)? else {
@@ -225,7 +261,15 @@ fn carry(
                 .insert("archived_receipt".into(), archived.into());
         }
         let value = if request.prepare {
-            prepare_and_bind(runner, request, report, &folder.join("run.log"))?
+            let (value, candidate) = prepare_and_bind(
+                runner,
+                request,
+                report,
+                &folder.join("run.log"),
+                &mut recorded.hold,
+            )?;
+            held = candidate;
+            value
         } else {
             let value = plan(runner, request.version, true)?;
             let settings = &value["settings"];
@@ -255,9 +299,22 @@ fn carry(
         fields.insert("verification".into(), "not-run".into());
         fields.insert("cleanup".into(), "not-run".into());
         if request.prepare {
+            // A local candidate names its attempt in the plan; an Actions one in the
+            // preparation's result, because the plan's proof is fingerprinted.
+            let attempt = value["candidate"]
+                .get("attempt")
+                .filter(|attempt| versions::truthy(attempt))
+                .or_else(|| {
+                    report
+                        .data
+                        .get("candidate")
+                        .and_then(|candidate| candidate.get("attempt"))
+                })
+                .cloned()
+                .unwrap_or(Value::Null);
             fields.insert(
                 "preparation".into(),
-                json!({"invocation": "same", "attempt": value["candidate"]["attempt"]}),
+                json!({"invocation": "same", "attempt": attempt}),
             );
         }
         fields.insert("plan".into(), value);
@@ -289,7 +346,7 @@ fn carry(
     }
     recorded.path = Some(path.clone());
     recorded.state = Some(state.clone());
-    let result = publish_and_verify(runner, request, report, &mut state, &path, recorded);
+    let result = publish_and_verify(runner, request, report, &mut state, &path, recorded, held);
     if result.is_err() {
         recorded.state = Some(state);
     }
@@ -305,6 +362,7 @@ fn publish_and_verify(
     state: &mut Value,
     path: &Path,
     recorded: &mut Recorded,
+    held: Option<PathBuf>,
 ) -> Result<()> {
     let repo = runner.repo;
     let action = request.action;
@@ -346,6 +404,7 @@ fn publish_and_verify(
         ));
     }
     let mut workspace = Scratch::create(repo, "release-")?;
+    let mut held = held;
     let outcome = (|| {
         let made = |path: &Path| {
             std::fs::create_dir(path)
@@ -378,21 +437,46 @@ fn publish_and_verify(
         state["temporary"] = workspace.path().to_string_lossy().into_owned().into();
         save(path, state)?;
         if !pushed && !verify {
-            prepare(
+            held = prepare(
                 runner,
                 &store,
                 state,
                 path,
-                &workspace,
+                &mut workspace,
                 request.no_download,
                 request.prepare,
+                held.as_deref(),
             )?;
         }
-        let published = runner.stage("publish", || {
-            local::publish(runner, &store, state, path, &mut workspace, verify)
-        })?;
+        let published = if saved::hosted(&value["settings"]) {
+            let github = GitHub {
+                repo,
+                repository: settings.release.repository.clone(),
+            };
+            let timeout = value["settings"]["timeout"].as_f64().unwrap_or_default();
+            let deadline = Instant::now() + Duration::from_secs_f64(timeout.max(0.0));
+            let directory = workspace.path().to_path_buf();
+            runner.stage("ci", || {
+                actions::wait(
+                    runner, &store, &github, state, path, deadline, verify, &directory,
+                )
+            })?
+        } else {
+            runner.stage("publish", || {
+                local::publish(runner, &store, state, path, &mut workspace, verify)
+            })?
+        };
         state["verifier_version"] = VERSION.into();
-        verify_publication(runner, &store, state, path, &published, &mut workspace)?;
+        verify_publication(
+            runner,
+            &store,
+            state,
+            path,
+            &published,
+            &mut workspace,
+            held.as_deref(),
+        )?;
+        recorded.hold.close(false, false);
         if !matches!(text(&state["ci_verdict"]), "passed" | "not-required") {
             let problems: Vec<String> = state["ci_problems"]
                 .as_array()
@@ -412,7 +496,21 @@ fn publish_and_verify(
         return Err(error);
     }
     let cleaned = runner.stage("cleanup", || workspace.cleanup(true))?;
-    state["cleanup"] = if cleaned {
+    // The candidate workspace held for this run was closed after verification; what it
+    // kept is this run's retained scratch too, and the receipt says so.
+    let held_kept = recorded.hold.path.clone().filter(|kept| kept.exists());
+    if let Some(kept) = &held_kept {
+        let kept = json!(kept.to_string_lossy());
+        if state.get("retained_temporaries").is_none() {
+            state["retained_temporaries"] = json!([]);
+        }
+        if let Some(paths) = state["retained_temporaries"].as_array_mut()
+            && !paths.contains(&kept)
+        {
+            paths.push(kept);
+        }
+    }
+    state["cleanup"] = if cleaned && held_kept.is_none() {
         "passed"
     } else {
         "retained-unowned-or-changed-files"
@@ -443,6 +541,12 @@ fn publish_and_verify(
             text(&state["temporary"])
         ));
     }
+    if let Some(kept) = held_kept {
+        runner.say(&format!(
+            "relkit release: cleanup retained changed/unowned files: {}",
+            kept.display()
+        ));
+    }
     Ok(())
 }
 
@@ -467,14 +571,16 @@ fn touch_private(log: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Prepare the local candidate inside the run that publishes it, from the plan the
-/// reviewer saw before a candidate existed; the plan bound to that candidate.
+/// Prepare the candidate inside the run that publishes it, from the plan the reviewer saw
+/// before a candidate existed: the plan bound to that candidate, and for a CI candidate
+/// the directory of its checked files, whose workspace `hold` keeps.
 fn prepare_and_bind(
     runner: &Runner,
     request: &Request,
     report: &mut Report,
     run_log: &Path,
-) -> Result<Value> {
+    hold: &mut Hold,
+) -> Result<(Value, Option<PathBuf>)> {
     let base = plan(runner, request.version, false)?;
     let hosted = saved::hosted(&base["settings"]);
     if !hosted && request.ci_run != 0 {
@@ -502,23 +608,33 @@ fn prepare_and_bind(
             "reviewed plan is stale; plan again before publishing",
         ));
     }
-    if hosted {
-        return Err(Error::NotCarried(
-            "release run --prepare with a CI candidate of the github-actions publisher is not \
-             carried by this relkit yet"
-                .into(),
-        ));
-    }
     // Opened before the candidate is prepared, so its stage lines reach run.log too and
     // a preparation that fails still leaves them.
     touch_private(run_log)?;
     runner.set_run_log(Some(run_log.to_path_buf()));
-    local::prepare(runner, &base, request.no_download, report)?;
+    let mut held = None;
+    if hosted {
+        let github = GitHub {
+            repo: runner.repo,
+            repository: saved::from_plan(&base["settings"])?.release.repository,
+        };
+        held = actions::prepare(
+            runner,
+            &github,
+            &base,
+            request.ci_run,
+            request.no_download,
+            report,
+            Some(hold),
+        )?;
+    } else {
+        local::prepare(runner, &base, request.no_download, report)?;
+    }
     let value = plan(runner, request.version, true)?;
     if local::base(&value) != base || !value.get("candidate").is_some_and(versions::truthy) {
         return Err(refused("release plan changed during preparation"));
     }
-    Ok(value)
+    Ok((value, held))
 }
 
 /// The stages of the run `state` records, the hosted `ci` only for the hosted publisher.
@@ -532,7 +648,13 @@ fn stages_of(state: &Value) -> Vec<&'static str> {
 
 /// Record `name` as `status` in the receipt; a stage that starts is announced with its
 /// position among the run's stages.
-fn stage(runner: &Runner, path: &Path, state: &mut Value, name: &str, status: &str) -> Result<()> {
+pub(super) fn stage(
+    runner: &Runner,
+    path: &Path,
+    state: &mut Value,
+    name: &str,
+    status: &str,
+) -> Result<()> {
     if status == "running" {
         let order = stages_of(state);
         if let Some(index) = order.iter().position(|known| *known == name) {
@@ -802,40 +924,78 @@ pub fn reconcile(
 /// The gate, the candidate loaded again, the inputs read again and the annotated tag,
 /// then, for a local publisher, the export recorded as started: what comes before a
 /// publication. `checked` says the gate already ran in this invocation.
+#[allow(clippy::too_many_arguments)]
 fn prepare(
     runner: &Runner,
     store: &Publisher,
     state: &mut Value,
     path: &Path,
-    workspace: &Scratch,
+    workspace: &mut Scratch,
     no_download: bool,
     checked: bool,
-) -> Result<()> {
+    held: Option<&Path>,
+) -> Result<Option<PathBuf>> {
     let repo = runner.repo;
     let plan = state["plan"].clone();
     let sha = plan["sha"].as_str();
     let release = saved::from_plan(&plan["settings"])?.release;
-    local::load(repo, &plan)?;
-    if checked {
-        // The gate ran in this same invocation, inside the preparation that produced
-        // this candidate, and nothing else has run since: only the cheap drift checks
-        // it ends with are repeated before the tag.
-        clean(repo, sha)?;
-        require_guard(repo, &release)?;
-        for name in ["local-checks", "worktree-audit", "history-audit"] {
-            stage(runner, path, state, name, "passed")?;
-        }
-    } else {
-        local_checks(
+    let mut candidate_assets = None;
+    if saved::hosted(&plan["settings"]) {
+        let github = GitHub {
+            repo,
+            repository: release.repository.clone(),
+        };
+        // Files this invocation's preparation checked are checked again from disk, after
+        // only the drift checks the gate ends with; otherwise the gate runs and the
+        // candidate is downloaded again.
+        candidate_assets = Some(actions::revalidate(
             runner,
+            &github,
             &plan,
-            workspace.path(),
-            no_download,
-            &mut |name, status| stage(runner, path, state, name, status),
-        )?;
+            held,
+            workspace,
+            &mut |workspace: &mut Scratch| {
+                if held.is_some() {
+                    clean(repo, sha)?;
+                    require_guard(repo, &release)?;
+                    for name in ["local-checks", "worktree-audit", "history-audit"] {
+                        stage(runner, path, state, name, "passed")?;
+                    }
+                    Ok(())
+                } else {
+                    local_checks(
+                        runner,
+                        &plan,
+                        workspace.path(),
+                        no_download,
+                        &mut |name, status| stage(runner, path, state, name, status),
+                    )
+                }
+            },
+        )?);
+    } else {
+        local::load(repo, &plan)?;
+        if checked {
+            // The gate ran in this same invocation, inside the preparation that produced
+            // this candidate, and nothing else has run since: only the cheap drift checks
+            // it ends with are repeated before the tag.
+            clean(repo, sha)?;
+            require_guard(repo, &release)?;
+            for name in ["local-checks", "worktree-audit", "history-audit"] {
+                stage(runner, path, state, name, "passed")?;
+            }
+        } else {
+            local_checks(
+                runner,
+                &plan,
+                workspace.path(),
+                no_download,
+                &mut |name, status| stage(runner, path, state, name, status),
+            )?;
+        }
+        local::load(repo, &plan)?;
+        store.preflight(repo)?;
     }
-    local::load(repo, &plan)?;
-    store.preflight(repo)?;
     runner.stage("preflight", || {
         let refs = publication_refs(repo, &release)?;
         let policy = config::load(&repo.root)?;
@@ -906,10 +1066,12 @@ fn prepare(
     if release.publisher == Kind::Directory {
         state["export_started"] = true.into();
         state["pushed"] = true.into();
-        return save(path, state);
+        save(path, state)?;
+        return Ok(candidate_assets);
     }
     save(path, state)?;
-    push(runner, store, state, path, &release.remote)
+    push(runner, store, state, path, &release.remote)?;
+    Ok(candidate_assets)
 }
 
 /// Push the plan's refs to `remote` in one atomic push, and prove from the remote that
@@ -1267,6 +1429,38 @@ fn check_download(destination: &Path, asset: &Value) -> Result<()> {
     Ok(())
 }
 
+/// Copy the published file `asset` to `destination` from the candidate this invocation
+/// checked in `candidate_assets`, when that file is exactly the published one by size and
+/// a fresh digest. Whatever is missing, changed or unreadable there is downloaded as
+/// always, and the copy is checked again like a download.
+fn from_candidate(candidate_assets: Option<&Path>, destination: &Path, asset: &Value) -> bool {
+    let Some(base) = candidate_assets else {
+        return false;
+    };
+    let copied = (|| -> Result<bool> {
+        let source =
+            storage::inside(base, &base.join(text(&asset["name"]))).map_err(Error::from)?;
+        let Ok(metadata) = std::fs::metadata(&source) else {
+            return Ok(false);
+        };
+        let expected = text(&asset["digest"]).get(7..).unwrap_or_default();
+        if !metadata.is_file()
+            || Some(metadata.len()) != asset["size"].as_u64()
+            || digest(&source)? != expected
+        {
+            return Ok(false);
+        }
+        std::fs::copy(&source, destination)
+            .map_err(|error| refused(format!("{}: {error}", destination.display())))?;
+        Ok(true)
+    })();
+    copied.unwrap_or_else(|_| {
+        // `gh` creates its output exclusively; a half-written copy would block the download.
+        let _ = std::fs::remove_file(destination);
+        false
+    })
+}
+
 /// Verify the publication `release` of the run `state` records: its identity, its
 /// files downloaded and checked against the candidate, the smoke from the pinned source,
 /// and the publication read again afterwards.
@@ -1277,6 +1471,7 @@ fn verify_publication(
     path: &Path,
     release: &Published,
     workspace: &mut Scratch,
+    candidate_assets: Option<&Path>,
 ) -> Result<()> {
     let plan = state["plan"].clone();
     runner.say(match store {
@@ -1308,7 +1503,9 @@ fn verify_publication(
             for asset in &assets {
                 let name = text(&asset["name"]);
                 let destination = directory.join(name);
-                store.download(text(&plan["tag"]), asset, &destination)?;
+                if !from_candidate(candidate_assets, &destination, asset) {
+                    store.download(text(&plan["tag"]), asset, &destination)?;
+                }
                 workspace.remember(&destination)?;
                 check_download(&destination, asset)?;
             }
@@ -1337,8 +1534,19 @@ fn verify_publication(
                 .iter()
                 .map(|asset| directory.join(text(&asset["name"])))
                 .collect();
+            let ci = state.get("ci").cloned().unwrap_or_else(|| json!({}));
+            let provenance = Provenance {
+                sha: text(&plan["sha"]),
+                workflow: text(&plan["settings"]["workflow"]),
+                ci: &ci,
+                repository_id: &plan["repository_id"],
+            };
             runner.stage("signatures", || {
-                github.signatures(text(&plan["tag"]), &paths, required_provenance(&plan))
+                github.signatures(
+                    text(&plan["tag"]),
+                    &paths,
+                    required_provenance(&plan).then_some(&provenance),
+                )
             })?;
         }
         Ok((identity, directory, notes))

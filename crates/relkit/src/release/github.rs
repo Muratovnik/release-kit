@@ -366,19 +366,96 @@ impl GitHub<'_> {
         }
     }
 
+    /// Publish the draft `identifier`, addressed by its id rather than by its tag; the
+    /// request file goes in `directory`, and its title stays the one it has.
+    pub fn publish_draft(&self, identifier: u64, directory: &Path) -> Result<()> {
+        let request = directory.join("publish.request.json");
+        std::fs::write(&request, output::dumps(&json!({"draft": false})))
+            .map_err(|error| refused(format!("{}: {error}", request.display())))?;
+        let suffix = format!("/releases/{identifier}");
+        let published = self.request("PATCH", &suffix, Some(&request), false, false);
+        let _ = std::fs::remove_file(&request);
+        published.map(drop)
+    }
+
+    /// The Actions run `identifier`, as the API describes it.
+    pub fn run(&self, identifier: u64) -> Result<Value> {
+        Ok(self
+            .api(&format!("/actions/runs/{identifier}"), false, false)?
+            .unwrap_or_default())
+    }
+
+    /// The runs of the workflow `workflow` that a push of the commit `sha` started,
+    /// refused when GitHub's filtered result limit makes the list incomplete.
+    pub fn runs(&self, workflow: &Value, sha: &str) -> Result<Vec<Value>> {
+        let workflow = super::shown(workflow);
+        let suffix =
+            format!("/actions/workflows/{workflow}/runs?event=push&head_sha={sha}&per_page=100");
+        let pages = self.pages(&suffix)?;
+        if pages.iter().any(|page| {
+            page["total_count"]
+                .as_u64()
+                .is_some_and(|total| total >= 1000)
+        }) {
+            return Err(refused(
+                "CI query reached GitHub's filtered result limit; selection is ambiguous",
+            ));
+        }
+        Ok(listed(&pages, "workflow_runs"))
+    }
+
+    /// The jobs of the attempt `attempt` of the run `run`.
+    pub fn jobs(&self, run: &Value, attempt: &Value) -> Result<Vec<Value>> {
+        let suffix = format!(
+            "/actions/runs/{}/attempts/{}/jobs?per_page=100",
+            super::shown(run),
+            super::shown(attempt)
+        );
+        Ok(listed(&self.pages(&suffix)?, "jobs"))
+    }
+
+    /// Every page of the list at `suffix`.
+    fn pages(&self, suffix: &str) -> Result<Vec<Value>> {
+        match self.api(suffix, false, true)?.unwrap_or_default() {
+            Value::Array(pages) => Ok(pages),
+            _ => Err(refused("gh returned no list of pages")),
+        }
+    }
+
+    /// Download the files of the artifact `name` of the run `run` into `directory`,
+    /// taking at most `timeout`.
+    pub fn download_artifact(
+        &self,
+        run: u64,
+        name: &str,
+        directory: &Path,
+        timeout: Duration,
+    ) -> Result<()> {
+        let run = run.to_string();
+        let directory = directory.to_string_lossy();
+        let arguments = [
+            "run",
+            "download",
+            &run,
+            "--repo",
+            &self.repository,
+            "--name",
+            name,
+            "--dir",
+            &directory,
+        ];
+        self.call(&arguments, timeout).map(drop)
+    }
+
     /// Verify with `gh`'s own commands the immutable release of `tag` and that each file
-    /// of `paths` is one of its assets. Build provenance belongs to the Actions adapter.
+    /// of `paths` is one of its assets; with `provenance`, also that the run it names
+    /// signed each file's build provenance.
     pub fn signatures(
         &self,
         tag: &str,
         paths: &[std::path::PathBuf],
-        provenance: bool,
+        provenance: Option<&Provenance>,
     ) -> Result<()> {
-        if provenance {
-            return Err(Error::NotCarried(
-                "verifying build provenance is not carried by this relkit yet".into(),
-            ));
-        }
         let repository = format!("github.com/{}", self.repository);
         let release = [
             "release",
@@ -403,9 +480,80 @@ impl GitHub<'_> {
                 "json",
             ];
             self.call(&asset, TIMEOUT)?;
+            let Some(provenance) = provenance else {
+                continue;
+            };
+            let source = format!("refs/tags/{tag}");
+            let signer = format!("{}/{}", self.repository, provenance.workflow);
+            let attestation = [
+                "attestation",
+                "verify",
+                &path,
+                "--hostname",
+                "github.com",
+                "--repo",
+                &self.repository,
+                "--source-ref",
+                &source,
+                "--source-digest",
+                provenance.sha,
+                "--signer-workflow",
+                &signer,
+                "--signer-digest",
+                provenance.sha,
+                "--format",
+                "json",
+            ];
+            let verified = self.call(&attestation, TRANSFER)?;
+            let results: Value = serde_json::from_slice(&verified.stdout)
+                .map_err(|_| refused("gh returned invalid attestation JSON"))?;
+            if !provenance.signed(&self.repository, &results) {
+                return Err(refused(
+                    "verified artifact signature does not belong to the observed repository/CI \
+                     attempt",
+                ));
+            }
         }
         Ok(())
     }
+}
+
+/// The build provenance a release's files must carry: signed by the run `ci` of the
+/// workflow `workflow` at the commit `sha`, in the repository `repository_id`.
+pub struct Provenance<'p> {
+    pub sha: &'p str,
+    pub workflow: &'p str,
+    /// `{"id": …, "attempt": …}` of the tag's run that was observed.
+    pub ci: &'p Value,
+    pub repository_id: &'p Value,
+}
+
+impl Provenance<'_> {
+    /// Whether one of the certificates `gh attestation verify` returned names this run's
+    /// attempt, this repository and a push. Only the certificate counts: its extensions
+    /// come from the issuer, while the predicate is whatever the workflow wrote.
+    fn signed(&self, repository: &str, results: &Value) -> bool {
+        let invocation = format!(
+            "https://github.com/{repository}/actions/runs/{}/attempts/{}",
+            super::shown(&self.ci["id"]),
+            super::shown(&self.ci["attempt"])
+        );
+        let identifier = super::shown(self.repository_id);
+        results.as_array().into_iter().flatten().any(|result| {
+            let certificate = &result["verificationResult"]["signature"]["certificate"];
+            certificate["runInvocationURI"] == invocation.as_str()
+                && certificate["sourceRepositoryIdentifier"] == identifier.as_str()
+                && certificate["buildTrigger"] == "push"
+        })
+    }
+}
+
+/// The items under `key` of every page of a list.
+fn listed(pages: &[Value], key: &str) -> Vec<Value> {
+    pages
+        .iter()
+        .flat_map(|page| page[key].as_array().cloned().unwrap_or_default())
+        .collect()
 }
 
 /// The last `count` characters of `text`, as Python's `text[-count:]` takes them.
@@ -484,5 +632,60 @@ mod tests {
         let mut partial = record;
         partial.as_object_mut().expect("object").remove("draft");
         assert!(published(partial).is_err());
+    }
+
+    fn certificate(invocation: &str, repository: &str, trigger: &str) -> Value {
+        serde_json::json!({"verificationResult": {"signature": {"certificate": {
+            "runInvocationURI": invocation,
+            "sourceRepositoryIdentifier": repository,
+            "buildTrigger": trigger,
+        }}}})
+    }
+
+    #[test]
+    fn provenance_holds_only_for_the_observed_attempt_repository_and_push() {
+        let ci = serde_json::json!({"id": 15, "attempt": 2});
+        let repository_id = serde_json::json!(4242);
+        let provenance = Provenance {
+            sha: "abc",
+            workflow: ".github/workflows/release.yml",
+            ci: &ci,
+            repository_id: &repository_id,
+        };
+        let observed = "https://github.com/example/project/actions/runs/15/attempts/2";
+        let signed =
+            |results: Vec<Value>| provenance.signed("example/project", &Value::from(results));
+        assert!(signed(vec![certificate(observed, "4242", "push")]));
+        // One matching certificate among others is enough.
+        assert!(signed(vec![
+            certificate(
+                "https://github.com/example/project/actions/runs/15/attempts/1",
+                "4242",
+                "push"
+            ),
+            certificate(observed, "4242", "push"),
+        ]));
+        for other in [
+            certificate(
+                "https://github.com/example/project/actions/runs/15/attempts/1",
+                "4242",
+                "push",
+            ),
+            certificate(
+                "https://github.com/example/project/actions/runs/16/attempts/2",
+                "4242",
+                "push",
+            ),
+            certificate(
+                "https://github.com/example/fork/actions/runs/15/attempts/2",
+                "4242",
+                "push",
+            ),
+            certificate(observed, "4243", "push"),
+            certificate(observed, "4242", "workflow_dispatch"),
+        ] {
+            assert!(!signed(vec![other.clone()]), "{other}");
+        }
+        assert!(!signed(Vec::new()));
     }
 }

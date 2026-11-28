@@ -60,6 +60,16 @@ fn names(directory: &Path) -> Result<Vec<String>> {
 /// file, in name order, with its size and digest, and a checksum manifest among them
 /// that lists every other one.
 pub fn inventory(plan: &Value, directory: &Path) -> Result<Vec<Value>> {
+    listed(plan, directory, None)
+}
+
+/// [`inventory`] of a directory that also holds the file `manifest`, which describes
+/// the others and is not one of them, as a CI candidate's artifact holds its manifest.
+pub fn inventory_beside(plan: &Value, directory: &Path, manifest: &str) -> Result<Vec<Value>> {
+    listed(plan, directory, Some(manifest))
+}
+
+fn listed(plan: &Value, directory: &Path, manifest: Option<&str>) -> Result<Vec<Value>> {
     let directory = storage::checked(directory).map_err(Error::from)?;
     let mut assets: Vec<String> = plan["assets"]
         .as_array()
@@ -73,6 +83,8 @@ pub fn inventory(plan: &Value, directory: &Path) -> Result<Vec<Value>> {
         .unwrap_or_default();
     assets.sort();
     let mut expected = assets.clone();
+    expected.extend(manifest.map(str::to_owned));
+    expected.sort();
     expected.dedup();
     if names(&directory)? != expected {
         return Err(refused(

@@ -280,6 +280,9 @@ struct Release {
 enum ReleaseAction {
     Next,
     Prepare,
+    Bundle,
+    Promote,
+    Draft,
     Plan,
     Run,
     Resume,
@@ -503,6 +506,9 @@ fn run_release(arguments: &Release, json: bool) -> Ended {
     let action = match arguments.action {
         ReleaseAction::Next => release::Action::Next,
         ReleaseAction::Prepare => release::Action::Prepare,
+        ReleaseAction::Bundle => release::Action::Bundle,
+        ReleaseAction::Promote => release::Action::Promote,
+        ReleaseAction::Draft => release::Action::Draft,
         ReleaseAction::Plan => release::Action::Plan,
         ReleaseAction::Run => release::Action::Run,
         ReleaseAction::Resume => release::Action::Resume,

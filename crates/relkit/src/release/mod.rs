@@ -18,9 +18,11 @@
 //! Exit codes are the reference's: 2 for a refusal before a receipt is written (a usage
 //! error, an invalid or missing receipt included), 3 for work still pending.
 
+pub mod actions;
 pub mod candidate;
 pub mod checks;
 pub mod directory;
+pub mod draft;
 pub mod feedback;
 pub mod github;
 pub mod local;
@@ -243,6 +245,9 @@ pub enum Action {
     Next,
     Plan,
     Prepare,
+    Bundle,
+    Promote,
+    Draft,
     Run,
     Resume,
     Verify,
@@ -258,6 +263,9 @@ impl Action {
             Action::Next => "next",
             Action::Plan => "plan",
             Action::Prepare => "prepare",
+            Action::Bundle => "bundle",
+            Action::Promote => "promote",
+            Action::Draft => "draft",
             Action::Run => "run",
             Action::Resume => "resume",
             Action::Verify => "verify",
@@ -342,6 +350,10 @@ fn act(
         Action::Next => next(request, &repo, report),
         Action::Plan => show(request, &repo, report),
         Action::Prepare => prepare(request, &repo, report, held),
+        Action::Bundle | Action::Promote | Action::Draft => {
+            tagged(request)?;
+            actions::helper(request, &repo, report)
+        }
         Action::Run | Action::Resume | Action::Verify => {
             tagged(request)?;
             require_native_layout(request, &repo)?;
@@ -498,6 +510,22 @@ fn tagged(request: &Request) -> Result<String> {
             ));
         }
     }
+    if matches!(
+        request.action,
+        Action::Bundle | Action::Promote | Action::Draft
+    ) {
+        if request.assets.is_empty()
+            || request.publish
+            || request.ci_run != 0
+            || !request.plan_hash.is_empty()
+            || request.no_download
+        {
+            return Err(refused(
+                "CI helper requires --assets and accepts no publication flags",
+            ));
+        }
+        return Ok(tag);
+    }
     let takes_ci_run = request.action == Action::Prepare || (run && request.prepare);
     if !request.assets.is_empty() || (request.ci_run != 0 && !takes_ci_run) {
         return Err(refused(
@@ -538,11 +566,20 @@ fn prepare(
     let runner = checks::Runner::new(repo, request.json);
     let value = plan::plan(&runner, request.version, false)?;
     if saved::hosted(&value["settings"]) {
-        return Err(Error::NotCarried(
-            "release prepare with the github-actions publisher prepares from a CI candidate, \
-             which this relkit does not carry yet"
-                .into(),
-        ));
+        let github = GitHub {
+            repo,
+            repository: saved::from_plan(&value["settings"])?.release.repository,
+        };
+        return actions::prepare(
+            &runner,
+            &github,
+            &value,
+            request.ci_run,
+            request.no_download,
+            report,
+            None,
+        )
+        .map(|_| ());
     }
     if request.ci_run != 0 {
         return Err(refused("local preparation needs no --ci-run"));

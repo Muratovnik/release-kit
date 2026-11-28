@@ -22,11 +22,10 @@ use super::scratch::Scratch;
 use super::semver::Version;
 use super::state::save;
 use super::versions::truthy;
-use super::{Error, Published, Publisher, Result, publication, refused, utc_now};
+use super::{Error, Published, Publisher, Result, draft, publication, refused, utc_now};
 use crate::canonical;
 use crate::output::Report;
 use crate::storage;
-use crate::text::pystr;
 
 /// `plan` without the proof of its candidate: the plan the candidate was prepared for.
 pub fn base(plan: &Value) -> Value {
@@ -147,7 +146,7 @@ fn attempts(repo: &super::repo::Repo, tag: &str) -> Result<PathBuf> {
 }
 
 /// A new attempt id: 32 random lowercase hexadecimal digits, as `uuid4().hex` spells one.
-fn attempt_id() -> String {
+pub(super) fn attempt_id() -> String {
     let state = std::collections::hash_map::RandomState::new();
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -497,7 +496,6 @@ fn owns(release: &Published, state: &Value) -> Result<bool> {
     let prerelease = Version::parse(text(&plan["version"]))
         .map_err(refused)?
         .is_prerelease();
-    let body = text(&release.record["body"]).replace("\r\n", "\n");
     let identifier = state
         .get("release_id")
         .filter(|identifier| truthy(identifier));
@@ -508,7 +506,7 @@ fn owns(release: &Published, state: &Value) -> Result<bool> {
         && release.record.get("name") == state.get("draft_title")
         && release.record.get("target_commitish") == plan.get("sha")
         && identifier.is_none_or(|identifier| *identifier == release.id)
-        && pystr::rstrip_chars(&body, "\n") == text(&plan["notes"]))
+        && draft::body(release) == text(&plan["notes"]))
 }
 
 /// Whether the draft whose files are `known` still lacks `file`; refused when it holds a
@@ -516,18 +514,13 @@ fn owns(release: &Published, state: &Value) -> Result<bool> {
 fn lacks(known: &[Value], files: &[Value], file: &Value) -> Result<bool> {
     for item in known {
         let expected = files.iter().find(|file| file["name"] == item["name"]);
-        if expected != Some(&file_identity(item)) {
+        if expected != Some(&draft::file_identity(item)) {
             return Err(refused(
                 "draft contains unexpected or changed files; nothing was overwritten",
             ));
         }
     }
     Ok(!known.iter().any(|item| item["name"] == file["name"]))
-}
-
-/// The name, size and digest of a file, as a candidate records it.
-fn file_identity(asset: &Value) -> Value {
-    json!({"name": asset["name"], "size": asset["size"], "digest": asset["digest"]})
 }
 
 /// Upload to the draft each candidate file it lacks, refusing a changed or extra file
@@ -564,10 +557,15 @@ fn upload_and_publish(
         }
     }
     publication::reconcile(runner, store, state)?;
-    owned_draft(store, state)?;
-    let actual = publication::asset_set(&github.assets(&release.id)?, &plan["assets"])?;
-    let actual: Vec<Value> = actual.iter().map(file_identity).collect();
-    if Value::from(actual) != plan["candidate"]["files"] {
+    let complete = owned_draft(store, state)?;
+    let expected = draft::Expected {
+        tag,
+        version: text(&plan["version"]),
+        names: &plan["assets"],
+        files: &plan["candidate"]["files"],
+        notes: text(&plan["notes"]),
+    };
+    if draft::check(&complete, &github.assets(&complete.id)?, &expected)?.is_err() {
         return Err(refused(
             "complete draft differs from the prepared candidate",
         ));
