@@ -23,10 +23,6 @@ push = true
 - First useful release.
 """
 "relkit.toml" = """
-[exposure]
-check_secrets = false
-check_links = false
-
 [changelog]
 profile = "conventional-changelog"
 first_version = "1.0.0"
@@ -51,12 +47,24 @@ repository_id = 4242
 [[steps]]
 args = ["release", "plan", "v1.0.0", "--json"]
 
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
 [steps.expect]
 exit = 0
 json = """{"data": {"plan": {"assets": []}}}"""
 
 [[steps]]
 args = ["release", "plan", "v1.0.0"]
+
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
 
 [steps.expect]
 exit = 0

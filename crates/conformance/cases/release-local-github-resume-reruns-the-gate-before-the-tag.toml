@@ -24,10 +24,6 @@ push = true
 - First useful release.
 """
 "relkit.toml" = """
-[exposure]
-check_secrets = false
-check_links = false
-
 [changelog]
 profile = "conventional-changelog"
 first_version = "1.0.0"
@@ -57,6 +53,12 @@ repository_id = 4242
 [[steps]]
 args = ["release", "run", "v1.0.0", "--publish", "--prepare"]
 
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
 [steps.expect]
 exit = 1
 files_absent = [".git/refs/tags/v1.0.0"]
@@ -73,6 +75,12 @@ exit = 0
 
 [[steps]]
 args = ["release", "resume", "v1.0.0", "--publish"]
+
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
 
 [steps.expect]
 exit = 0
