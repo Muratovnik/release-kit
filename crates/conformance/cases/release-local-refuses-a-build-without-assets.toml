@@ -20,10 +20,6 @@ push = false
 - First useful release.
 """
 "relkit.toml" = """
-[exposure]
-check_secrets = false
-check_links = false
-
 [changelog]
 profile = "conventional-changelog"
 first_version = "1.0.0"

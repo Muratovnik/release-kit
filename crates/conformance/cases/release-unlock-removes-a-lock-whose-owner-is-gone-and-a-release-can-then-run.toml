@@ -17,10 +17,6 @@ message = "feat: prepare example release"
 - First useful release.
 """
 "relkit.toml" = """
-[exposure]
-check_secrets = false
-check_links = false
-
 [changelog]
 profile = "conventional-changelog"
 first_version = "1.0.0"
@@ -39,6 +35,12 @@ text = '{"pid": ${dead_pid}, "tag": "v1.0.0", "root": "${root_json}", "host": "$
 
 [[steps]]
 args = ["release", "prepare", "v1.0.0"]
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
 [steps.expect]
 exit = 2
 stderr = ["another release owns ${root}/.git/relkit/release.lock", "relkit release unlock --root ${root}"]
@@ -68,6 +70,12 @@ files_absent = [".git/relkit/release.lock"]
 
 [[steps]]
 args = ["release", "prepare", "v1.0.0", "--json"]
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
 [steps.expect]
 exit = 0
 json = """

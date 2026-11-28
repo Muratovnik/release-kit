@@ -21,10 +21,6 @@ push = false
 - First useful release.
 """
 "relkit.toml" = """
-[exposure]
-check_secrets = false
-check_links = false
-
 [changelog]
 profile = "conventional-changelog"
 first_version = "1.0.0"
@@ -44,6 +40,12 @@ smoke_platforms = ["win32", "linux", "darwin"]
 [[steps]]
 args = ["release", "prepare", "v1.0.0"]
 
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
 [steps.expect]
 exit = 2
 stderr = ["preparation failed; retry the same version", "build failed"]
@@ -54,10 +56,6 @@ files_absent = [".git/refs/tags/v1.0.0"]
 [[steps]]
 program = "relkit-case-command"
 args = ["write", "relkit.toml", """
-[exposure]
-check_secrets = false
-check_links = false
-
 [changelog]
 profile = "conventional-changelog"
 first_version = "1.0.0"
@@ -86,6 +84,12 @@ exit = 0
 
 [[steps]]
 args = ["release", "prepare", "v1.0.0", "--json"]
+
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
 
 [steps.expect]
 exit = 0

@@ -21,10 +21,6 @@ push = false
 - First useful release.
 """
 "relkit.toml" = """
-[exposure]
-check_secrets = false
-check_links = false
-
 [changelog]
 profile = "conventional-changelog"
 first_version = "1.0.0"
@@ -52,7 +48,7 @@ message = "docs: record the release"
 
 ### Features
 
-- Prepared [83f3322](https://gitlab.example/team/project/-/commit/83f3322ab455d59b4f0cfc44b975fac5ad9aa626).
+- Prepared [c90cef6](https://gitlab.example/team/project/-/commit/c90cef6d1edf079bf55b0f674844fd75ffcce541).
 """
 
 [[steps]]
