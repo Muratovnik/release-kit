@@ -8,7 +8,8 @@
 //!
 //! The suite has no archive dependency, and it needs none: the members are stored, not
 //! compressed (deflate's stored blocks inside the gzip, method 0 in the ZIP), which
-//! every reader accepts and which keeps the packer a few dozen lines.
+//! every reader accepts and which keeps the packer a few dozen lines. The reference's
+//! zipapp is deflated with the fixed codes, each byte a literal.
 
 use std::path::Path;
 
@@ -229,23 +230,42 @@ fn tar_header(name: &str, mode: u32, size: u64, kind: u8) -> Result<[u8; 512], S
     Ok(header)
 }
 
+/// A ZIP archive of deflated files (name, bytes, Unix mode), each under its own name, as
+/// the Python reference's zipapp is built: no member's text can be read in the archive's
+/// bytes, so an audit of a tree that tracks it judges it as it judges the real one.
+pub fn deflated_zip(files: &[(&str, &[u8], u32)]) -> Result<Vec<u8>, String> {
+    zip_of(files, true)
+}
+
 /// A ZIP archive of stored files (name, bytes, Unix mode) at its root.
 fn zip(files: &[(&str, &[u8], u32)]) -> Result<Vec<u8>, String> {
+    zip_of(files, false)
+}
+
+/// A ZIP archive of `files`, each stored or, with `deflate`, deflated.
+fn zip_of(files: &[(&str, &[u8], u32)], deflate: bool) -> Result<Vec<u8>, String> {
     let too_large = || "a member is too large for a ZIP without ZIP64".to_owned();
     let mut out = Vec::new();
     let mut central = Vec::new();
     for (name, bytes, mode) in files {
         let offset = u32::try_from(out.len()).map_err(|_| too_large())?;
         let size = u32::try_from(bytes.len()).map_err(|_| too_large())?;
+        let data = if deflate {
+            fixed_deflate(bytes)
+        } else {
+            bytes.to_vec()
+        };
+        let packed = u32::try_from(data.len()).map_err(|_| too_large())?;
         let crc = crc32(bytes);
         let name_length = name.len() as u16;
-        // Version 1.0, no flags, stored, 1980-01-01 00:00.
+        // Version 1.0 and stored, or version 2.0 and deflated; no flags, 1980-01-01 00:00.
+        let (version, method) = if deflate { (20u16, 8u16) } else { (10, 0) };
         let common = |record: &mut Vec<u8>| {
-            for value in [10u16, 0, 0, 0, 0x21] {
+            for value in [version, 0, method, 0, 0x21] {
                 record.extend_from_slice(&value.to_le_bytes());
             }
             record.extend_from_slice(&crc.to_le_bytes());
-            record.extend_from_slice(&size.to_le_bytes());
+            record.extend_from_slice(&packed.to_le_bytes());
             record.extend_from_slice(&size.to_le_bytes());
             record.extend_from_slice(&name_length.to_le_bytes());
             record.extend_from_slice(&0u16.to_le_bytes());
@@ -253,7 +273,7 @@ fn zip(files: &[(&str, &[u8], u32)]) -> Result<Vec<u8>, String> {
         out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
         common(&mut out);
         out.extend_from_slice(name.as_bytes());
-        out.extend_from_slice(bytes);
+        out.extend_from_slice(&data);
 
         central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
         // Made by Unix, so the mode in the external attributes is read.
@@ -280,9 +300,53 @@ fn zip(files: &[(&str, &[u8], u32)]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// `bytes` as one final raw deflate block with the fixed Huffman codes, each byte a
+/// literal: no back-references, so the packer stays short, and every byte's code is cut
+/// across the bit stream.
+fn fixed_deflate(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len() + bytes.len() / 8 + 3);
+    let mut held = 0u32;
+    let mut count = 0u32;
+    // Bits go in from the least significant; a Huffman code goes in from its first bit.
+    let mut put = |value: u32, length: u32, out: &mut Vec<u8>| {
+        held |= value << count;
+        count += length;
+        while count >= 8 {
+            out.push(held as u8);
+            held >>= 8;
+            count -= 8;
+        }
+    };
+    let code = |value: u32, length: u32| value.reverse_bits() >> (32 - length);
+    // The last block, with the fixed codes.
+    put(1, 1, &mut out);
+    put(1, 2, &mut out);
+    for byte in bytes {
+        let literal = u32::from(*byte);
+        if literal < 144 {
+            put(code(0x30 + literal, 8), 8, &mut out);
+        } else {
+            put(code(0x190 + literal - 144, 9), 9, &mut out);
+        }
+    }
+    // The end of the block, code 256: seven zero bits, then the last byte's padding.
+    put(0, 7, &mut out);
+    put(0, 7, &mut out);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fixed_deflate_writes_each_byte_as_its_literal_code() {
+        // What zlib writes for these inputs at its fixed-code level.
+        assert_eq!(fixed_deflate(b""), [0x03, 0x00]);
+        assert_eq!(fixed_deflate(b"a"), [0x4b, 0x04, 0x00]);
+        // A byte from 144 takes the nine-bit codes: 0xff is 111111111.
+        assert_eq!(fixed_deflate(&[0xff]), [0xfb, 0x0f, 0x00]);
+    }
 
     #[test]
     fn crc32_is_the_ieee_checksum() {

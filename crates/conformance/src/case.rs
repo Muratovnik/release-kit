@@ -140,6 +140,12 @@ pub struct Fixture {
     /// `mirror`.
     #[serde(default)]
     pub pin_layout: bool,
+    /// Give the tree the Python reference's zipapp, built from this source tree (see
+    /// [`crate::zipapp`]), as `.github/relkit.pyz` before the first commit, which then
+    /// carries it: a tree on the zipapp layout whose guard the reference's own zipapp
+    /// checks.
+    #[serde(default)]
+    pub zipapp: bool,
 }
 
 /// One file of [`Fixture::git_dir`]: exactly one of `text`, `guard`, `hex` and `copy`.
@@ -311,6 +317,9 @@ pub enum Program {
     /// commands, such as a prepared candidate.
     #[serde(rename = "relkit-case-command")]
     CaseCommand,
+    /// The first of `python`, `python3` and `py` on the case's `PATH` that runs, found
+    /// as the reference's hooks find it: for a step that runs a zipapp itself.
+    Python,
 }
 
 #[derive(Debug, Deserialize)]

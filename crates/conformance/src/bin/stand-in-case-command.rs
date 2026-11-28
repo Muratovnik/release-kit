@@ -4,6 +4,9 @@
 //!
 //! - `write PATH TEXT`: write TEXT to PATH, creating its directories;
 //! - `copy FROM TO`: copy a file, creating the directories of TO;
+//! - `executable PATH`: give a file mode 0755 where files have a mode, as `chmod 755`;
+//! - `remove PATH`: remove a file, or a directory with everything in it, as `rm -r`,
+//!   without following a link inside it;
 //! - `fail CODE LINE...`: print each LINE on standard error and exit with CODE;
 //! - `fail-if PATH CODE LINE...`: as `fail` while PATH exists, else exit 0, so a later
 //!   step of a case can make a command that passed fail;
@@ -34,6 +37,8 @@ fn main() -> ExitCode {
         ["copy", from, to] => std::fs::read(from)
             .map_err(|error| format!("cannot read {from}: {error}"))
             .and_then(|bytes| write(Path::new(to), &bytes)),
+        ["executable", path] => executable(Path::new(path)),
+        ["remove", path] => remove(Path::new(path)),
         ["fail", code, lines @ ..] => return fail(code, lines),
         ["fail-if", path, code, lines @ ..] => {
             if !Path::new(path).exists() {
@@ -62,8 +67,8 @@ fn main() -> ExitCode {
         _ => {
             return refuse(
                 NAME,
-                "not a modelled command: write, copy, fail, fail-if, sleep, expect-file or \
-                 print-env",
+                "not a modelled command: write, copy, executable, remove, fail, fail-if, sleep, \
+                 expect-file or print-env",
             );
         }
     };
@@ -96,6 +101,32 @@ fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
             .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
     }
     std::fs::write(path, bytes).map_err(|error| format!("cannot write {}: {error}", path.display()))
+}
+
+fn executable(path: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+            .map_err(|error| format!("cannot make {} executable: {error}", path.display()))
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::metadata(path)
+            .map(|_| ())
+            .map_err(|error| format!("{} is not there: {error}", path.display()))
+    }
+}
+
+fn remove(path: &Path) -> Result<(), String> {
+    let metadata = std::fs::symlink_metadata(path)
+        .map_err(|error| format!("cannot remove {}: {error}", path.display()))?;
+    let removed = if metadata.is_dir() {
+        std::fs::remove_dir_all(path)
+    } else {
+        std::fs::remove_file(path)
+    };
+    removed.map_err(|error| format!("cannot remove {}: {error}", path.display()))
 }
 
 fn expect(path: &Path, text: Option<&str>) -> Result<(), String> {

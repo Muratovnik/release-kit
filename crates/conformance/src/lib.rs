@@ -53,7 +53,8 @@
 //! every step runs with that `PATH`, the stand-ins still first on it. What runs
 //! (`program`) and what it must leave (`index`, `staged`, `modes`) belong to each step.
 //! Besides relkit and `git`, a step may run the case's `gh` or `relkit-case-command`
-//! stand-in, as someone else changing GitHub or a file between two commands.
+//! stand-in, as someone else changing GitHub or a file between two commands, or the
+//! Python on its `PATH`, for a zipapp the tree carries (`fixture.zipapp`).
 //!
 //! What an implementation is known not to meet is listed in a ledger; see [`ledger`].
 
@@ -75,6 +76,7 @@ pub mod receipts;
 pub mod sha256;
 pub mod stand_in;
 pub mod wrapper_suite;
+pub mod zipapp;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -465,6 +467,7 @@ impl World<'_> {
                 "relkit-case-command{}",
                 std::env::consts::EXE_SUFFIX
             )),
+            Program::Python => isolation::python(&environment)?,
         };
         let journal = github::Paths::new(&scratch.base);
         let before = github::journal(&journal)?.len();

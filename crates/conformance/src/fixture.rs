@@ -240,6 +240,9 @@ impl Scratch {
             let served = served.ok_or("pin_layout names the mirror's archive: it needs mirror")?;
             pin_layout::write(&self.root, &served.packed)?;
         }
+        if fixture.zipapp {
+            crate::zipapp::write(&self.root)?;
+        }
         for commit in &fixture.commits {
             match (&commit.branch, &commit.start) {
                 (Some(name), start) => self.switch(name, start.as_deref())?,

@@ -210,6 +210,31 @@ pub fn assert_without_python(environment: &[(OsString, OsString)]) -> Result<(),
     Ok(())
 }
 
+/// The Python a hook of the reference would run with `environment`: the first of
+/// [`PYTHON_NAMES`] on its `PATH` that runs `-c ""`, so a Store alias that only opens the
+/// Store is passed over.
+pub fn python(environment: &[(OsString, OsString)]) -> Result<PathBuf, String> {
+    let path = environment
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("PATH"))
+        .map(|(_, value)| value.clone())
+        .unwrap_or_default();
+    let directory = std::env::temp_dir();
+    PYTHON_NAMES
+        .iter()
+        .filter_map(|name| find(name, &path))
+        .find(|candidate| {
+            process::run(candidate, &["-c", ""], &directory, environment, None)
+                .is_ok_and(|output| output.code == 0)
+        })
+        .ok_or_else(|| {
+            format!(
+                "no working {} on the case's PATH, which a step that runs Python needs",
+                PYTHON_NAMES.join(", ")
+            )
+        })
+}
+
 /// `environment` with its `PATH` replaced by `path`.
 pub fn with_path(environment: &mut Vec<(OsString, OsString)>, path: OsString) {
     environment.retain(|(name, _)| !name.eq_ignore_ascii_case("PATH"));
