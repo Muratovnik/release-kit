@@ -181,7 +181,8 @@ whatever the worktree holds. The harness stages changes without committing them 
 ## Commit scope (`audit --commit`)
 
 The commit audit judges what the next commit adds against the owner policy alone. It
-reads no `relkit.toml` and runs no engine, so its cases set no engine stand-in. The
+reads no `relkit.toml`, except under `--owner` to name the inputs the native guard pins,
+and runs no engine, so its cases set no engine stand-in. The
 harness stages changes with `[fixture.staged]` and writes a message file with
 `[fixture.outside]`.
 
@@ -215,6 +216,7 @@ harness stages changes with `[fixture.staged]` and writes a message file with
 | `--commit --require-overlay` refused with exit 2 | withdrawn | — (`--require-overlay` is withdrawn) |
 | `--commit --sandbox` refused with exit 2 | port | `commit-refuses-sandbox` |
 | `--message` without `--commit` refused with exit 2 | port | `commit-message-needs-the-commit-scope` |
+| `--owner` under the native guard: a staged change to a guarded input, a rename by either name, warns `guarded_input_changed` with its path and keeps the verdict and exit; an unguarded change, a change the record accepts and a repository without the record do not warn ([dx-guard-4](DIFFERENCES.md#dx-guard-4)) | port | `commit-owner-change-to-a-guarded-input-warns-by-name`, `commit-owner-rename-out-of-a-guarded-input-warns-and-fails-on-its-finding`, `commit-owner-change-to-an-unguarded-file-does-not-warn`, `commit-owner-change-the-guard-already-accepts-does-not-warn`, `commit-owner-without-a-guard-record-does-not-warn`; the path comparison by the Rust unit tests in `crates/relkit/src/exposure/commit/tests.rs` |
 | private paths mounted by the `install.conf.yaml` overlay manifest | withdrawn | — (the overlay manifest is withdrawn) |
 | the commit-msg hook `protect install` writes; `commit -a`, a pathspec, an amend, a merge and a linked worktree judged through it | later slice (`protect`) | — |
 

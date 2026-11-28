@@ -1,0 +1,68 @@
+description = """
+Under the native hooks with no record guard.toml beside them, a commit that changes
+relkit.toml gets no guarded_input_changed warning: without a record there is nothing
+reviewed to compare with, and the pre-push guard reports the missing record. The
+commit passes with exit 0, as it would without the guard."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+".github/relkit.pin" = """
+format 1
+version 0.0.0-conformance
+url https://example.invalid/release-kit/releases/download/v0.0.0-conformance
+"""
+".github/relkit" = """
+#!/bin/sh
+# A stand-in for the sh wrapper: hashed as a guarded input, never run.
+"""
+".github/relkit.ps1" = """
+# A stand-in for the PowerShell wrapper: hashed as a guarded input, never run.
+"""
+
+[fixture.staged.files]
+"relkit.toml" = """
+# Reviewed again before the release.
+[exposure]
+"""
+
+[fixture.git_dir."hooks/pre-push"]
+guard = "native-pre-push"
+executable = true
+
+[fixture.git_dir."hooks/commit-msg"]
+guard = "native-commit-msg"
+executable = true
+
+[fixture.git_dir."hooks/relkit-guard/relkit"]
+copy = ".github/relkit"
+executable = true
+
+[fixture.git_dir."hooks/relkit-guard/relkit.pin"]
+copy = ".github/relkit.pin"
+
+[run]
+args = ["audit", "--commit", "--owner", "--json"]
+
+[run.env]
+RELKIT_DELEGATE = "0"
+RELKIT_PRIVATE_ROOT = "${private}"
+
+[expect]
+exit = 0
+stderr_absent = ["guard pins"]
+json = """
+{
+  "status": "ok",
+  "data": {"scope": "commit", "changed_paths": 1, "owner_policy": true},
+  "errors": [],
+  "warnings": []
+}
+"""
