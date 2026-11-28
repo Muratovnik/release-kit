@@ -71,7 +71,7 @@ tests. [COVERAGE.md](COVERAGE.md) maps the same surfaces to cases.
 | `test_verified_signature_from_other_ci_attempt_is_rejected` | case | `release-run-on-actions-refuses-provenance-of-another-attempt` |
 | `test_native_signature_policy_pins_full_ref_sha_and_workflow` | case | `release-run-on-actions-waits-for-the-tag-workflow-and-verifies-its-release` (`stand-in-gh` verifies provenance only for the tag ref, the commit and the workflow of the tag's run) |
 | `test_release_membership_is_verified_without_provenance_when_not_declared` | case | `release-run-on-actions-without-declared-provenance-verifies-only-the-release` |
-| `test_remote_url_cannot_redirect_publication` | case (blocked: reference defect) | `release-plan-refuses-a-remote-of-another-repository`, `release-plan-refuses-a-remote-on-another-host`; a URL with a credential is refused, but the refusal prints the URL with the credential |
+| `test_remote_url_cannot_redirect_publication` | case | `release-plan-refuses-a-remote-of-another-repository`, `release-plan-refuses-a-remote-on-another-host`, `release-plan-refuses-a-remote-url-without-printing-its-credential` |
 | `test_unknown_release_settings_fail_existing_config_loader` | case | `release-plan-refuses-an-unknown-release-setting` |
 | `test_path_and_filename_aliases_are_rejected` | unit | `config::release`: path and asset file name aliases |
 | `test_own_release_needs_no_hosted_runner_or_paid_provenance` | unit | the repository's own `relkit.toml`, read by a test of `crates/relkit` (not a behaviour of relkit) |

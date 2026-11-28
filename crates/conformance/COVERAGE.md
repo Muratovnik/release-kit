@@ -407,7 +407,7 @@ these cases replace are in [PYTHON-TESTS.md](PYTHON-TESTS.md).
 | `github-actions`: a draft the tag's workflow leaves is reported as pending | port, until the Rust port publishes a checked draft | `release-run-on-actions-leaves-a-draft-of-the-tag-workflow-pending` |
 | `resume` of a verified release verifies again without pushing; a second `run` is refused | port | `release-run-on-actions-waits-for-the-tag-workflow-and-verifies-its-release` |
 | `release abandon`: only once the remote tag is gone, never while a release or draft exists or after publication, with a reason kept in the receipt; a later run archives the abandoned receipt | port | `release-abandon-frees-the-version-once-the-remote-tag-is-gone`, `release-abandon-refuses-a-published-release-and-reasons-elsewhere`, `release-abandon-refuses-while-a-draft-exists-without-its-tag` |
-| a refused remote URL that carries a credential | not black-box yet | the reference prints the URL with its credential in the refusal; a case follows the fix |
+| a refused remote URL that carries a credential: the refusal masks its user information | port | `release-plan-refuses-a-remote-url-without-printing-its-credential` |
 | `--accept-ci-attempt` | withdrawn | — |
 | a new `github-actions` plan without `release.candidate_jobs` | withdrawn | — |
 

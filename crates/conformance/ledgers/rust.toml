@@ -30,6 +30,7 @@
 "release-plan-refuses-a-published-tag-that-differs-locally" = "the release coordinator's plan action (release plan)"
 "release-plan-refuses-a-remote-of-another-repository" = "the release coordinator's plan action (release plan)"
 "release-plan-refuses-a-remote-on-another-host" = "the release coordinator's plan action (release plan)"
+"release-plan-refuses-a-remote-url-without-printing-its-credential" = "the release coordinator's plan action (release plan)"
 "release-plan-refuses-an-unknown-release-setting" = "the release coordinator's plan action (release plan)"
 "release-plan-refuses-two-drafts-of-the-planned-tag" = "the release coordinator's plan action (release plan)"
 "release-plan-with-the-required-guard-installed-plans" = "the release coordinator's plan action (release plan)"

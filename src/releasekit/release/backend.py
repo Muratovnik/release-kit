@@ -511,6 +511,11 @@ def clean(runner: Runner, sha: str | None = None) -> None:
         )
 
 
+def _without_credentials(url: str) -> str:
+    """The URL with its user information, which can carry a token, replaced by `***`."""
+    return re.sub(r"^((?:[A-Za-z][A-Za-z0-9+.-]*://)?)[^/]*@", r"\1***@", url, count=1)
+
+
 def remote_identity(runner: Runner, remote: str, expected: str) -> None:
     for option in ([], ["--push"]):
         urls = runner.git("remote", "get-url", *option, "--all", remote).splitlines()
@@ -525,7 +530,8 @@ def remote_identity(runner: Runner, remote: str, expected: str) -> None:
         )
         if not match or match[1].casefold() != expected.casefold():
             raise ReleaseError(
-                f"{remote} {kind} URL {urls[0]} does not match release.repository {expected} on "
+                f"{remote} {kind} URL {_without_credentials(urls[0])} does not match "
+                f"release.repository {expected} on "
                 f"github.com; fix it with `git remote set-url{' --push' if option else ''} "
                 f"{remote} https://github.com/{expected}.git`"
             )
