@@ -1,9 +1,11 @@
-//! Unit tests of the native guard. The expected hook bytes are the literal files of
-//! `crates/conformance/guards/`, written from the design of the native guard, not from
-//! the constants here.
+//! Unit tests of the native guard and of which guard judges a tree. The expected hook
+//! bytes are the literal files of `crates/conformance/guards/`: the native ones written
+//! from the design of the native guard, not from the constants here, and the zipapp
+//! ones as the Python reference writes them.
 
 use std::path::PathBuf;
 
+use super::super::{Checked, MARKER, hook_content, repository_path};
 use super::*;
 use crate::config;
 use crate::git;
@@ -11,11 +13,13 @@ use crate::process::Cancel;
 
 const LITERAL_PRE_PUSH: &str = include_str!("../../../../conformance/guards/native-pre-push");
 const LITERAL_COMMIT_MSG: &str = include_str!("../../../../conformance/guards/native-commit-msg");
+const ZIPAPP_COMMIT_MSG: &str = include_str!("../../../../conformance/guards/commit-msg");
 const SH_WRAPPER: &str = include_str!("../../wrappers/relkit.sh");
 
 const PIN_TEXT: &str = "format 1\nversion 1.0.0\nurl https://example.invalid/download\n\
                         asset x86_64-unknown-linux-gnu relkit-x86_64-unknown-linux-gnu.tar.gz \
                         10 0000000000000000000000000000000000000000000000000000000000000000\n";
+const ZIPAPP: &[u8] = b"PK\x05\x06\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
 
 struct Repository {
     _directory: tempfile::TempDir,
@@ -39,8 +43,8 @@ impl Repository {
         };
         repository.write("relkit.toml", b"[exposure]\n");
         repository.write(pin::PIN_PATH, PIN_TEXT.as_bytes());
-        repository.write(SH_WRAPPER_PATH, SH_WRAPPER.as_bytes());
-        repository.write(PS1_WRAPPER_PATH, b"# the PowerShell wrapper\n");
+        repository.write(record::SH_WRAPPER_PATH, SH_WRAPPER.as_bytes());
+        repository.write(record::PS1_WRAPPER_PATH, b"# the PowerShell wrapper\n");
         repository.hook("pre-push", PRE_PUSH);
         repository.hook("commit-msg", COMMIT_MSG);
         let guard = repository.guard();
@@ -48,6 +52,21 @@ impl Repository {
         std::fs::write(guard.join(WRAPPER), SH_WRAPPER).expect("wrapper copy");
         std::fs::write(guard.join(PIN), PIN_TEXT).expect("pin copy");
         repository.record(&repository.accepting_the_tree());
+        repository
+    }
+
+    /// The same repository, its tree moved back to the zipapp layout: the branch from
+    /// before the move, with the zipapp and without the pin and the wrappers.
+    fn on_the_zipapp_layout() -> Repository {
+        let repository = Repository::new();
+        for relative in [
+            pin::PIN_PATH,
+            record::SH_WRAPPER_PATH,
+            record::PS1_WRAPPER_PATH,
+        ] {
+            std::fs::remove_file(repository_path(&repository.root, relative)).expect("remove");
+        }
+        repository.write(pin::ZIPAPP_PATH, ZIPAPP);
         repository
     }
 
@@ -62,7 +81,7 @@ impl Repository {
     }
 
     fn hook(&self, name: &str, text: &str) {
-        let path = self.root.join(".git").join("hooks").join(name);
+        let path = self.hooks().join(name);
         std::fs::create_dir_all(path.parent().expect("hooks")).expect("hooks");
         std::fs::write(&path, text).expect("hook");
         #[cfg(unix)]
@@ -72,8 +91,12 @@ impl Repository {
         }
     }
 
+    fn hooks(&self) -> PathBuf {
+        self.root.join(".git").join("hooks")
+    }
+
     fn guard(&self) -> PathBuf {
-        self.root.join(".git").join("hooks").join(DIRECTORY)
+        self.hooks().join(DIRECTORY)
     }
 
     /// The `[accepted]` lines of a record that accepts exactly the tree's inputs now.
@@ -82,18 +105,23 @@ impl Repository {
             format!("\"relkit.toml\" = [\"{}\"]", self.digest("relkit.toml")),
             "\".betterleaks.toml\" = [\"absent\"]".to_owned(),
         ];
-        for relative in [pin::PIN_PATH, SH_WRAPPER_PATH, PS1_WRAPPER_PATH] {
+        for relative in [
+            pin::PIN_PATH,
+            record::SH_WRAPPER_PATH,
+            record::PS1_WRAPPER_PATH,
+        ] {
             lines.push(format!("\"{relative}\" = [\"{}\"]", self.digest(relative)));
         }
         lines.join("\n")
     }
 
-    /// Write `guard.toml` with the copies' digests and these `[accepted]` lines.
-    fn record(&self, accepted: &str) {
+    /// Write `guard.toml` with the copies' digests and these section lines, the
+    /// `[accepted]` ones first.
+    fn record(&self, sections: &str) {
         let guard = self.guard();
         let digest = |name: &str| hex_digest(&std::fs::read(guard.join(name)).expect("copy"));
         let text = format!(
-            "format = 1\ntemplate = 1\nwrapper = \"{}\"\npin = \"{}\"\n\n[accepted]\n{accepted}\n",
+            "format = 1\ntemplate = 1\nwrapper = \"{}\"\npin = \"{}\"\n\n[accepted]\n{sections}\n",
             digest(WRAPPER),
             digest(PIN)
         );
@@ -108,7 +136,7 @@ impl Repository {
         super::super::problem(&self.root, Ok(&self.config()))
     }
 
-    fn check(&self) -> super::super::Checked {
+    fn check(&self) -> Checked {
         super::super::check(&self.root, Ok(&self.config()), true, false)
     }
 }
@@ -125,7 +153,7 @@ fn the_hooks_are_the_literal_bodies_and_keep_the_marker_lines() {
     assert_eq!(COMMIT_MSG, LITERAL_COMMIT_MSG);
     // The Python implementation replaces a hook carrying these lines and refuses one
     // without them, so it can still reinstall over the native guard.
-    assert_eq!(PRE_PUSH.lines().nth(1), Some(super::super::MARKER));
+    assert_eq!(PRE_PUSH.lines().nth(1), Some(MARKER));
     assert_eq!(COMMIT_MSG.lines().nth(1), Some(COMMIT_MARKER));
     for (name, text) in [
         ("pre-push", PRE_PUSH),
@@ -145,18 +173,163 @@ fn an_intact_native_guard_passes_both_checks() {
 }
 
 #[test]
-fn only_a_tree_with_the_pin_is_judged_by_the_native_guard() {
+fn the_zipapp_guard_on_a_tree_on_the_pin_layout_names_the_native_install() {
     let repository = Repository::new();
-    assert_eq!(applies(&repository.root), Ok(true));
-    std::fs::remove_file(repository.root.join(".github/relkit.pin")).expect("remove");
-    assert_eq!(applies(&repository.root), Ok(false));
-    repository.write(".github/relkit.pyz", b"projection");
-    assert_eq!(applies(&repository.root), Ok(false));
-    // Without a pin the zipapp guard judges, and the native hooks are no template of it.
-    let problem = repository
-        .problem()
-        .expect("the zipapp guard refuses the native hook");
-    assert!(problem.contains("is not an intact supported release-kit guard template"));
+    // The zipapp guard as a clone kept it, its pins those of a tree before the move.
+    let pins = [
+        ("relkit.toml", repository.digest("relkit.toml")),
+        (pin::ZIPAPP_PATH, hex_digest(ZIPAPP)),
+        (".betterleaks.toml", String::new()),
+    ]
+    .map(|(path, digest)| (path.to_owned(), digest))
+    .to_vec();
+    repository.hook("pre-push", &hook_content(&pins));
+    repository.hook("commit-msg", ZIPAPP_COMMIT_MSG);
+    let pre_push = repository.hooks().join("pre-push");
+    let commit_msg = repository.hooks().join("commit-msg");
+    let checked = repository.check();
+    assert_eq!(
+        checked.failure.as_deref(),
+        Some(
+            format!(
+                "owner pre-push guard has drifted: {}; the hook is the zipapp guard, which runs \
+                 .github/relkit.pyz, and this tree is on the pin layout; review it, then run \
+                 `.github/relkit protect install`",
+                pre_push.display()
+            )
+            .as_str()
+        )
+    );
+    assert_eq!(
+        checked.commit_warning.as_deref(),
+        Some(
+            format!(
+                "owner commit guard has drifted: {}; the hook is the zipapp guard, and this tree \
+                 is on the pin layout; run `.github/relkit protect install`",
+                commit_msg.display()
+            )
+            .as_str()
+        )
+    );
+    // Any other hook with the marker line is drift that names no layout.
+    repository.hook("pre-push", &format!("#!/bin/sh\n{MARKER}\nexit 0\n"));
+    let problem = repository.problem().expect("drifted");
+    assert!(
+        problem.contains("is not the native release-kit guard"),
+        "{problem}"
+    );
+}
+
+#[test]
+fn a_native_hook_on_a_tree_on_neither_layout_refuses_it_clearly() {
+    let repository = Repository::new();
+    std::fs::remove_file(repository_path(&repository.root, pin::PIN_PATH)).expect("remove");
+    assert_eq!(
+        repository.problem(),
+        Some(format!(
+            "owner pre-push guard cannot judge this tree: {} has neither .github/relkit.pin \
+             nor .github/relkit.pyz, so it is not set up for release-kit; check out a branch \
+             that has the pin",
+            repository.root.display()
+        ))
+    );
+    // Without the native hook the zipapp guard judges, as the reference does: the
+    // zipapp it guards is not there.
+    repository.hook("pre-push", "#!/bin/sh\nexit 0\n");
+    let problem = repository.problem().expect("the zipapp guard refuses");
+    assert!(
+        problem.starts_with(
+            "owner pre-push guard cannot be verified: guarded publication input is \
+             unavailable: "
+        ),
+        "{problem}"
+    );
+}
+
+#[test]
+fn a_tree_on_the_zipapp_layout_under_the_native_hooks_is_judged_by_legacy() {
+    let repository = Repository::on_the_zipapp_layout();
+    // The record accepts relkit.toml and the absent secret policy but has no [legacy]
+    // set for the zipapp yet.
+    let problem = repository.problem().expect("no legacy set");
+    assert!(
+        problem.contains(&format!(
+            "\n  .github/relkit.pyz: current {}; the record has no set for it in [legacy]\n",
+            hex_digest(ZIPAPP)
+        )),
+        "{problem}"
+    );
+    // The pin and the wrappers are not inputs of this tree.
+    assert_eq!(problem.matches(": current ").count(), 1, "{problem}");
+    assert!(!problem.contains("missing from the tree"), "{problem}");
+    let accepted = format!(
+        "\"relkit.toml\" = [\"{}\"]\n\".betterleaks.toml\" = [\"absent\"]\n",
+        repository.digest("relkit.toml")
+    );
+    let legacy = format!(
+        "[legacy]\n\".github/relkit.pyz\" = [\"{}\"]",
+        hex_digest(ZIPAPP)
+    );
+    repository.record(&format!("{accepted}\n{legacy}"));
+    let checked = repository.check();
+    assert_eq!((checked.failure, checked.commit_warning), (None, None));
+    // A zipapp digest only [accepted] holds is not reviewed for this layout.
+    repository.record(&format!(
+        "{accepted}\".github/relkit.pyz\" = [\"{}\"]\n",
+        hex_digest(ZIPAPP)
+    ));
+    assert!(
+        repository
+            .problem()
+            .expect("accepted is not legacy")
+            .contains("the record has no set for it in [legacy]")
+    );
+    // A changed zipapp or policy is named by the native guard.
+    repository.record(&format!("{accepted}\n{legacy}"));
+    repository.write(pin::ZIPAPP_PATH, b"another projection");
+    repository.write("relkit.toml", b"[exposure]\nexclude = []\n");
+    let problem = repository.problem().expect("changed inputs");
+    assert!(problem.starts_with("owner pre-push guard has drifted: "));
+    for relative in ["relkit.toml", ".github/relkit.pyz"] {
+        assert!(
+            problem.contains(&format!(
+                "\n  {relative}: current {} is not among the 1 reviewed",
+                repository.digest(relative)
+            )),
+            "{relative}: {problem}"
+        );
+    }
+}
+
+#[test]
+fn each_hook_is_judged_by_what_it_is_on_a_tree_on_the_zipapp_layout() {
+    let repository = Repository::on_the_zipapp_layout();
+    repository.record(&format!(
+        "\"relkit.toml\" = [\"{}\"]\n\".betterleaks.toml\" = [\"absent\"]\n\n[legacy]\n\
+         \".github/relkit.pyz\" = [\"{}\"]",
+        repository.digest("relkit.toml"),
+        hex_digest(ZIPAPP)
+    ));
+    // The zipapp commit guard beside the native pre-push hook is judged as the zipapp
+    // commit guard: intact with its copy.
+    repository.hook("commit-msg", ZIPAPP_COMMIT_MSG);
+    std::fs::write(
+        repository.hooks().join(super::super::COMMIT_COPY),
+        b"a projection",
+    )
+    .expect("commit copy");
+    let checked = repository.check();
+    assert_eq!((checked.failure, checked.commit_warning), (None, None));
+    // The zipapp pre-push guard on such a tree is the zipapp guard's to judge.
+    let pins = [
+        ("relkit.toml", repository.digest("relkit.toml")),
+        (pin::ZIPAPP_PATH, hex_digest(ZIPAPP)),
+        (".betterleaks.toml", String::new()),
+    ]
+    .map(|(path, digest)| (path.to_owned(), digest))
+    .to_vec();
+    repository.hook("pre-push", &hook_content(&pins));
+    assert_eq!(repository.problem(), None);
 }
 
 #[test]
@@ -164,8 +337,8 @@ fn each_input_outside_its_reviewed_set_is_named() {
     for relative in [
         "relkit.toml",
         pin::PIN_PATH,
-        SH_WRAPPER_PATH,
-        PS1_WRAPPER_PATH,
+        record::SH_WRAPPER_PATH,
+        record::PS1_WRAPPER_PATH,
     ] {
         let repository = Repository::new();
         let before = repository.digest(relative);
@@ -187,6 +360,25 @@ fn each_input_outside_its_reviewed_set_is_named() {
         let checked = repository.check();
         assert_eq!(checked.failure.as_deref(), Some(problem.as_str()));
     }
+}
+
+#[test]
+fn an_input_the_record_has_no_set_for_is_named() {
+    let repository = Repository::new();
+    let accepted = repository.accepting_the_tree();
+    let without: Vec<&str> = accepted
+        .lines()
+        .filter(|line| !line.starts_with("\".github/relkit.ps1\""))
+        .collect();
+    repository.record(&without.join("\n"));
+    let problem = repository.problem().expect("no set");
+    assert!(
+        problem.contains(&format!(
+            "\n  .github/relkit.ps1: current {}; the record has no set for it\n",
+            repository.digest(record::PS1_WRAPPER_PATH)
+        )),
+        "{problem}"
+    );
 }
 
 #[test]
@@ -227,7 +419,7 @@ fn only_the_optional_secret_policy_may_be_absent() {
     assert!(problem.contains(".betterleaks.toml: current "), "{problem}");
     // A required input that is not found is named as missing, not taken as absent.
     let repository = Repository::new();
-    std::fs::remove_file(repository_path(&repository.root, PS1_WRAPPER_PATH)).unwrap();
+    std::fs::remove_file(repository_path(&repository.root, record::PS1_WRAPPER_PATH)).unwrap();
     let problem = repository.problem().expect("missing wrapper");
     assert!(
         problem.contains("\n  .github/relkit.ps1: missing from the tree\n"),
@@ -282,6 +474,10 @@ fn a_hook_that_is_not_the_native_body_has_drifted() {
     repository.hook("commit-msg", &COMMIT_MSG.replace("--owner", "--owner "));
     let warning = repository.check().commit_warning.expect("commit warning");
     assert!(warning.starts_with("owner commit guard has drifted: "));
+    assert!(
+        warning.ends_with("; run `relkit protect install`"),
+        "{warning}"
+    );
 }
 
 #[test]
@@ -290,53 +486,7 @@ fn a_missing_hook_or_record_names_what_to_install() {
     std::fs::remove_file(repository.guard().join(RECORD)).unwrap();
     let problem = repository.problem().expect("no record");
     assert!(problem.starts_with("owner pre-push guard has no record at "));
-    std::fs::remove_file(repository.root.join(".git/hooks/pre-push")).unwrap();
+    std::fs::remove_file(repository.hooks().join("pre-push")).unwrap();
     let problem = repository.problem().expect("no hook");
     assert!(problem.starts_with("owner pre-push guard is not installed at "));
-}
-
-#[test]
-fn a_record_is_read_as_format_1_only() {
-    let digest = "a".repeat(64);
-    let valid = format!(
-        "format = 1\ntemplate = 1\nwrapper = \"{digest}\"\npin = \"{digest}\"\n\n\
-         [accepted]\n\"relkit.toml\" = [\"{digest}\"]\n\".betterleaks.toml\" = [\"absent\"]\n\n\
-         [legacy]\n\".github/relkit.pyz\" = [\"{digest}\"]\n"
-    );
-    assert!(parse(valid.as_bytes()).is_ok());
-    for (change, reason) in [
-        (("format = 1", "format = 2"), "format 2 is not format 1"),
-        (
-            ("template = 1", "template = 3"),
-            "template 3 is not template 1",
-        ),
-        (
-            ("wrapper = \"a", "wrapper = \"A"),
-            "wrapper is not a SHA-256 digest",
-        ),
-        (
-            ("[\"absent\"]", "[\"\"]"),
-            "the set of .betterleaks.toml holds \"\"",
-        ),
-        (("[legacy]", "[other]"), "unknown field `other`"),
-    ] {
-        let text = valid.replacen(change.0, change.1, 1);
-        let error = parse(text.as_bytes()).expect_err(change.1);
-        assert!(error.contains(reason), "{change:?}: {error}");
-    }
-}
-
-#[test]
-fn the_guarded_inputs_replace_the_zipapp_with_the_pin_and_both_wrappers() {
-    let repository = Repository::new();
-    assert_eq!(
-        guarded_inputs(&repository.config()),
-        [
-            "relkit.toml",
-            ".betterleaks.toml",
-            ".github/relkit.pin",
-            ".github/relkit",
-            ".github/relkit.ps1",
-        ]
-    );
 }

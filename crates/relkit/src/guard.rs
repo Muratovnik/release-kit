@@ -10,11 +10,12 @@
 //! [`hook_content`] and [`commit_hook_content`] are the one place they are made. Older
 //! templates are not recognised.
 //!
-//! A tree on the pin layout (`.github/relkit.pin`) is judged by the native guard,
-//! [`native`], instead.
+//! A tree on the pin layout (`.github/relkit.pin`), and any tree under the native hooks,
+//! is judged by the native guard, [`native`], instead; [`verify`] tells which judges.
 
 mod distribution;
 pub mod native;
+pub mod record;
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -27,6 +28,7 @@ use crate::config::{CONFIG_NAME, Config};
 use crate::git;
 use crate::output::Report;
 use crate::owner;
+use crate::pin::{self, Layout};
 use crate::process::Cancel;
 use crate::text::pystr;
 
@@ -78,28 +80,110 @@ pub fn check(root: &Path, config: Result<&Config, &str>, owner: bool, sandbox: b
     if !owner {
         return Checked::default();
     }
-    match native::applies(root) {
-        Ok(true) => {
-            let (failure, commit_warning) = native::check(root, config);
-            return Checked {
-                sandbox: false,
-                failure,
-                commit_warning,
-            };
-        }
-        Ok(false) => {}
-        Err(failure) => {
-            return Checked {
-                sandbox: false,
-                failure: Some(failure),
-                commit_warning: None,
-            };
-        }
-    }
+    let verdict = verify(root, config);
     Checked {
         sandbox: false,
-        failure: problem(root, config),
-        commit_warning: commit_guard_problem(root),
+        failure: verdict.pre_push,
+        commit_warning: verdict.commit,
+    }
+}
+
+/// What the owner's guards of one repository answer for the tree at `root`.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Verdict {
+    /// Why the pre-push guard does not protect publication from this tree.
+    pub pre_push: Option<String>,
+    /// Why commits are not being checked against the owner policy.
+    pub commit: Option<String>,
+}
+
+/// Judge both guards for the tree at `root`, the one check `audit --owner`,
+/// `--staged --owner`, `--push --owner` and `protect check` share. `config` is the
+/// policy whose inputs the pre-push guard pins, or why it did not load.
+///
+/// Each hook is judged by what it is and by the tree's layout: the native guard judges a
+/// tree on the pin layout, whatever its hooks, and any tree under a native hook, a tree
+/// on the zipapp layout among them; the zipapp guard judges the rest. The check asks Git
+/// once, for the hook paths, and reads everything else in this process.
+pub fn verify(root: &Path, config: Result<&Config, &str>) -> Verdict {
+    let layout = match pin::layout(root) {
+        Ok(layout) => layout,
+        Err(fault) => {
+            return Verdict {
+                pre_push: Some(format!("owner pre-push guard cannot be verified: {fault}")),
+                commit: None,
+            };
+        }
+    };
+    let located = match Located::find(root) {
+        Ok(located) => located,
+        Err(error) => {
+            return Verdict {
+                pre_push: Some(format!("owner pre-push guard cannot be verified: {error}")),
+                commit: Some(format!("owner commit guard cannot be verified: {error}")),
+            };
+        }
+    };
+    let pre_push = std::fs::read(&located.pre_push);
+    let commit_msg = std::fs::read(&located.commit_msg);
+    let native_hook = |read: &std::io::Result<Vec<u8>>, body: &str| {
+        layout == Layout::Pin || read.as_ref().is_ok_and(|bytes| bytes == body.as_bytes())
+    };
+    Verdict {
+        pre_push: if native_hook(&pre_push, native::PRE_PUSH) {
+            native::pre_push_problem(root, config, &located, layout, &pre_push)
+        } else {
+            zipapp_problem(root, config, &located, pre_push.ok())
+        },
+        commit: if native_hook(&commit_msg, native::COMMIT_MSG) {
+            native::commit_problem(&located, layout, &commit_msg)
+        } else {
+            zipapp_commit_problem(&located, commit_msg)
+        },
+    }
+}
+
+/// The hook paths of one repository, from one Git process.
+pub(crate) struct Located {
+    /// `<common>/hooks`, where the guards are installed.
+    hooks: PathBuf,
+    /// The repository's own pre-push and commit-msg hooks there.
+    pre_push: PathBuf,
+    commit_msg: PathBuf,
+    /// The hooks Git actually runs, which `core.hooksPath` moves.
+    effective_pre_push: PathBuf,
+    effective_commit_msg: PathBuf,
+}
+
+impl Located {
+    fn find(root: &Path) -> Result<Located, String> {
+        let printed = git_output(
+            root,
+            &[
+                "rev-parse",
+                "--git-common-dir",
+                "--git-path",
+                "hooks/pre-push",
+                "--git-path",
+                "hooks/commit-msg",
+            ],
+            "Git hook path is unavailable",
+        )?;
+        let lines: Vec<&str> = printed.lines().collect();
+        let [common, pre_push, commit_msg] = lines[..] else {
+            return Err(format!(
+                "Git hook path is unavailable: git rev-parse printed {} line(s), not 3",
+                lines.len()
+            ));
+        };
+        let hooks = owner::resolve(&root.join(common).join("hooks"));
+        Ok(Located {
+            pre_push: owner::resolve(&hooks.join("pre-push")),
+            commit_msg: owner::resolve(&hooks.join("commit-msg")),
+            effective_pre_push: owner::resolve(&root.join(pre_push)),
+            effective_commit_msg: owner::resolve(&root.join(commit_msg)),
+            hooks,
+        })
     }
 }
 
@@ -132,16 +216,26 @@ fn warn(report: &mut Report, code: &str, message: &str) {
 /// not load leaves an installed guard unverifiable, as the reference's `_guarded_digests`
 /// does.
 pub fn problem(root: &Path, config: Result<&Config, &str>) -> Option<String> {
-    match native::applies(root) {
-        Ok(true) => return native::problem(root, config),
-        Ok(false) => {}
-        Err(failure) => return Some(failure),
-    }
-    let path = match hook_path(root, "pre-push") {
-        Ok(path) => path,
-        Err(error) => return Some(format!("owner pre-push guard cannot be verified: {error}")),
-    };
-    let Ok(bytes) = std::fs::read(&path) else {
+    verify(root, config).pre_push
+}
+
+/// Why commits are not being checked against the owner policy, or `None`. The commit
+/// guard pins nothing, so no policy is needed, and the pre-push half is dropped.
+pub fn commit_guard_problem(root: &Path) -> Option<String> {
+    verify(root, Err("no policy was loaded")).commit
+}
+
+/// Why the zipapp guard does not protect publication from a tree on the zipapp layout
+/// or on neither, or `None`. `hook` holds the bytes of the repository's pre-push hook,
+/// if they could be read.
+fn zipapp_problem(
+    root: &Path,
+    config: Result<&Config, &str>,
+    located: &Located,
+    hook: Option<Vec<u8>>,
+) -> Option<String> {
+    let path = &located.pre_push;
+    let Some(bytes) = hook else {
         return Some(format!(
             "owner pre-push guard is not installed at {}; run `relkit protect install`",
             path.display()
@@ -179,37 +273,26 @@ pub fn problem(root: &Path, config: Result<&Config, &str>) -> Option<String> {
         }
         // The same pins in another order: the guard still enforces them.
     }
-    if !executable(&path) {
+    if !executable(path) {
         return Some(format!(
             "owner pre-push guard is not executable: {}; run `relkit protect install`",
             path.display()
         ));
     }
-    let effective = match effective_hook_path(root, "pre-push") {
-        Ok(effective) => effective,
-        Err(error) => {
-            return Some(format!(
-                "effective pre-push dispatcher cannot be verified: {error}"
-            ));
-        }
-    };
-    if same_path(&effective, &path) {
+    let effective = &located.effective_pre_push;
+    if same_path(effective, path) {
         return None;
     }
-    dispatcher_problem(&effective, "pre-push", COMPATIBLE_DISPATCHER_MARKER)
+    dispatcher_problem(effective, "pre-push", COMPATIBLE_DISPATCHER_MARKER)
 }
 
-/// Why commits are not being checked against the owner policy, or `None`. An adopter's
-/// own commit-msg hook that runs `audit --commit` is accepted: chaining the check into
-/// an existing hook is the documented alternative to the managed guard.
-pub fn commit_guard_problem(root: &Path) -> Option<String> {
-    let located = hook_path(root, "commit-msg")
-        .and_then(|path| Ok((effective_hook_path(root, "commit-msg")?, path)));
-    let (effective, path) = match located {
-        Ok(located) => located,
-        Err(error) => return Some(format!("owner commit guard cannot be verified: {error}")),
-    };
-    let text = match std::fs::read(&path) {
+/// Why the zipapp commit guard does not check commits against the owner policy, or
+/// `None`. An adopter's own commit-msg hook that runs `audit --commit` is accepted:
+/// chaining the check into an existing hook is the documented alternative to the
+/// managed guard. `hook` is what reading the repository's commit-msg hook answered.
+fn zipapp_commit_problem(located: &Located, hook: std::io::Result<Vec<u8>>) -> Option<String> {
+    let (effective, path) = (&located.effective_commit_msg, &located.commit_msg);
+    let text = match hook {
         Ok(bytes) => universal_newlines(&String::from_utf8_lossy(&bytes)),
         Err(error) if error.kind() == ErrorKind::NotFound => {
             return Some(format!(
@@ -253,16 +336,16 @@ pub fn commit_guard_problem(root: &Path) -> Option<String> {
             path.display()
         ));
     }
-    if !executable(&path) {
+    if !executable(path) {
         return Some(format!(
             "owner commit guard is not executable: {}; run `relkit protect install`",
             path.display()
         ));
     }
-    if same_path(&effective, &path) {
+    if same_path(effective, path) {
         return None;
     }
-    dispatcher_problem(&effective, "commit-msg", COMMIT_DISPATCHER_MARKER).map(|problem| {
+    dispatcher_problem(effective, "commit-msg", COMMIT_DISPATCHER_MARKER).map(|problem| {
         format!(
             "{problem}; Git may never run the commit guard at {}",
             path.display()
@@ -566,32 +649,12 @@ fn universal_newlines(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
-/// The repository's own hook `name`, in the common Git directory, where every worktree
-/// and a `core.hooksPath` dispatcher find it.
-fn hook_path(root: &Path, name: &str) -> Result<PathBuf, String> {
-    let common = git_path(
-        root,
-        &["rev-parse", "--git-common-dir"],
-        "Git hook path is unavailable",
-    )?;
-    Ok(owner::resolve(&root.join(common).join("hooks").join(name)))
-}
-
-/// The hook `name` Git actually runs, which `core.hooksPath` moves.
-fn effective_hook_path(root: &Path, name: &str) -> Result<PathBuf, String> {
-    let hook = format!("hooks/{name}");
-    let path = git_path(
-        root,
-        &["rev-parse", "--git-path", &hook],
-        "effective Git hook path is unavailable",
-    )?;
-    Ok(owner::resolve(&root.join(path)))
-}
-
-/// The path one `git rev-parse` prints in `root`, or why there is none.
-fn git_path(root: &Path, arguments: &[&str], unavailable: &str) -> Result<PathBuf, String> {
-    let printed = git_output(root, arguments, unavailable)?;
-    Ok(PathBuf::from(pystr::strip(&printed)))
+/// Whether `bytes` are an intact zipapp pre-push guard, whatever inputs it pins.
+fn zipapp_template(bytes: &[u8]) -> bool {
+    std::str::from_utf8(bytes)
+        .ok()
+        .and_then(|text| recorded(&universal_newlines(text)))
+        .is_some()
 }
 
 /// What one Git lookup in `root` prints, or why it printed nothing usable.
