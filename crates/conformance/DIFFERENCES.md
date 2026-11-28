@@ -317,16 +317,6 @@ shows the native guard naming the input and the error.
 **Why.** Absence is a fact the guard records. An input the guard cannot read is not
 that fact, and a push should not pass on it.
 
-## <a id="dx-guard-4"></a>dx-guard-4. `protect install` in a tree on the zipapp layout
-
-**What differs.** In a tree with `.github/relkit.pyz` and no pin, `relkit protect
-install` refuses with exit 2. It names `relkit update`, which moves the repository to
-the native build, and the reference's own command, `python .github/relkit.pyz protect
-install`. The reference writes its guard, whose hooks run Python
-(`protect-install-refuses-a-tree-on-the-zipapp-layout`).
-
-**Why.** The Rust implementation writes no hook that starts Python.
-
 ## <a id="dx-release-1"></a>dx-release-1. Release actions that write in a tree on the zipapp layout
 
 **What differs.** In a tree on the zipapp layout, one with `.github/relkit.pyz` and
@@ -363,6 +353,16 @@ code (`commit-owner-change-to-a-guarded-input-warns-by-name`,
 
 **Why.** The owner learns at the commit, not at the push, that the change needs a
 review, and the commit is not blocked.
+
+## <a id="dx-guard-5"></a>dx-guard-5. `protect install` in a tree on the zipapp layout
+
+**What differs.** In a tree with `.github/relkit.pyz` and no pin, `relkit protect
+install` refuses with exit 2. It names `relkit update`, which moves the repository to
+the native build, and the reference's own command, `python .github/relkit.pyz protect
+install`. The reference writes its guard, whose hooks run Python
+(`protect-install-refuses-a-tree-on-the-zipapp-layout`).
+
+**Why.** The Rust implementation writes no hook that starts Python.
 
 ## <a id="dx-delegate-1"></a>dx-delegate-1. The installed relkit and the pin layout
 
