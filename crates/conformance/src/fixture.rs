@@ -47,7 +47,9 @@ pub struct Scratch {
     pub remote: PathBuf,
     pub engine_cache: PathBuf,
     environment: Vec<(OsString, OsString)>,
-    dead_pid: std::sync::OnceLock<Result<u32, String>>,
+    /// The waited process behind `${dead_pid}`, kept with its handle for the case's
+    /// lifetime.
+    dead_pid: std::sync::OnceLock<Result<(u32, std::process::Child), String>>,
 }
 
 impl Scratch {
@@ -112,6 +114,13 @@ impl Scratch {
 
     /// `${dead_pid}`: the identity of a process this case started and waited for, so it
     /// names no running process, as a stale lock's owner does.
+    ///
+    /// The waited child is kept until the scratch is dropped. On Windows its open handle
+    /// keeps the process object, and the system gives a process ID to another process
+    /// only once every handle to the old one is closed; without it a busy machine handed
+    /// the ID to a new process between the lock being seeded and `release unlock`, which
+    /// then refused the lock as held. The process still reads as ended: its exit code is
+    /// not `STILL_ACTIVE`. POSIX systems reuse an ID only after the counter wraps.
     pub fn dead_pid(&self) -> Result<u32, String> {
         self.dead_pid
             .get_or_init(|| {
@@ -120,13 +129,14 @@ impl Scratch {
                     .stdout(std::process::Stdio::null())
                     .spawn()
                     .map_err(|error| format!("cannot start a process for a dead pid: {error}"))?;
-                let pid = child.id();
                 child
                     .wait()
                     .map_err(|error| format!("cannot wait for a process: {error}"))?;
-                Ok(pid)
+                Ok((child.id(), child))
             })
-            .clone()
+            .as_ref()
+            .map(|(pid, _)| *pid)
+            .map_err(Clone::clone)
     }
 
     /// The isolated environment every process of the case starts from.
