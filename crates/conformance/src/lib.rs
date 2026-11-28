@@ -28,7 +28,10 @@
 //! `RELKIT_LYCHEE`), `${stand_in_git_cliff}` (for `RELKIT_GIT_CLIFF` and
 //! `RELKIT_GIT-CLIFF`), `${bin_cache}` (the case's cache of pinned relkit builds), with
 //! `fixture.mirror` `${mirror}`, `${archive}`, `${archive_size}` and `${archive_sha256}`
-//! (the release mirror serving the relkit under test; see [`mirror::Served`]), `${zero}`
+//! (the release mirror serving the relkit under test; see [`mirror::Served`]), with
+//! `fixture.next_release` `${next_mirror}`, `${next_archive}`, `${next_archive_size}`
+//! and `${next_archive_sha256}` (a second release of it on a mirror of its own),
+//! `${relkit_version}` (the version the relkit under test reports), `${zero}`
 //! (the null object name), `${today}` (the date in UTC, `YYYY-MM-DD`), `${rev:SPEC}`
 //! and `${short:SPEC}` (a full and a 12-character object name in the repository),
 //! `${captured:NAME}` (a value an earlier step captured), `${dead_pid}` (a process that
@@ -42,7 +45,8 @@
 //! Git directory files
 //! (`fixture.git_dir`) and receipts also expand `${sha256:PATH}`, the digest of a
 //! repository file, which an installed guard pins; `guards/` holds the hooks they copy,
-//! as the Python reference writes them.
+//! as the Python reference writes them. A step's expectations expand it too, from the
+//! file as the step left it.
 //!
 //! The release mirror (`fixture.mirror`) and the Python-free `PATH`
 //! (`fixture.without_python`) belong to the case: the mirror serves every step, and
@@ -167,6 +171,15 @@ pub fn run_case(path: &Path, relkit: &Path, tools: &Tools) -> Result<Verdict, St
     } else {
         None
     };
+    let next = match (&served, case.fixture.next_release) {
+        (Some(_), true) => Some(mirror::Served::start_with_readme(
+            relkit,
+            &scratch.base.join("mirror-next"),
+            mirror::NEXT_README,
+        )?),
+        (None, true) => return Err("fixture.next_release needs fixture.mirror".into()),
+        (_, false) => None,
+    };
     scratch.build_serving(&case.fixture, served.as_ref())?;
     let python_free = if case.fixture.without_python {
         Some(isolation::python_free_path(&scratch.base)?)
@@ -201,6 +214,8 @@ pub fn run_case(path: &Path, relkit: &Path, tools: &Tools) -> Result<Verdict, St
         ],
         installed: &installed,
         served: served.as_ref(),
+        next: next.as_ref(),
+        version: std::cell::OnceCell::new(),
         python_free,
     };
     let mut captured = BTreeMap::new();
@@ -286,6 +301,11 @@ struct World<'a> {
     installed: &'a stand_in::Installed,
     /// The release mirror of `fixture.mirror`, serving every step.
     served: Option<&'a mirror::Served>,
+    /// The second release of `fixture.next_release`, on a mirror of its own.
+    next: Option<&'a mirror::Served>,
+    /// `${relkit_version}`, read from the relkit under test the first time a step names
+    /// it.
+    version: std::cell::OnceCell<Result<String, String>>,
     /// The `PATH` of `fixture.without_python`, made once for every step.
     python_free: Option<OsString>,
 }
@@ -300,6 +320,36 @@ struct Outcome {
 }
 
 impl World<'_> {
+    /// The version the relkit under test reports: `release-kit VERSION (...)` from its
+    /// `--version`, run outside any repository so nothing hands it to another build.
+    fn version(&self) -> Result<String, String> {
+        self.version
+            .get_or_init(|| {
+                let mut environment = self.scratch.environment().to_vec();
+                environment.push(("RELKIT_DELEGATE".into(), "0".into()));
+                let output = process::run(
+                    self.relkit,
+                    &["--version".to_owned()],
+                    &self.scratch.base,
+                    &environment,
+                    None,
+                )?;
+                output
+                    .stdout
+                    .strip_prefix("release-kit ")
+                    .and_then(|rest| rest.split_whitespace().next())
+                    .filter(|_| output.code == 0)
+                    .map(str::to_owned)
+                    .ok_or_else(|| {
+                        format!(
+                            "${{relkit_version}}: --version printed {:?} and exited {}",
+                            output.stdout, output.code
+                        )
+                    })
+            })
+            .clone()
+    }
+
     fn step(&self, step: &Step, captured: &BTreeMap<String, String>) -> Result<Outcome, String> {
         let scratch = self.scratch;
         let paths: Vec<(&str, &Path)> = self
@@ -346,6 +396,17 @@ impl World<'_> {
                     .and_then(|served| served.placeholder(name))
                     .map(Some)
                     .ok_or_else(|| format!("${{{name}}} needs fixture.mirror = true")),
+                _ if argument.is_none() && mirror::NEXT_PLACEHOLDERS.contains(&name) => self
+                    .next
+                    .and_then(|next| next.placeholder(name.trim_start_matches("next_")))
+                    .map(Some)
+                    .ok_or_else(|| format!("${{{name}}} needs fixture.next_release = true")),
+                ("relkit_version", None) => self.version().map(Some),
+                // The digest of a repository file as the step left it, such as the pin
+                // an installed guard must now accept.
+                ("sha256", Some(relative)) => std::fs::read(scratch.root.join(relative))
+                    .map(|bytes| Some(sha256::hex_digest(&bytes)))
+                    .map_err(|error| format!("${{sha256:{relative}}}: {error}")),
                 _ if name == "any" => Ok(None),
                 _ => Err(format!("unknown placeholder ${{{name}}}")),
             }

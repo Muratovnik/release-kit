@@ -1,0 +1,85 @@
+description = """
+When the candidate fails its check, `relkit update` puts the tree back as HEAD has it.
+Here the release asked for is v9.9.9 while its archive's relkit says it is another
+version, so the candidate's --version does not name it and the update fails with exit 1
+after writing. The tree it wrote had three kinds of path: the pin it rewrote, the sh
+wrapper whose index mode it changed, and .github/relkit.ps1 and .gitattributes, which it
+created. Afterwards the pin is HEAD's again, the sh wrapper is indexed as HEAD has it,
+the created files are gone, nothing is staged, and the message names the restored
+paths. The Rust implementation runs the command itself (RELKIT_DELEGATE=0)."""
+
+[fixture]
+mirror = true
+next_release = true
+pin_layout = true
+config = [["core.fileMode", "false"], ["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+# A tree whose sh wrapper is not indexed as a program and which lost its PowerShell
+# wrapper: both are what an update writes back.
+[[steps]]
+program = "git"
+args = ["update-index", "--chmod=-x", "--", ".github/relkit"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["rm", "--quiet", "--", ".github/relkit.ps1"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["commit", "--no-verify", "--quiet", "--message", "chore: an older layout"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["update", "--release", "v9.9.9", "--yes", "--json"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${next_mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 1
+stderr = [
+  "relkit update:   write .github/relkit.pin: ",
+  "relkit update:   mode .github/relkit: ",
+  "relkit update:   create .github/relkit.ps1: none -> ",
+  "relkit update:   create .gitattributes: none -> ",
+  "the tree is restored as HEAD has it (",
+  ".github/relkit.pin",
+  ".github/relkit.ps1",
+]
+stderr_absent = ["pinned relkit 9.9.9 in", "rewrote the guard"]
+json = """
+{
+  "command": ["update"],
+  "status": "failed",
+  "data": {"mode": "version", "state": "restored"},
+  "errors": [{"code": "update_error"}]
+}
+"""
+staged = []
+files_absent = [".github/relkit.ps1", ".gitattributes"]
+
+[steps.expect.files]
+".github/relkit.pin" = { contains = ["version 0.0.0-conformance\n", " ${archive} ${archive_size} ${archive_sha256}\n"] }
+
+[steps.expect.index]
+".github/relkit" = "100644"
+".github/relkit.pin" = "100644"
+
+[[steps]]
+program = "git"
+args = ["status", "--porcelain=v1", "--untracked-files=all"]
+[steps.expect]
+exit = 0
+stdout_exact = ""

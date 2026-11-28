@@ -1,0 +1,33 @@
+description = """
+A mirror RELKIT_DOWNLOAD_URL names serves the files of one release and has no latest
+release, so `relkit update` from it without --release refuses with exit 2 and asks for
+--release vX.Y.Z. The refusal names the variable and never its value, which may carry a
+user name and password; nothing is downloaded or written."""
+
+[fixture]
+mirror = true
+pin_layout = true
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"README.md" = "# Example\n"
+
+[run]
+args = ["update", "--yes", "--json"]
+
+[run.env]
+RELKIT_DOWNLOAD_URL = "http://127.0.0.1:9/relkit-mirror"
+RELKIT_DELEGATE = "0"
+
+[expect]
+exit = 2
+stderr = [
+  "relkit update: RELKIT_DOWNLOAD_URL names a mirror, which has no latest release; pass --release vX.Y.Z",
+]
+stderr_absent = ["127.0.0.1:9", "relkit-mirror"]
+json = """
+{"command": ["update"], "status": "refused", "errors": [{"code": "update_error"}]}
+"""
+staged = []
+mirror_requests = []

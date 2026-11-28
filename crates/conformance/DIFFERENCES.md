@@ -426,3 +426,37 @@ checks should not depend on the interpreter of the release tool: the one on `PAT
 the one a developer runs the same commands with.
 
 Made under the maintainer's direction of 2026-11-26 to improve the tool for its purpose.
+
+## <a id="dx-update-1"></a>dx-update-1. `relkit update` maintains the pin
+
+**What differs.** `relkit update` maintains `.github/relkit.pin` and the wrappers
+instead of `.github/relkit.pyz`. It downloads the release's archives and `sha256.sum`,
+checks every archive, writes the pin, runs the candidate's `--version` and an audit,
+stages the files it wrote (`.github/relkit` with mode 100755) and refreshes the guard.
+It keeps no backups and has no `--rollback`, `--prune-backups` or `--repository`: Git
+holds the previous files. A mirror named in `RELKIT_DOWNLOAD_URL` replaces `--artifact`
+and `--sha256`. An update of the version re-pins only the files it writes; any other
+changed guarded input refuses the update unless `--refresh-guard` is given. It also
+works in a linked worktree. In a tree on the zipapp layout this build refuses the update
+with exit 2 and names `python .github/relkit.pyz update`: moving such a tree to the
+native build is not carried yet.
+
+The cases `update-version-pins-the-next-release-and-rewrites-the-guard-both-hooks-run`,
+`update-current-says-the-release-is-pinned-and-re-pins-nothing`,
+`update-version-refuses-a-changed-input-it-does-not-write-without-refresh-guard`,
+`update-dry-run-writes-nothing-and-plan-hash-binds-the-apply`,
+`update-failed-candidate-restores-the-tree`,
+`update-indexes-the-sh-wrapper-as-a-program-and-keeps-the-wrappers-lf`,
+`update-in-a-linked-worktree-keeps-the-pin-of-the-other`,
+`update-refuses-a-tree-with-tracked-changes`,
+`update-refuses-a-foreign-pre-push-hook-before-it-downloads`,
+`update-refuses-while-an-earlier-update-is-pending`,
+`update-withdrawn-options-name-what-replaced-them`,
+`update-from-a-mirror-needs-the-release-named` and
+`update-on-the-zipapp-layout-refuses-the-move-this-build-does-not-carry` hold it; the
+plan's bytes and digest, the re-pinned sets and the restore are held by the Rust unit
+tests in `crates/relkit/src/update/tests.rs`. The case
+`update-json-without-yes-or-dry-run-needs-confirmation` is met by both.
+
+**Why.** The pin and the wrappers are ordinary tracked files, so Git already keeps
+every earlier state, and a reviewed diff of the index replaces the backup transaction.

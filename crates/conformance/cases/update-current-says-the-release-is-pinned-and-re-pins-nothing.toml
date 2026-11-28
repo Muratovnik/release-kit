@@ -1,0 +1,119 @@
+description = """
+`relkit update` for the release the tree already pins, with the native guard installed,
+is mode `current`: it downloads nothing, writes and stages nothing, says the release is
+already pinned and that the guard is current, and says nothing is re-pinned. Once
+relkit.toml has changed and been committed, the same command still re-pins nothing: it
+warns `guard_not_current`, names the drifted input and `relkit update --refresh-guard`,
+and leaves the guard's record as it was. The Rust implementation runs both commands
+itself (RELKIT_DELEGATE=0)."""
+
+[fixture]
+mirror = true
+pin_layout = true
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[[steps]]
+args = ["protect", "install"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["add", "--", ".gitattributes"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["commit", "--no-verify", "--quiet", "--message", "chore: keep the wrappers LF"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["update", "--release", "v0.0.0-conformance", "--yes", "--json"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 0
+stderr = ["relkit update: relkit 0.0.0-conformance is already pinned; the guard is current"]
+stderr_absent = ["re-pinned", "rewrote the guard", "relkit wrapper:"]
+json = """
+{
+  "command": ["update"],
+  "status": "ok",
+  "data": {
+    "mode": "current",
+    "state": "unchanged",
+    "plan_sha256": "${any}",
+    "plan": {
+      "mode": "current",
+      "pinned": {"version": "0.0.0-conformance"},
+      "release": {"version": "0.0.0-conformance"},
+      "files": [],
+      "repinned": [],
+      "guard": null
+    }
+  },
+  "errors": [],
+  "warnings": []
+}
+"""
+staged = []
+mirror_requests = ["GET ${archive} 200"]
+
+[steps.expect.files]
+".git/hooks/relkit-guard/guard.toml" = { contains = [
+  "\"relkit.toml\" = [\"${sha256:relkit.toml}\"]\n",
+] }
+
+# relkit.toml changes after the guard was installed, in a commit that skips the hook.
+[[steps]]
+program = "relkit-case-command"
+args = ["write", "relkit.toml", "[exposure]\n# reviewed later\n"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["commit", "--no-verify", "--quiet", "--all", "--message", "chore: change the settings"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["update", "--release", "v0.0.0-conformance", "--yes", "--json"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 0
+stderr = [
+  "relkit update: relkit 0.0.0-conformance is already pinned, and the guard does not accept this tree: ",
+  "relkit.toml",
+  "review it, then run `relkit update --refresh-guard`",
+]
+stderr_absent = ["re-pinned", "rewrote the guard"]
+json = """
+{
+  "status": "ok",
+  "data": {"mode": "current", "state": "unchanged", "plan": {"files": [], "repinned": []}},
+  "errors": [],
+  "warnings": [{"code": "guard_not_current"}]
+}
+"""
+staged = []
+mirror_requests = ["GET ${archive} 200"]
+
+[steps.expect.files_text_absent]
+".git/hooks/relkit-guard/guard.toml" = ["${sha256:relkit.toml}"]

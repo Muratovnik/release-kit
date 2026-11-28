@@ -1,0 +1,40 @@
+description = """
+The guard an update rewrites cannot be written over a repository pre-push hook
+release-kit did not write. `relkit update` refuses with exit 2 as `protect install`
+does, naming the hook, before it downloads the release: the mirror is asked for nothing,
+and the hook, the pin and the index stay as they were."""
+
+[fixture]
+mirror = true
+pin_layout = true
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"README.md" = "# Example\n"
+
+[fixture.git_dir."hooks/pre-push"]
+text = "#!/bin/sh\necho someone else's hook\n"
+executable = true
+
+[run]
+args = ["update", "--release", "v1.2.3", "--yes", "--json"]
+
+[run.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+
+[expect]
+exit = 2
+stderr = [
+  "relkit update: refusing to replace an unmanaged repository pre-push hook: ${root}/.git/hooks/pre-push",
+]
+json = """
+{"command": ["update"], "status": "refused", "errors": [{"code": "update_error"}]}
+"""
+staged = []
+mirror_requests = []
+
+[expect.files]
+".git/hooks/pre-push" = "#!/bin/sh\necho someone else's hook\n"
+".github/relkit.pin" = { contains = ["version 0.0.0-conformance\n"] }

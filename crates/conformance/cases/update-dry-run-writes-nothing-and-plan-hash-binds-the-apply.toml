@@ -1,0 +1,140 @@
+description = """
+`relkit update --dry-run` shows the plan and its plan_sha256 and writes nothing: the pin,
+the index and the guard stay as they were. A second dry run of the same tree has the same
+plan_sha256, which it accepts as --plan-hash. An apply with another --plan-hash refuses
+with exit 2 and writes nothing; an apply with the reviewed one writes that plan. Without
+--dry-run or --yes, `--json` refuses with confirmation_required before anything runs."""
+
+[fixture]
+mirror = true
+next_release = true
+pin_layout = true
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[[steps]]
+program = "git"
+args = ["update-index", "--chmod=+x", "--", ".github/relkit"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["protect", "install"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["add", "--", ".gitattributes"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["commit", "--no-verify", "--quiet", "--message", "chore: keep the wrappers LF"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["update", "--release", "v${relkit_version}", "--dry-run", "--json"]
+capture = { plan = "/data/plan_sha256" }
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${next_mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 0
+stderr = [
+  "relkit update:   write .github/relkit.pin: sha256:",
+  "relkit update: apply this plan with --plan-hash ",
+  "relkit update: dry run; nothing was written",
+]
+json = """
+{
+  "command": ["update"],
+  "status": "ok",
+  "data": {"mode": "version", "state": "planned", "plan_sha256": "${any}"},
+  "errors": [],
+  "warnings": []
+}
+"""
+staged = []
+
+[steps.expect.files]
+".github/relkit.pin" = { contains = ["version 0.0.0-conformance\n"] }
+".git/hooks/relkit-guard/relkit.pin" = { contains = ["version 0.0.0-conformance\n"] }
+
+[[steps]]
+args = ["update", "--release", "v${relkit_version}", "--dry-run", "--plan-hash", "${captured:plan}", "--json"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${next_mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 0
+json = """
+{"status": "ok", "data": {"plan_sha256": "${captured:plan}"}}
+"""
+staged = []
+
+[[steps]]
+args = [
+  "update", "--release", "v${relkit_version}", "--yes", "--json",
+  "--plan-hash", "0000000000000000000000000000000000000000000000000000000000000000",
+]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${next_mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 2
+stderr = [
+  "reviewed update plan 000000000000 no longer matches the current plan ",
+  "repeat the same `relkit update --dry-run` and pass its plan_sha256 as --plan-hash",
+]
+json = """
+{"status": "refused", "errors": [{"code": "update_error"}]}
+"""
+staged = []
+
+[steps.expect.files]
+".github/relkit.pin" = { contains = ["version 0.0.0-conformance\n"] }
+".git/hooks/relkit-guard/relkit.pin" = { contains = ["version 0.0.0-conformance\n"] }
+
+[[steps]]
+args = ["update", "--release", "v${relkit_version}", "--json"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${next_mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 2
+json = """
+{"status": "refused", "errors": [{"code": "confirmation_required"}]}
+"""
+staged = []
+
+[[steps]]
+args = ["update", "--release", "v${relkit_version}", "--yes", "--plan-hash", "${captured:plan}", "--json"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${next_mirror}"
+RELKIT_DELEGATE = "0"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 0
+json = """
+{"status": "ok", "data": {"state": "installed", "plan_sha256": "${captured:plan}"}}
+"""
+staged = [".github/relkit.pin"]
+
+[steps.expect.files]
+".git/hooks/relkit-guard/relkit.pin" = { contains = ["version ${relkit_version}\n"] }

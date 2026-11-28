@@ -113,6 +113,13 @@ pub struct Fixture {
     /// pin does.
     #[serde(default)]
     pub mirror: bool,
+    /// With `mirror`, also pack the relkit under test as a second release, whose archive
+    /// differs from the first by its README alone, and serve it with its own `sha256.sum`
+    /// from a second mirror: `${next_mirror}` is its address, and `${next_archive}`,
+    /// `${next_archive_size}` and `${next_archive_sha256}` name its archive. A case
+    /// moves a tree to it with `relkit update`.
+    #[serde(default)]
+    pub next_release: bool,
     /// Run every step with a `PATH` on which no Python can be found, which the suite
     /// asserts before each step: Git, the system's tools and the case's stand-ins only.
     #[serde(default)]

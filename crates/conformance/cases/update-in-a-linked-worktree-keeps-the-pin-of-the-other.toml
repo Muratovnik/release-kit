@@ -1,0 +1,113 @@
+description = """
+The guard is one for every worktree of the repository. `relkit update --root` of a
+linked worktree writes and stages the pin there only, and the guard it rewrites accepts
+both pins: the new one, named as the linked worktree's, and the main worktree's, which
+the update did not change. The main worktree's index stays as it was and its guard check
+still passes. The Rust implementation runs the commands itself (RELKIT_DELEGATE=0)."""
+
+[fixture]
+mirror = true
+next_release = true
+pin_layout = true
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+# A linked worktree's audit keeps its service files in the ignored local cache.
+".gitignore" = ".cache/\n"
+
+[[steps]]
+program = "git"
+args = ["update-index", "--chmod=+x", "--", ".github/relkit"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["protect", "install"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["add", "--", ".gitattributes"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["commit", "--no-verify", "--quiet", "--message", "chore: keep the wrappers LF"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["worktree", "add", "--quiet", "-b", "linked", "${scratch}/linked"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["update", "--root", "${scratch}/linked", "--release", "v${relkit_version}", "--yes", "--json"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${next_mirror}"
+RELKIT_DELEGATE = "0"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 0
+stderr = [
+  "relkit update: plan for ${scratch}/linked: version",
+  "relkit update:   re-pinned in the guard: .github/relkit.pin: none -> ",
+  " (in ${scratch}/linked)",
+]
+stderr_absent = ["re-pinned in the guard: relkit.toml"]
+json = """
+{
+  "status": "ok",
+  "data": {
+    "mode": "version",
+    "state": "installed",
+    "written": [".github/relkit.pin"],
+    "plan": {
+      "root": "${scratch}/linked",
+      "repinned": [{"input": ".github/relkit.pin", "added": [{"worktrees": ["${scratch}/linked"]}], "dropped": []}]
+    }
+  },
+  "errors": [],
+  "warnings": []
+}
+"""
+staged = []
+
+[steps.expect.files]
+".git/hooks/relkit-guard/guard.toml" = { contains = [
+  "${sha256:.github/relkit.pin}",
+  "${sha256:../linked/.github/relkit.pin}",
+] }
+".github/relkit.pin" = { contains = ["version 0.0.0-conformance\n"] }
+
+[[steps]]
+program = "git"
+args = ["-C", "${scratch}/linked", "diff", "--cached", "--name-only"]
+[steps.expect]
+exit = 0
+stdout_exact = ".github/relkit.pin\n"
+
+[[steps]]
+args = ["protect", "check", "--json"]
+[steps.env]
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 0
+json = """
+{"status": "ok", "data": {"guard": "valid", "commit_guard": "valid"}, "errors": [], "warnings": []}
+"""

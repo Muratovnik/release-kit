@@ -76,12 +76,25 @@ pub fn archive_name(target: &str) -> String {
     }
 }
 
+/// The README every archive of the first release carries beside the executable.
+pub const README: &[u8] = b"# relkit\n\nPacked by the conformance suite.\n";
+
 /// Pack `executable` as the release archive for `target` into `directory`.
 pub fn pack(executable: &Path, target: &str, directory: &Path) -> Result<Packed, String> {
+    pack_with_readme(executable, target, directory, README)
+}
+
+/// [`pack`] with `readme` beside the executable: another README makes another archive,
+/// and another digest, of the same executable.
+pub fn pack_with_readme(
+    executable: &Path,
+    target: &str,
+    directory: &Path,
+    readme: &[u8],
+) -> Result<Packed, String> {
     let bytes = std::fs::read(executable)
         .map_err(|error| format!("cannot read {}: {error}", executable.display()))?;
     let file = archive_name(target);
-    let readme: &[u8] = b"# relkit\n\nPacked by the conformance suite.\n";
     let name = executable_name(target);
     let archive = if is_windows(target) {
         zip(&[("README.md", readme, 0o644), (name, &bytes, 0o755)])?

@@ -1,0 +1,28 @@
+description = """
+`relkit update --json` cannot ask for confirmation, since standard output carries the
+JSON result: without --dry-run or --yes it refuses with exit 2 and
+confirmation_required before it reads the tree or the release, and writes nothing."""
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"README.md" = "# Example\n"
+
+[run]
+args = ["update", "--json"]
+
+[run.env]
+RELKIT_DELEGATE = "0"
+
+[expect]
+exit = 2
+json = """
+{
+  "command": ["update"],
+  "status": "refused",
+  "data": {},
+  "errors": [{"code": "confirmation_required"}]
+}
+"""
+staged = []
+files_absent = [".github/relkit.pin", ".github/relkit", ".github/relkit.pyz"]

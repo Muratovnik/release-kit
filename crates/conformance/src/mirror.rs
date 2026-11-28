@@ -140,7 +140,17 @@ pub struct Served {
 impl Served {
     /// Pack `relkit` into `directory` and serve it.
     pub fn start(relkit: &Path, directory: &Path) -> Result<Served, String> {
-        let packed = pack::pack(relkit, &pack::host_target(), directory)?;
+        Served::start_with_readme(relkit, directory, pack::README)
+    }
+
+    /// [`Served::start`] with `readme` in the archive: a release of the same relkit
+    /// whose archive has another digest.
+    pub fn start_with_readme(
+        relkit: &Path,
+        directory: &Path,
+        readme: &[u8],
+    ) -> Result<Served, String> {
+        let packed = pack::pack_with_readme(relkit, &pack::host_target(), directory, readme)?;
         pack::write_sums(directory, std::slice::from_ref(&packed))?;
         let mirror = Mirror::serve(directory)
             .map_err(|error| format!("cannot start the release mirror: {error}"))?;
@@ -163,6 +173,19 @@ impl Served {
 
 /// The placeholders [`Served::placeholder`] answers.
 pub const PLACEHOLDERS: [&str; 4] = ["mirror", "archive", "archive_size", "archive_sha256"];
+
+/// The README of the second release's archive, which gives it another digest.
+pub const NEXT_README: &[u8] =
+    b"# relkit\n\nPacked by the conformance suite as the next release.\n";
+
+/// The placeholders of the second release of `fixture.next_release`: each names for it
+/// what the placeholder without `next_` names for the first.
+pub const NEXT_PLACEHOLDERS: [&str; 4] = [
+    "next_mirror",
+    "next_archive",
+    "next_archive_size",
+    "next_archive_sha256",
+];
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex

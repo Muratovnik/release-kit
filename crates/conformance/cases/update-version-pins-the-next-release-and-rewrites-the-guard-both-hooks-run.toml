@@ -1,0 +1,169 @@
+description = """
+`relkit update --release vX.Y.Z --yes` on the pin layout with the native guard
+installed, end to end. The next release is on a mirror of its own, with an archive of
+another digest. The update downloads its sha256.sum and archive, writes
+.github/relkit.pin for it, stages exactly that file, runs the candidate's --version and
+audit, and then rewrites the guard: the copy of the pin in hooks/relkit-guard/ names the
+new release, and the record accepts the new pin's digest. The pin is the one input whose
+digest changes, so it is the one re-pinned. No `protect install` runs after it: a real
+commit through the commit-msg hook and a real push through the pre-push hook, with no
+mirror named, both run the copy the update rewrote with the new build from the cache, and
+`protect check` accepts the guard. The Rust implementation runs both commands itself
+(RELKIT_DELEGATE=0)."""
+
+[fixture]
+remote = true
+mirror = true
+next_release = true
+without_python = true
+pin_layout = true
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+# The sh wrapper is a program in the index on every system, as `relkit update` stages it.
+[[steps]]
+program = "git"
+args = ["update-index", "--chmod=+x", "--", ".github/relkit"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["protect", "install"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 0
+stdout = ["relkit protect: installed ${root}/.git/hooks/pre-push"]
+
+[[steps]]
+program = "git"
+args = ["add", "--", ".gitattributes"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["commit", "--no-verify", "--quiet", "--message", "chore: keep the wrappers LF"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["update", "--release", "v${relkit_version}", "--yes", "--json"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${next_mirror}"
+RELKIT_DELEGATE = "0"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 0
+stderr = [
+  "relkit update: plan for ${root}: version",
+  "relkit update:   relkit 0.0.0-conformance -> ${relkit_version} (from RELKIT_DOWNLOAD_URL)",
+  "relkit update:   write .github/relkit.pin: sha256:",
+  "relkit update:   re-pinned in the guard: .github/relkit.pin: ",
+  "relkit update: pinned relkit ${relkit_version} in .github/relkit.pin; its candidate passed --version and the audit",
+  "relkit update: rewrote the guard: both hooks run ${root}/.git/hooks/relkit-guard/relkit with relkit ${relkit_version}",
+  "relkit update: review the staged change with `git diff --cached`, then commit it",
+]
+stderr_absent = [
+  "relkit wrapper:",
+  "re-pinned in the guard: relkit.toml",
+  "re-pinned in the guard: .github/relkit: ",
+  "re-pinned in the guard: .github/relkit.ps1",
+  "write .github/relkit:",
+  "write .gitattributes",
+]
+json = """
+{
+  "command": ["update"],
+  "status": "ok",
+  "data": {
+    "mode": "version",
+    "state": "installed",
+    "plan_sha256": "${any}",
+    "plan": {
+      "schema": 1,
+      "mode": "version",
+      "pinned": {"version": "0.0.0-conformance"},
+      "release": {
+        "version": "${relkit_version}",
+        "url": "https://example.invalid/release-kit/releases/download/v${relkit_version}",
+        "source": "RELKIT_DOWNLOAD_URL",
+        "assets": [{"file": "${next_archive}", "sha256": "${next_archive_sha256}"}]
+      },
+      "files": [{"path": ".github/relkit.pin", "action": "write", "mode": "100644"}],
+      "repinned": [{"input": ".github/relkit.pin"}]
+    },
+    "written": [".github/relkit.pin"],
+    "guard": {"cache": "${any}"}
+  },
+  "errors": [],
+  "warnings": []
+}
+"""
+staged = [".github/relkit.pin"]
+mirror_requests = ["GET ${archive} 200"]
+
+[steps.expect.files]
+".github/relkit.pin" = { contains = [
+  "format 1\nversion ${relkit_version}\nurl https://example.invalid/release-kit/releases/download/v${relkit_version}\n",
+  " ${next_archive} ${next_archive_size} ${next_archive_sha256}\n",
+] }
+".git/hooks/relkit-guard/relkit.pin" = { contains = [
+  "version ${relkit_version}\n",
+  " ${next_archive} ${next_archive_size} ${next_archive_sha256}\n",
+] }
+".git/hooks/relkit-guard/guard.toml" = { contains = [
+  "\".github/relkit.pin\" = [\"${sha256:.github/relkit.pin}\"]\n",
+] }
+
+[steps.expect.index]
+".github/relkit" = "100755"
+".github/relkit.pin" = "100644"
+
+[[steps]]
+args = ["protect", "check", "--json"]
+[steps.env]
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 0
+json = """
+{"status": "ok", "data": {"guard": "valid", "commit_guard": "valid"}, "errors": [], "warnings": []}
+"""
+
+# No mirror from here on: the hooks' copy finds the new build in the cache.
+[[steps]]
+program = "git"
+args = ["commit", "--quiet", "--message", "chore: pin relkit ${relkit_version}"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+[steps.expect]
+exit = 0
+stderr_absent = ["relkit wrapper:", "relkit audit"]
+
+[[steps]]
+program = "git"
+args = ["push", "origin", "main"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+[steps.expect]
+exit = 0
+stdout = ["relkit audit: passed (3 pushed commit(s) checked) (owner policy enforced)"]
+stderr = ["main -> main"]
+stderr_absent = ["relkit wrapper:", "drifted", "failed"]
+mirror_requests = ["GET ${archive} 200"]

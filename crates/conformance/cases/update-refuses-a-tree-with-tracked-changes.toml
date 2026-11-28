@@ -1,0 +1,40 @@
+description = """
+`relkit update` writes and stages files of the tree, so it refuses with exit 2 while a
+tracked file has changes: the refusal counts and names them and says nothing is stashed.
+It downloads nothing and writes nothing. An untracked file the update does not write is
+no reason to refuse."""
+
+[fixture]
+mirror = true
+pin_layout = true
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"README.md" = "# Example\n"
+
+[fixture.worktree.files]
+"README.md" = "# Example, edited\n"
+"notes.txt" = "untracked\n"
+
+[run]
+args = ["update", "--release", "v1.2.3", "--yes", "--json"]
+
+[run.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+
+[expect]
+exit = 2
+stderr = [
+  "relkit update: update requires a clean tracked tree (1 change(s) in ${root}: README.md); commit or restore them, nothing is stashed",
+]
+stderr_absent = ["notes.txt"]
+json = """
+{"command": ["update"], "status": "refused", "errors": [{"code": "update_error"}]}
+"""
+staged = []
+mirror_requests = []
+
+[expect.files]
+"README.md" = "# Example, edited\n"

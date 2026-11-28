@@ -1,0 +1,47 @@
+description = """
+The options of the Python implementation's update that this build withdrew are refused
+as invalid arguments with exit 2, each with what replaced it: --rollback and
+--prune-backups by Git, which holds the previous files; --repository, --artifact and
+--sha256 by the repository this build names or a mirror with its sha256.sum. Nothing
+is read from the network or written."""
+
+[fixture]
+mirror = true
+pin_layout = true
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"README.md" = "# Example\n"
+
+[[steps]]
+args = ["update", "--rollback", "--json"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 2
+stderr = ["--rollback is withdrawn: ", "git restore"]
+json = """
+{"command": ["update"], "status": "refused", "errors": [{"code": "invalid_arguments"}]}
+"""
+mirror_requests = []
+
+[[steps]]
+args = [
+  "update", "--prune-backups", "--repository", "example/release-kit",
+  "--artifact", "relkit.pyz", "--sha256", "0000",
+]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 2
+stderr = [
+  "--prune-backups is withdrawn: update keeps no backups",
+  "--repository is withdrawn: ",
+  "--artifact is withdrawn: serve the release's archives and sha256.sum from a mirror",
+  "--sha256 is withdrawn: ",
+]
+staged = []
+mirror_requests = []

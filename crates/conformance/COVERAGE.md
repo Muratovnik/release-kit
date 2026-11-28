@@ -19,9 +19,9 @@ Status:
 
 This table covers `relkit audit` in the worktree scope (the default) with owner policy
 and engines; the index, commit, push and history scopes and published history have
-sections of their own, and so do `notes`, `release next` and `protect`. `update` and
-the other `release` actions are later slices; their rows appear only where a case of
-these scopes also touches them.
+sections of their own, and so do `notes`, `release next`, `protect` and `update`. The
+other `release` actions are later slices; their rows appear only where a case of these
+scopes also touches them.
 
 ## Commands and flags
 
@@ -335,6 +335,28 @@ the tree both layouts, so each implementation reaches the hooks it would write.
 | a tree on the zipapp layout is refused by the Rust implementation, naming `relkit update` ([dx-guard-5](DIFFERENCES.md#dx-guard-5)) | port | `protect-install-refuses-a-tree-on-the-zipapp-layout` |
 | `protect check`: an intact guard passes, a changed input fails with exit 1 and names it, a drifted commit guard is a `commit_guard` warning | port | `protect-check-intact-guard-passes`, `protect-check-names-a-changed-input`, `protect-check-drifted-commit-guard-is-a-warning`; each hook state through the `audit --owner` cases above, which share the check |
 | `protect check` with `--dry-run` or `--plan-hash`: exit 2, `invalid_arguments` | port | `protect-check-refuses-dry-run-and-plan-hash` |
+
+## Pin maintenance (`update`)
+
+`update` on the pin layout is the Rust implementation's ([dx-update-1](DIFFERENCES.md#dx-update-1)):
+the reference updates `.github/relkit.pyz`. The cases serve a second release of the relkit
+under test on a mirror of its own (`fixture.next_release`), so an update of the version
+downloads, checks and runs a real candidate.
+
+| Behaviour | Status | Cases |
+| --- | --- | --- |
+| `--json` without `--dry-run` or `--yes`: exit 2, `confirmation_required`, nothing read | port | `update-json-without-yes-or-dry-run-needs-confirmation` |
+| mode `version`: the release's `sha256.sum` and archives downloaded and checked, the pin written and staged, the candidate's `--version` and audit run, then the guard both hooks run rewritten, with no `protect install` | port, simplified | `update-version-pins-the-next-release-and-rewrites-the-guard-both-hooks-run` |
+| mode `current`: nothing downloaded, written or re-pinned; a guard that no longer accepts the tree is a `guard_not_current` warning naming `--refresh-guard` | port, simplified | `update-current-says-the-release-is-pinned-and-re-pins-nothing` |
+| "re-pinned" only for an input whose digest changes; an update of the version re-pins only the files it writes, another changed input refuses with exit 2 naming it and `--refresh-guard`; with `--refresh-guard` it is re-pinned too | port, simplified | `update-version-refuses-a-changed-input-it-does-not-write-without-refresh-guard`, `update-version-pins-the-next-release-and-rewrites-the-guard-both-hooks-run`; the sets by the Rust unit tests in `crates/relkit/src/update/tests.rs` |
+| `--dry-run` writes nothing; the plan and its `plan_sha256` are stable across runs; another `--plan-hash` refuses with exit 2 | port | `update-dry-run-writes-nothing-and-plan-hash-binds-the-apply`; the plan's bytes and digest by the Rust unit tests |
+| a failed candidate restores the tree: written paths from `HEAD`, created ones removed, nothing staged | port, simplified | `update-failed-candidate-restores-the-tree`; the restore by the Rust unit tests |
+| the sh wrapper indexed as 100755, missing wrappers written, `.gitattributes` keeping them LF; exactly those paths staged | port | `update-indexes-the-sh-wrapper-as-a-program-and-keeps-the-wrappers-lf` |
+| a linked worktree: its pin written and staged there, the guard accepting both worktrees' pins | port | `update-in-a-linked-worktree-keeps-the-pin-of-the-other` |
+| refused with exit 2 before a download: tracked changes, a foreign pre-push hook, a pending update or move, a mirror without `--release` (named by its variable, never its value) | port | `update-refuses-a-tree-with-tracked-changes`, `update-refuses-a-foreign-pre-push-hook-before-it-downloads`, `update-refuses-while-an-earlier-update-is-pending`, `update-from-a-mirror-needs-the-release-named` |
+| `--rollback`, `--prune-backups`, `--repository`, `--artifact`, `--sha256`: exit 2, `invalid_arguments`, each naming what replaced it | withdrawn | `update-withdrawn-options-name-what-replaced-them` |
+| a tree on the zipapp layout: the move to the native build | later slice | refused with exit 2, naming `python .github/relkit.pyz update`: `update-on-the-zipapp-layout-refuses-the-move-this-build-does-not-carry` |
+| the latest release from the repository's `releases/latest` redirect | not black-box | no case reaches GitHub; the tag read from the redirect by the Rust unit tests |
 
 ## Release notes (`notes`)
 

@@ -1,0 +1,101 @@
+description = """
+`relkit update` writes the layout a tree on the pin needs, not only the pin, and stages
+it: the sh wrapper is indexed with mode 100755 on every system, the PowerShell wrapper it
+lacked is written, and .gitattributes gets the lines that keep the wrappers and the pin
+LF. No guard is installed, so the update says so and writes none. The staged change is
+exactly those paths, and a later `git status` shows nothing else changed. The Rust
+implementation runs the command itself (RELKIT_DELEGATE=0)."""
+
+[fixture]
+mirror = true
+next_release = true
+pin_layout = true
+config = [["core.fileMode", "false"], ["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[[steps]]
+program = "git"
+args = ["update-index", "--chmod=-x", "--", ".github/relkit"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["rm", "--quiet", "--", ".github/relkit.ps1"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["commit", "--no-verify", "--quiet", "--message", "chore: an older layout"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["update", "--release", "v${relkit_version}", "--yes", "--json"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${next_mirror}"
+RELKIT_DELEGATE = "0"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 0
+stderr = [
+  "relkit update:   mode .github/relkit: ",
+  "relkit update:   create .github/relkit.ps1: none -> ",
+  "relkit update:   create .gitattributes: none -> ",
+  "relkit update: pinned relkit ${relkit_version} in .github/relkit.pin",
+]
+stderr_absent = ["re-pinned", "rewrote the guard"]
+json = """
+{
+  "status": "ok",
+  "data": {
+    "mode": "version",
+    "state": "installed",
+    "guard": null,
+    "plan": {
+      "guard": null,
+      "repinned": [],
+      "files": [
+        {"path": ".github/relkit.pin", "action": "write", "mode": "100644"},
+        {"path": ".github/relkit", "action": "mode", "mode": "100755"},
+        {"path": ".github/relkit.ps1", "action": "create", "before_sha256": null, "mode": "100644"},
+        {"path": ".gitattributes", "action": "create", "before_sha256": null, "mode": "100644"}
+      ]
+    }
+  },
+  "errors": [],
+  "warnings": []
+}
+"""
+staged = [".gitattributes", ".github/relkit", ".github/relkit.pin", ".github/relkit.ps1"]
+
+[steps.expect.index]
+".github/relkit" = "100755"
+".github/relkit.ps1" = "100644"
+".github/relkit.pin" = "100644"
+".gitattributes" = "100644"
+
+[steps.expect.files]
+".gitattributes" = """
+/.github/relkit text eol=lf
+/.github/relkit.ps1 text eol=lf
+/.github/relkit.pin text eol=lf
+"""
+
+[[steps]]
+program = "git"
+args = ["status", "--porcelain=v1", "--untracked-files=all"]
+[steps.expect]
+exit = 0
+stdout = ["M  .github/relkit\n", "M  .github/relkit.pin\n", "A  .github/relkit.ps1\n", "A  .gitattributes\n"]

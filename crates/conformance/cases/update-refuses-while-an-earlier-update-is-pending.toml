@@ -1,0 +1,65 @@
+description = """
+`relkit update` refuses with exit 2, before it reads the release or the tree, while an
+earlier update has not finished: a pending receipt of the Python implementation's update
+in the Git directory names the zipapp that can recover it, and a pending record of a move
+to the native build names docs/updates.md, which describes putting the tree and the hooks
+back. Neither is changed, and nothing is downloaded or staged."""
+
+[fixture]
+mirror = true
+pin_layout = true
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"README.md" = "# Example\n"
+
+[fixture.git_dir."relkit-update.json"]
+text = '{"schema": 1, "state": "pending"}'
+
+[fixture.git_dir."relkit-pyz-layout/record.json"]
+text = '{"schema": 1, "state": "pending"}'
+
+[[steps]]
+args = ["update", "--release", "v1.2.3", "--yes", "--json"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 2
+stderr = [
+  "relkit update: an update by the Python implementation did not finish: ${root}/.git/relkit-update.json is pending",
+  "`python .github/relkit.pyz update --rollback`",
+]
+json = """
+{"command": ["update"], "status": "refused", "errors": [{"code": "update_error"}]}
+"""
+staged = []
+mirror_requests = []
+
+[steps.expect.files]
+".git/relkit-update.json" = '{"schema": 1, "state": "pending"}'
+
+# Once that receipt is recovered, the pending move record still stops the update.
+[[steps]]
+program = "relkit-case-command"
+args = ["write", ".git/relkit-update.json", '{"schema": 1, "state": "rolled-back"}']
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["update", "--release", "v1.2.3", "--yes"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 2
+stderr = [
+  "relkit update: a move to the native build did not finish: ${root}/.git/relkit-pyz-layout/record.json is pending",
+  "as docs/updates.md describes",
+]
+staged = []
+mirror_requests = []
+
+[steps.expect.files]
+".git/relkit-pyz-layout/record.json" = '{"schema": 1, "state": "pending"}'

@@ -1,0 +1,149 @@
+description = """
+An update of the version re-pins in the guard only the files it writes. relkit.toml has
+changed since the guard was installed, so `relkit update --release vX.Y.Z --yes`, with no
+--plan-hash, refuses with exit 2 instead of accepting it: the refusal names relkit.toml
+and `relkit update --release vX.Y.Z --refresh-guard`, and the tree, the index and the
+guard stay as they were. With --refresh-guard the same update re-pins relkit.toml beside
+the pin, says so in its plan, and a real push through the rewritten guard passes. The
+Rust implementation runs the commands itself (RELKIT_DELEGATE=0)."""
+
+[fixture]
+remote = true
+mirror = true
+next_release = true
+without_python = true
+pin_layout = true
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[[steps]]
+program = "git"
+args = ["update-index", "--chmod=+x", "--", ".github/relkit"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["protect", "install"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "relkit-case-command"
+args = ["write", "relkit.toml", "[exposure]\n# reviewed later\n"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["add", "--", ".gitattributes", "relkit.toml"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["commit", "--no-verify", "--quiet", "--message", "chore: change the settings"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["update", "--release", "v${relkit_version}", "--yes", "--json"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${next_mirror}"
+RELKIT_DELEGATE = "0"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 2
+stderr = [
+  "relkit update: the guard does not accept relkit.toml ",
+  "an update of the version re-pins only the files it writes",
+  "`relkit update --release v${relkit_version} --refresh-guard`",
+]
+stderr_absent = ["rewrote the guard", "pinned relkit ${relkit_version} in", "relkit wrapper:"]
+json = """
+{
+  "command": ["update"],
+  "status": "refused",
+  "data": {"mode": "version", "state": "planned"},
+  "errors": [{"code": "update_error"}]
+}
+"""
+staged = []
+
+[steps.expect.files]
+".github/relkit.pin" = { contains = ["version 0.0.0-conformance\n"] }
+".git/hooks/relkit-guard/relkit.pin" = { contains = ["version 0.0.0-conformance\n"] }
+
+[steps.expect.files_text_absent]
+".git/hooks/relkit-guard/guard.toml" = ["${sha256:relkit.toml}"]
+
+[[steps]]
+args = ["update", "--release", "v${relkit_version}", "--refresh-guard", "--yes", "--json"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${next_mirror}"
+RELKIT_DELEGATE = "0"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 0
+stderr = [
+  "relkit update:   re-pinned in the guard: .github/relkit.pin: ",
+  "relkit update:   re-pinned in the guard: relkit.toml: ",
+  "relkit update: rewrote the guard: both hooks run ${root}/.git/hooks/relkit-guard/relkit with relkit ${relkit_version}",
+]
+json = """
+{
+  "status": "ok",
+  "data": {
+    "mode": "version",
+    "state": "installed",
+    "plan": {"repinned": ["<any order>", {"input": ".github/relkit.pin"}, {"input": "relkit.toml"}]}
+  },
+  "errors": [],
+  "warnings": []
+}
+"""
+staged = [".github/relkit.pin"]
+
+[steps.expect.files]
+".git/hooks/relkit-guard/guard.toml" = { contains = [
+  "\"relkit.toml\" = [\"${sha256:relkit.toml}\"]\n",
+  "\".github/relkit.pin\" = [\"${sha256:.github/relkit.pin}\"]\n",
+] }
+
+[[steps]]
+program = "git"
+args = ["commit", "--quiet", "--message", "chore: pin relkit ${relkit_version}"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["push", "origin", "main"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+[steps.expect]
+exit = 0
+stderr = ["main -> main"]
+stderr_absent = ["relkit wrapper:", "drifted"]
