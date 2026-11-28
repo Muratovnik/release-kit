@@ -3,8 +3,14 @@
 betterleaks_config = ".gitleaks.toml"
 
 # Synthetic fixtures contain the material the structural rules detect. This is
-# not adoption debt and does not turn off the independent secret scanner.
-exclude = ["tests/*", "crates/conformance/cases/*"]
+# not adoption debt and does not turn off the independent secret scanner. The
+# Rust test modules hold the same kind of fixtures as tests/.
+exclude = [
+    "tests/*",
+    "crates/conformance/cases/*",
+    "crates/*/tests.rs",
+    "crates/*/tests/*",
+]
 
 # One entry per published release, generated from the commits of its range, so every
 # bullet carries the commit it describes. A version that was never tagged has nothing a
