@@ -490,3 +490,66 @@ fn a_missing_hook_or_record_names_what_to_install() {
     let problem = repository.problem().expect("no hook");
     assert!(problem.starts_with("owner pre-push guard is not installed at "));
 }
+
+#[test]
+fn a_commit_is_told_to_restore_a_required_input_and_to_refresh_any_other() {
+    let digest = |seed: char| seed.to_string().repeat(64);
+    let text = format!(
+        "format = 1\ntemplate = 1\nwrapper = \"{d}\"\npin = \"{d}\"\n\n[accepted]\n\
+         \".betterleaks.toml\" = [\"{d}\"]\n\".github/relkit\" = [\"{d}\"]\n\
+         \"relkit.toml\" = [\"{d}\"]\n",
+        d = digest('d')
+    );
+    let record = record::parse(text.as_bytes()).expect("a record");
+    let input = |path: &str, optional: bool| Input {
+        path: path.to_owned(),
+        section: Section::Accepted,
+        optional,
+    };
+    let gone = || Err(std::io::Error::from(ErrorKind::NotFound));
+    // The guard's own split: a required input that is not found is missing, an optional
+    // one is the absence a set may hold, and a changed file has a new digest.
+    let observed = vec![
+        (
+            input(".github/relkit", false),
+            record::classify(gone(), false),
+        ),
+        (
+            input(".betterleaks.toml", true),
+            record::classify(gone(), true),
+        ),
+        (
+            input("relkit.toml", false),
+            record::classify(Ok(b"[exposure]\n".to_vec()), false),
+        ),
+    ];
+    let warnings: Vec<(String, String)> = input_changes(&record, observed)
+        .iter()
+        .map(|drift| (drift.input.clone(), commit_warning(drift)))
+        .collect();
+    assert_eq!(warnings.len(), 3, "{warnings:?}");
+    let refresh = "the push will need `relkit update --refresh-guard` once the change is reviewed";
+    let (name, required) = &warnings[0];
+    assert_eq!(name, ".github/relkit");
+    assert_eq!(
+        required,
+        "this commit changes .github/relkit, which the owner pre-push guard pins: missing \
+         from the tree; it is a required guarded input, so the push will be refused until \
+         .github/relkit is restored"
+    );
+    assert!(!required.contains("--refresh-guard"), "{required}");
+    for (name, warning) in &warnings[1..] {
+        assert!(
+            warning.starts_with(&format!(
+                "this commit changes {name}, which the owner pre-push guard pins: current "
+            )),
+            "{warning}"
+        );
+        assert!(warning.ends_with(refresh), "{warning}");
+    }
+    assert!(
+        warnings[1].1.contains("current absent is not among"),
+        "{}",
+        warnings[1].1
+    );
+}

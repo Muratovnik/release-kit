@@ -137,7 +137,7 @@ pub(super) fn pre_push_problem(
     }
     let lines: Vec<String> = changes
         .iter()
-        .map(|(input, change)| format!("{input}: {change}"))
+        .map(|drift| format!("{}: {}", drift.input, drift.detail))
         .collect();
     Some(format!(
         "owner pre-push guard has drifted: {}\n  {}\nReview these exact inputs and obtain any \
@@ -194,14 +194,35 @@ pub fn commit_warnings(root: &Path, touched: &[String]) -> Vec<(String, String)>
     };
     input_changes(&record, record::observe_each(root, guarded))
         .into_iter()
-        .map(|(input, change)| {
-            let message = format!(
-                "this commit changes {input}, which the owner pre-push guard pins: {change}; \
-                 the push will need `relkit update --refresh-guard` once the change is reviewed"
-            );
-            (input, message)
+        .map(|drift| {
+            let message = commit_warning(&drift);
+            (drift.input, message)
         })
         .collect()
+}
+
+/// What a commit is told of one guarded input it changes that the pre-push guard will
+/// find outside its reviewed set. A refresh records a changed input, and the absence of
+/// an optional one, so the push will need it. A required input that is gone cannot be
+/// recorded at all: the push stays refused until the file is back.
+fn commit_warning(drift: &Drift) -> String {
+    let Drift {
+        input,
+        detail,
+        missing,
+    } = drift;
+    if *missing {
+        format!(
+            "this commit changes {input}, which the owner pre-push guard pins: {detail}; it \
+             is a required guarded input, so the push will be refused until {input} is \
+             restored"
+        )
+    } else {
+        format!(
+            "this commit changes {input}, which the owner pre-push guard pins: {detail}; the \
+             push will need `relkit update --refresh-guard` once the change is reviewed"
+        )
+    }
 }
 
 /// Why commits are not being checked against the owner policy, or `None`. As with the
@@ -329,20 +350,38 @@ pub fn reviewed(guard: &Path) -> Result<Record, String> {
     Ok(record)
 }
 
-/// Each observed guarded input whose state is not in its reviewed set: its name and what
-/// is wrong with it. Only an input that is not found is absent, and only the secret
-/// policy may be; any other answer about an input refuses it with the error.
-fn input_changes(record: &Record, observed: Vec<(Input, State)>) -> Vec<(String, String)> {
+/// One guarded input whose state is not in its reviewed set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Drift {
+    input: String,
+    /// What is wrong with it, as the guard names it.
+    detail: String,
+    /// A required input that is not found ([`State::Missing`]); an optional one that is
+    /// not found is the absence its set may hold.
+    missing: bool,
+}
+
+/// Each observed guarded input whose state is not in its reviewed set. Only an input
+/// that is not found is absent, and only the secret policy may be; any other answer
+/// about an input refuses it with the error.
+fn input_changes(record: &Record, observed: Vec<(Input, State)>) -> Vec<Drift> {
     let mut changes = Vec::new();
+    let mut push = |input: String, detail: String, missing: bool| {
+        changes.push(Drift {
+            input,
+            detail,
+            missing,
+        });
+    };
     for (input, state) in observed {
         let observed = match state {
             State::Entry(entry) => entry,
             State::Missing => {
-                changes.push((input.path, "missing from the tree".to_owned()));
+                push(input.path, "missing from the tree".to_owned(), true);
                 continue;
             }
             State::Unexaminable(error) => {
-                changes.push((input.path, format!("cannot be examined: {error}")));
+                push(input.path, format!("cannot be examined: {error}"), false);
                 continue;
             }
         };
@@ -357,7 +396,7 @@ fn input_changes(record: &Record, observed: Vec<(Input, State)>) -> Vec<(String,
             Some(set) if set.contains(&observed) => continue,
             Some(set) => format!("current {observed} is not among the {} reviewed", set.len()),
         };
-        changes.push((input.path, change));
+        push(input.path, change, false);
     }
     changes
 }

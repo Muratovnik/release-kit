@@ -153,8 +153,9 @@ for the push's destination, and runs no link engine. Commit scope
 nothing was judged); each finding is a `check_failed` error. Under `--owner` and the
 native guard, each guarded input the commit changes, and the guard does not accept as
 the tree now holds it, adds a `guarded_input_changed` warning with its `path`: the push
-will need `relkit update --refresh-guard`. It changes no exit code. Owner-mode audits
-report a commit guard problem as a `commit_guard` warning.
+will need `relkit update --refresh-guard`, or, for a required input the commit removes,
+the file restored. It changes no exit code. Owner-mode audits report a commit guard
+problem as a `commit_guard` warning.
 
 `engine_cleanup_unconfirmed` is an exit `2` refusal: owned engine descendants
 could not be confirmed stopped. The entire scanner workspace is retained. Verify
