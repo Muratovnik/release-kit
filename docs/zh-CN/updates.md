@@ -121,6 +121,14 @@ python /path/to/trusted/relkit.pyz update --root . --artifact /path/to/trusted/r
 当项目中更旧的 CLI 缺少修复能力时，外部 zipapp 同样可以运行 `update --root . --refresh-guard`。
 此后的更新使用项目自己的命令；构建 release-kit 并不会迁移任何项目。
 
+原生 relkit 则会把采用这种布局的树一次性迁移到原生构建：在其中运行 `relkit update` 会写入并暂存
+`.github/relkit.pin` 及其包装脚本，用 `git rm` 删除 `.github/relkit.pyz`，并写入原生防护。只要
+zipapp 防护不接受这棵树，它就会拒绝执行；请先审查改动，再用
+`python .github/relkit.pyz update --refresh-guard` 重新固定。迁移会列出但不改动以下内容：此前 zipapp
+更新留下的回执和备份及其总大小、仍提到 `relkit.pyz` 的被跟踪文件，以及并非 release-kit 写入、
+却会调用 zipapp 的钩子。`--rollback` 不会撤销迁移；参见
+[恢复已迁移到原生构建的树](#恢复已迁移到原生构建的树)。
+
 恢复最近一次事务（包括仅刷新防护的那种）：
 
 ```text
@@ -133,6 +141,36 @@ python .github/relkit.pyz update --rollback
 及其所有子进程均已停止后，才能删除这个锁文件并请求回滚；仅确认父进程 PID 已停止是不够的。
 存在未完成的回执时，必须先回滚才能再次更新。退出码 `0` 表示成功、无操作或 dry-run；退出码
 `2` 表示拒绝或运行失败，但并不证明没有产生任何影响。
+
+## 恢复已迁移到原生构建的树
+
+迁移在做出任何改动之前，会在 Git 公共目录（`git rev-parse --git-common-dir`）中写入一份记录
+`relkit-pyz-layout/record.json`，状态为 `pending`；原生防护写入后，记录的状态变为 `moved`。
+对每棵已迁移的树，记录保存其 `head` 以及索引中当时的文件：路径、是否存在、模式、blob 和
+SHA-256。对整个仓库，记录保存钩子目录（`hooks_path`；为 `null` 时即 Git 公共目录下的
+`hooks/`），以及此前的 `pre-push`、`commit-msg` 和 `relkit-commit-guard.pyz` 及其 SHA-256。
+它们的字节保存在记录旁的 `relkit-pyz-layout/hooks/` 中；但当记录以 `blob` 指明提交防护的副本时
+除外：那就是树中 zipapp 的字节，由 Git 保存。之后对另一个工作树的迁移只会添加它自己的树。
+候选未通过检查时，迁移会自行恢复这棵树并删除记录；在更晚阶段中断的迁移会让记录保持
+`pending`，在树和钩子恢复之前，`relkit update` 会拒绝执行。
+
+恢复是一组按顺序执行的步骤，而不是一条命令。它先恢复记录中列出的每一棵树，再恢复钩子：
+
+1. 恢复每一棵树。如果它的迁移已经提交，就撤销该提交但不提交撤销：
+   `git revert --no-commit <commit>`。否则，对该树条目中标为存在的每个文件，用
+   `git restore --source=<head> --staged --worktree -- <path>` 从条目的 `head` 恢复；对标为不存在
+   的每个文件，用 `git rm --force --quiet --ignore-unmatch -- <path>` 删除。
+2. 在钩子目录中恢复钩子。把 `relkit-pyz-layout/hooks/pre-push` 和
+   `relkit-pyz-layout/hooks/commit-msg` 复制回去；如果记录给出了模式，就让它们可执行
+   （`chmod 755`）。当记录以 `blob` 指明提交防护的副本时，从恢复后的 `.github/relkit.pyz`
+   复制它（`git cat-file blob <blob>` 给出相同的字节）；否则从其 `saved` 指明的文件复制。
+   删除记录中标为不存在的钩子。然后删除原生防护 `relkit-guard/`。
+3. 检查结果。每个恢复后文件的 SHA-256 都与记录中保存的一致，并且
+   `python .github/relkit.pyz protect check` 通过。提交恢复后的树：这次提交和下一次 push
+   都会经过恢复后的 zipapp 钩子，它们需要 Python。
+4. 从 Git 公共目录中删除 `relkit-pyz-layout/`。之后 `relkit update` 可以再次迁移这棵树。
+
+在第 3 步的检查通过之前请保留记录：它是此前钩子的唯一副本。
 
 ## 备份保留
 

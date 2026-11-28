@@ -353,7 +353,14 @@ holds `mode`, `pinned` (`version`, `sha256` of the pin), `release` (`version`, `
 `repinned` (each guarded `input` whose accepted digests change, with `added` digests and
 their `worktrees`, and `dropped`) and `guard` (the `protect install` plan, or `null`).
 A guard that no longer accepts the tree in mode `current` is a `guard_not_current`
-warning. `--rollback`, `--prune-backups`, `--repository`, `--artifact` and `--sha256`
+warning. In a tree on the zipapp layout the mode is `move`: `pinned` is the zipapp's
+version and digest (`version` `null` when it declares none), `files` ends with
+`.github/relkit.pyz`, action `remove`, with `after_sha256` and `mode` `null`, and the plan
+adds `lists` (`python_update` with `receipt`, `backups` of `path` and `size` and their
+total `size`; `mentions`, the tracked files naming `relkit.pyz`; `hooks`, the hooks
+release-kit did not write that call the zipapp) and `record`, the path of the move's
+record. Applied, it also returns `removed`, `record` and `guard.removed` (the zipapp
+guard's copy, removed by a repository's first move). `--rollback`, `--prune-backups`, `--repository`, `--artifact` and `--sha256`
 are withdrawn there: `invalid_arguments`, naming what replaced each.
 
 ## Reviewed update plans

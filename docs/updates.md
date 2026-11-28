@@ -152,6 +152,16 @@ An external zipapp can also run `update --root . --refresh-guard` when an older
 project CLI lacks repair support. Future updates use the project's own command;
 building release-kit does not migrate projects.
 
+The native relkit moves a tree on this layout to the native build instead, once:
+`relkit update` in it writes and stages `.github/relkit.pin` and its wrappers, removes
+`.github/relkit.pyz` with `git rm` and writes the native guard. It refuses while the
+zipapp guard does not accept the tree; review the change and re-pin it with
+`python .github/relkit.pyz update --refresh-guard` first. The move lists, and leaves as
+they are, the receipt and backups of earlier zipapp updates with their total size, the
+tracked files that still mention `relkit.pyz` and the hooks release-kit did not write
+that call the zipapp. `--rollback` does not undo a move; see
+[Restoring a tree moved to the native build](#restoring-a-tree-moved-to-the-native-build).
+
 Restore the most recent transaction, including guard-only refresh, with:
 
 ```text
@@ -166,6 +176,45 @@ Verify that the updater and all its owned descendants stopped before removing
 that exact lock and requesting rollback; a stopped parent PID alone is insufficient.
 A pending receipt requires rollback before another update. Exit `0` means success,
 no-op or dry-run; `2` means refusal or operational failure, not proof of no effects.
+
+## Restoring a tree moved to the native build
+
+Before a move changes anything, it writes a record, `relkit-pyz-layout/record.json` in
+the Git common directory (`git rev-parse --git-common-dir`), in the state `pending`; the
+record says `moved` once the native guard is written. For each tree moved, it holds the
+tree's `head` and its files as the index had them: path, presence, mode, blob and
+SHA-256. For the repository it holds the hooks directory (`hooks_path`, the Git common
+directory's `hooks/` when that is `null`) and its earlier `pre-push`, `commit-msg` and
+`relkit-commit-guard.pyz` with their SHA-256. Their bytes are kept beside the record in
+`relkit-pyz-layout/hooks/`, apart from the commit guard's copy when the record names it
+by a `blob`: those are the bytes of the tree's zipapp, which Git holds. A later move,
+of another worktree, adds only its tree. A failed candidate restores the tree itself and
+removes the record; a move that stopped later leaves the record `pending`, and
+`relkit update` refuses until the tree and the hooks are restored.
+
+The restore is an order of steps, not a command. It puts back every tree the record
+lists, then the hooks:
+
+1. Restore each tree. When its move is committed, revert that commit without
+   committing it: `git revert --no-commit <commit>`. Otherwise restore each file the
+   tree's entry lists as present from the entry's `head` with
+   `git restore --source=<head> --staged --worktree -- <path>`, and remove each file it
+   lists as absent with `git rm --force --quiet --ignore-unmatch -- <path>`.
+2. Restore the hooks in the hooks directory. Copy `relkit-pyz-layout/hooks/pre-push`
+   and `relkit-pyz-layout/hooks/commit-msg` back, and make them executable
+   (`chmod 755`) where the record gives a mode. Copy the commit guard's copy from the
+   restored `.github/relkit.pyz` when the record names its `blob`
+   (`git cat-file blob <blob>` gives the same bytes), else from the file its `saved`
+   names. Remove a hook the record lists as not present. Then remove `relkit-guard/`,
+   the native guard.
+3. Check the result. Each restored file's SHA-256 equals the one the record holds, and
+   `python .github/relkit.pyz protect check` passes. Commit the restored tree: the commit
+   and the next push run through the restored zipapp hooks, which need Python.
+4. Remove `relkit-pyz-layout/` from the Git common directory. `relkit update` can then
+   move the tree again.
+
+Keep the record until the check in step 3 passes: it is the only copy of the earlier
+hooks.
 
 ## Backup retention
 
