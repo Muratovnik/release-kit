@@ -18,14 +18,18 @@
 //! | `verify` | `gh release verify TAG --format json`: GitHub's signed release statement |
 //! | `verify-asset` | `gh release verify-asset TAG FILE --format json` |
 //! | `workflow` | `gh api repos/R/actions/workflows/FILE`, by the workflow's file name |
+//! | `workflow-runs` | `gh api repos/R/actions/workflows/ID/runs[?event=E&head_sha=SHA&per_page=N] [--paginate [--slurp]]` |
 //! | `run` | `gh api repos/R/actions/runs/ID` |
 //! | `jobs` | `gh api repos/R/actions/runs/ID/attempts/N/jobs[?per_page=N] [--paginate [--slurp]]`: the jobs of the run's latest attempt; another attempt has none modelled (404) |
 //! | `run-download` | `gh run download ID --repo R --name NAME --dir DIR`: the artifact's files into DIR |
+//! | `attestation-verify` | `gh attestation verify FILE --source-ref refs/tags/TAG --source-digest SHA --signer-workflow R/PATH --signer-digest SHA --format json`: the provenance a run of the tag signed |
 //!
 //! `api` takes `--hostname github.com`, `--method`/`-X`, `--input`, `--paginate`,
-//! `--slurp` and that one `Accept` header; `release` and `run` commands take
-//! `--repo`/`-R` as `OWNER/REPO` or `github.com/OWNER/REPO`. Any other call, option or
-//! field is unmodelled: refused, so the suite fails the case.
+//! `--slurp` and that one `Accept` header; `release`, `run` and `attestation` commands
+//! take `--repo`/`-R` as `OWNER/REPO` or `github.com/OWNER/REPO`. A run of a tag's push
+//! is invisible to every Actions call until the tag is in `${remote}`, as a release of
+//! `on_tag_push` is. Any other call, option or field is unmodelled: refused, so the
+//! suite fails the case.
 //!
 //! To model another call, add a variant to [`Op`], its name in [`Op::name`], its
 //! parsing in [`parse`] and its answer in [`apply`]; a change it makes is named in
@@ -38,7 +42,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value, json};
 
 use super::{
-    Asset, Call, Effect, Paths, Release, State, journal, load, remote_tags, save, visible,
+    Asset, Call, Effect, Paths, Release, Run, State, journal, load, remote_tags, save, visible,
 };
 use crate::sha256;
 use crate::stand_in::{REFUSED_EXIT, record_refusal};
@@ -101,6 +105,12 @@ enum Op {
     Workflow {
         file: String,
     },
+    WorkflowRuns {
+        workflow: u64,
+        event: Option<String>,
+        head_sha: Option<String>,
+        slurp: bool,
+    },
     Run {
         id: u64,
     },
@@ -113,6 +123,13 @@ enum Op {
         id: u64,
         name: String,
         directory: PathBuf,
+    },
+    AttestationVerify {
+        file: PathBuf,
+        source_ref: String,
+        source_digest: String,
+        signer_workflow: String,
+        signer_digest: String,
     },
 }
 
@@ -136,9 +153,11 @@ impl Op {
             Op::Verify { .. } => "verify",
             Op::VerifyAsset { .. } => "verify-asset",
             Op::Workflow { .. } => "workflow",
+            Op::WorkflowRuns { .. } => "workflow-runs",
             Op::Run { .. } => "run",
             Op::Jobs { .. } => "jobs",
             Op::RunDownload { .. } => "run-download",
+            Op::AttestationVerify { .. } => "attestation-verify",
         }
     }
 }
@@ -406,6 +425,7 @@ fn parse(arguments: &[String]) -> Result<(Op, Option<String>), String> {
         Some("api") => parse_api(&arguments[1..]),
         Some("release") => parse_release(&arguments[1..]),
         Some("run") => parse_run(&arguments[1..]),
+        Some("attestation") => parse_attestation(&arguments[1..]),
         _ => Err("not a modelled gh command".to_owned()),
     }
 }
@@ -435,6 +455,58 @@ fn parse_run(arguments: &[String]) -> Result<(Op, Option<String>), String> {
             id,
             name,
             directory: PathBuf::from(directory),
+        },
+        Some(repository),
+    ))
+}
+
+fn parse_attestation(arguments: &[String]) -> Result<(Op, Option<String>), String> {
+    let Some(rest) = arguments
+        .split_first()
+        .and_then(|(command, rest)| (command == "verify").then_some(rest))
+    else {
+        return Err("only attestation verify is modelled".to_owned());
+    };
+    let found = words(
+        rest,
+        &[
+            "--hostname",
+            "--repo",
+            "-R",
+            "--source-ref",
+            "--source-digest",
+            "--signer-workflow",
+            "--signer-digest",
+            "--format",
+        ],
+        &[],
+    )?;
+    if let Some(host) = found.one(&["--hostname"])?
+        && host != "github.com"
+    {
+        return Err(format!("the host {host} is not github.com"));
+    }
+    if found.one(&["--format"])?.as_deref() != Some("json") {
+        return Err("only --format json is modelled".to_owned());
+    }
+    let repository = found
+        .one(&["--repo", "-R"])?
+        .ok_or_else(|| "attestation verify names its repository with --repo".to_owned())?;
+    let required = |names: &[&str]| -> Result<String, String> {
+        found
+            .one(names)?
+            .ok_or_else(|| format!("attestation verify is modelled only with {}", names[0]))
+    };
+    let [file] = found.positional.as_slice() else {
+        return Err("attestation verify needs exactly one file".to_owned());
+    };
+    Ok((
+        Op::AttestationVerify {
+            file: PathBuf::from(file),
+            source_ref: required(&["--source-ref"])?,
+            source_digest: required(&["--source-digest"])?,
+            signer_workflow: required(&["--signer-workflow"])?,
+            signer_digest: required(&["--signer-digest"])?,
         },
         Some(repository),
     ))
@@ -484,10 +556,16 @@ fn parse_api(arguments: &[String]) -> Result<(Op, Option<String>), String> {
         .trim_start_matches('/')
         .split_once('?')
         .unwrap_or((endpoint.trim_start_matches('/'), ""));
+    // `per_page` is accepted everywhere; a listing of workflow runs also filters.
+    let mut filters = BTreeMap::new();
     for pair in query.split('&').filter(|pair| !pair.is_empty()) {
         let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-        if key != "per_page" || value.parse::<u32>().is_err() {
-            return Err(format!("the query {pair:?} is not modelled"));
+        match key {
+            "per_page" if value.parse::<u32>().is_ok() => {}
+            "event" | "head_sha" if !value.is_empty() => {
+                filters.insert(key, decode(value)?);
+            }
+            _ => return Err(format!("the query {pair:?} is not modelled")),
         }
     }
     let segments: Vec<String> = path.split('/').map(decode).collect::<Result<_, _>>()?;
@@ -532,6 +610,12 @@ fn parse_api(arguments: &[String]) -> Result<(Op, Option<String>), String> {
         },
         ("GET", ["actions", "workflows", file], false) => Op::Workflow {
             file: (*file).to_owned(),
+        },
+        ("GET", ["actions", "workflows", workflow, "runs"], false) => Op::WorkflowRuns {
+            workflow: id(workflow)?,
+            event: filters.remove("event"),
+            head_sha: filters.remove("head_sha"),
+            slurp,
         },
         ("GET", ["actions", "runs", run], false) => Op::Run { id: id(run)? },
         ("GET", ["actions", "runs", run, "attempts", attempt, "jobs"], false) => Op::Jobs {
@@ -579,6 +663,9 @@ fn parse_api(arguments: &[String]) -> Result<(Op, Option<String>), String> {
         }
         _ => return Err(format!("{method} {endpoint} is not modelled")),
     };
+    if let Some(key) = filters.keys().next() {
+        return Err(format!("the query {key:?} of {endpoint} is not modelled"));
+    }
     Ok((op, repository))
 }
 
@@ -691,6 +778,47 @@ impl World<'_> {
         (0..self.state.releases.len())
             .filter(|&index| visible(&self.state.releases[index], &tags))
             .collect()
+    }
+
+    /// The visible runs: a run of a tag's push once the tag is in `${remote}`.
+    fn runs(&mut self) -> Vec<Run> {
+        let tags = self.tag_names();
+        self.state
+            .runs
+            .iter()
+            .filter(|run| run.tag.as_ref().is_none_or(|tag| tags.contains_key(tag)))
+            .cloned()
+            .collect()
+    }
+
+    fn workflow_id(&self, path: &str) -> Option<u64> {
+        self.state
+            .workflows
+            .iter()
+            .find(|workflow| workflow.path == path)
+            .map(|workflow| workflow.id)
+    }
+
+    /// A run as the REST API answers with it.
+    fn run_json(&self, run: &Run) -> Value {
+        json!({
+            "id": run.id,
+            "workflow_id": self.workflow_id(&run.path),
+            "event": run.event,
+            "head_branch": run.head_branch,
+            "head_sha": run.head_sha,
+            "path": run.path,
+            "status": run.status,
+            "conclusion": run.conclusion,
+            "run_attempt": run.run_attempt,
+            // A run of a tag is created by its push, so it is never older than the
+            // push that made it visible; a case needs no clock.
+            "created_at": if run.tag.is_some() { now() } else { "2026-01-01T00:00:00Z".to_owned() },
+            "repository": {
+                "id": self.state.repository_id,
+                "full_name": self.state.repository,
+            },
+        })
     }
 
     fn by_tag(&mut self, tag: &str) -> Option<usize> {
@@ -980,26 +1108,34 @@ fn apply(op: &Op, world: &mut World, changes: &mut Vec<String>) -> Result<Vec<u8
                 None => Err(http(404, "Not Found")),
             }
         }
-        Op::Run { id } => match world.state.runs.iter().find(|run| run.id == *id) {
-            Some(run) => Ok(body(&json!({
-                "id": run.id,
-                "event": run.event,
-                "head_sha": run.head_sha,
-                "path": run.path,
-                "status": run.status,
-                "conclusion": run.conclusion,
-                "run_attempt": run.run_attempt,
-                "repository": {
-                    "id": world.state.repository_id,
-                    "full_name": world.state.repository,
-                },
-            }))),
+        Op::WorkflowRuns {
+            workflow,
+            event,
+            head_sha,
+            slurp,
+        } => {
+            let runs: Vec<Value> = world
+                .runs()
+                .iter()
+                .filter(|run| world.workflow_id(&run.path) == Some(*workflow))
+                .filter(|run| event.as_ref().is_none_or(|event| run.event == *event))
+                .filter(|run| head_sha.as_ref().is_none_or(|sha| run.head_sha == *sha))
+                .map(|run| world.run_json(run))
+                .collect();
+            let page = json!({"total_count": runs.len(), "workflow_runs": runs});
+            Ok(if *slurp {
+                body(&json!([page]))
+            } else {
+                body(&page)
+            })
+        }
+        Op::Run { id } => match world.runs().iter().find(|run| run.id == *id) {
+            Some(run) => Ok(body(&world.run_json(run))),
             None => Err(http(404, "Not Found")),
         },
         Op::Jobs { id, attempt, slurp } => {
             match world
-                .state
-                .runs
+                .runs()
                 .iter()
                 .find(|run| run.id == *id && run.run_attempt == *attempt)
             {
@@ -1033,7 +1169,8 @@ fn apply(op: &Op, world: &mut World, changes: &mut Vec<String>) -> Result<Vec<u8
             name,
             directory,
         } => {
-            let Some(run) = world.state.runs.iter().find(|run| run.id == *id) else {
+            let runs = world.runs();
+            let Some(run) = runs.iter().find(|run| run.id == *id) else {
                 return Err(refused(&format!("HTTP 404: Not Found (run {id})")));
             };
             let Some(artifact) = run.artifacts.iter().find(|artifact| artifact.name == *name)
@@ -1051,7 +1188,89 @@ fn apply(op: &Op, world: &mut World, changes: &mut Vec<String>) -> Result<Vec<u8
                     refused(&problem)
                 })
         }
+        Op::AttestationVerify {
+            file,
+            source_ref,
+            source_digest,
+            signer_workflow,
+            signer_digest,
+        } => {
+            let bytes = std::fs::read(file)
+                .map_err(|error| refused(&format!("cannot read {}: {error}", file.display())))?;
+            let digest = format!("sha256:{}", sha256::hex_digest(&bytes));
+            let tag = source_ref
+                .strip_prefix("refs/tags/")
+                .unwrap_or_default()
+                .to_owned();
+            // GitHub holds provenance for a file only when a run of its tag signed it,
+            // and the policy names that run's tag, commit and workflow.
+            let attested = world.by_tag(&tag).is_some_and(|index| {
+                world.state.releases[index]
+                    .assets
+                    .iter()
+                    .any(|asset| asset.digest == digest)
+            });
+            let repository = world.state.repository.clone();
+            let signer = world.runs().into_iter().find(|run| {
+                attested
+                    && run.provenance
+                    && run.tag.as_deref() == Some(tag.as_str())
+                    && run.head_sha == *source_digest
+                    && run.head_sha == *signer_digest
+                    && signer_workflow.eq_ignore_ascii_case(&format!("{repository}/{}", run.path))
+            });
+            match signer {
+                Some(run) => Ok(body(&json!([{
+                    "verificationResult": {
+                        "signature": {
+                            "certificate": {
+                                "runInvocationURI": format!(
+                                    "https://github.com/{repository}/actions/runs/{}/attempts/{}",
+                                    run.id, run.provenance_attempt
+                                ),
+                                "sourceRepositoryIdentifier": world.state.repository_id.to_string(),
+                                "buildTrigger": "push",
+                            }
+                        }
+                    }
+                }]))),
+                None => Err(refused(&format!(
+                    "no attestations matched the policy for {}",
+                    file.display()
+                ))),
+            }
+        }
     }
+}
+
+/// The current time in UTC as GitHub writes it, such as `2026-11-27T12:00:00Z`.
+fn now() -> String {
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or_default();
+    let (days, rest) = (seconds / 86_400, seconds % 86_400);
+    // Days since 1970-01-01 to a civil date (Howard Hinnant's algorithm).
+    let z = days as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let day_of_era = z.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_index = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
+    let month = if month_index < 10 {
+        month_index + 3
+    } else {
+        month_index - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rest / 3600,
+        rest % 3600 / 60,
+        rest % 60
+    )
 }
 
 /// Write the files of `artifact` into `directory`, as `gh run download` extracts one.
@@ -1223,6 +1442,7 @@ mod tests {
                 "*",
             ],
             &["run", "list", "--repo", "example/project"],
+            &["api", "repos/example/project/actions/runs/35?event=push"],
         ] {
             assert!(parse(&strings(arguments)).is_err(), "{arguments:?}");
         }
@@ -1230,7 +1450,7 @@ mod tests {
 
     #[test]
     fn the_references_actions_calls_parse_to_their_operations() {
-        let cases: [(&[&str], &str); 4] = [
+        let cases: [(&[&str], &str); 6] = [
             (
                 &[
                     "api",
@@ -1243,6 +1463,37 @@ mod tests {
                 "workflow",
             ),
             (&["api", "repos/example/project/actions/runs/35"], "run"),
+            (
+                &[
+                    "api",
+                    "repos/example/project/actions/workflows/8/runs?event=push&head_sha=abc&per_page=100",
+                    "--paginate",
+                    "--slurp",
+                ],
+                "workflow-runs",
+            ),
+            (
+                &[
+                    "attestation",
+                    "verify",
+                    "app.zip",
+                    "--hostname",
+                    "github.com",
+                    "--repo",
+                    "example/project",
+                    "--source-ref",
+                    "refs/tags/v1.2.0",
+                    "--source-digest",
+                    "abc",
+                    "--signer-workflow",
+                    "example/project/.github/workflows/release.yml",
+                    "--signer-digest",
+                    "abc",
+                    "--format",
+                    "json",
+                ],
+                "attestation-verify",
+            ),
             (
                 &[
                     "api",

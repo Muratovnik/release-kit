@@ -91,6 +91,16 @@ pub struct RunSeed {
     pub jobs: Vec<JobSeed>,
     #[serde(default)]
     pub artifacts: Vec<Artifact>,
+    /// The run of this tag's push: invisible to every call until `refs/tags/TAG` is in
+    /// `${remote}`, then created at the moment it is read, so a case needs no clock.
+    pub tag: Option<String>,
+    /// The ref it reports: the tag, else `main`, when absent.
+    pub head_branch: Option<String>,
+    /// Whether it signed build provenance for the assets of its tag's release; true for
+    /// a run of a tag when absent.
+    pub provenance: Option<bool>,
+    /// The attempt the provenance certificate names, instead of `run_attempt`.
+    pub provenance_attempt: Option<u32>,
 }
 
 /// One job of a run's latest attempt, at the run's commit.
@@ -143,6 +153,10 @@ pub struct Run {
     pub run_attempt: u32,
     pub jobs: Vec<JobSeed>,
     pub artifacts: Vec<Artifact>,
+    pub tag: Option<String>,
+    pub head_branch: String,
+    pub provenance: bool,
+    pub provenance_attempt: u32,
 }
 
 fn yes() -> bool {
@@ -414,6 +428,14 @@ pub fn seed(
             run_attempt: seed.run_attempt,
             jobs: seed.jobs.clone(),
             artifacts,
+            tag: seed.tag.clone(),
+            head_branch: seed
+                .head_branch
+                .clone()
+                .or_else(|| seed.tag.clone())
+                .unwrap_or_else(|| "main".to_owned()),
+            provenance: seed.provenance.unwrap_or(seed.tag.is_some()),
+            provenance_attempt: seed.provenance_attempt.unwrap_or(seed.run_attempt),
         });
     }
     let state = State {

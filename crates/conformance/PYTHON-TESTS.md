@@ -10,7 +10,77 @@ tests. [COVERAGE.md](COVERAGE.md) maps the same surfaces to cases.
 
 | Test | Where | Cases, module or surface |
 | --- | --- | --- |
-| (rows follow) | | |
+| `test_existing_checkout_with_current_required_guard_can_plan_without_a_clone` | case | `release-plan-with-the-required-guard-installed-plans` |
+| `test_missing_required_guard_fails_before_project_checks` | case | `release-run-without-the-required-guard-refuses-before-the-checks` |
+| `test_first_release_and_repeat_resume_use_real_git_and_project_commands` | case | `release-run-on-actions-waits-for-the-tag-workflow-and-verifies-its-release` (run, resume, repeated run); `release-run-publishes-a-prepared-candidate-to-github` |
+| `test_provenance_is_required_by_default_and_reported_as_such` | case | `release-run-on-actions-requires-build-provenance-by-default` |
+| `test_declared_undeclared_provenance_publishes_without_verifying_it` | case | `release-run-on-actions-without-declared-provenance-verifies-only-the-release` |
+| `test_a_plan_written_before_the_setting_existed_still_requires_provenance` | case | `release-status-of-a-receipt-older-than-the-provenance-setting-requires-provenance` |
+| `test_the_coordinators_own_child_state_is_not_reported_as_retained` | unit | `release::run`: the scratch inventory is taken after the last `gh` call |
+| `test_plan_is_read_only_even_when_publish_is_given` | case | `release-plan-is-read-only-even-with-publish` |
+| `test_permission_required_before_creating_service_files` | case | `release-run-without-publish-refuses-before-any-service-file` |
+| `test_wrong_version_and_dirty_tree_fail_before_tag` | case | `release-run-refuses-a-dirty-worktree-and-another-committed-version` |
+| `test_invalid_changelog_fails_before_tag` | case | `release-run-refuses-an-empty-changelog-entry-before-the-tag` |
+| `test_first_release_is_not_inferred` | case | `release-plan-of-a-first-release-needs-the-declared-first-version` |
+| `test_local_remote_tag_drift_is_not_repaired` | case | `release-plan-refuses-a-published-tag-that-differs-locally` |
+| `test_a_tag_outside_the_stable_line_is_not_a_reason_to_refuse` | case | `release-plan-does-not-refuse-tags-outside-the-stable-line` |
+| `test_a_stable_tag_outside_the_release_ancestry_still_stops_the_plan` | case | `release-plan-refuses-a-published-tag-outside-the-release-ancestry` |
+| `test_preexisting_tag_or_draft_not_adopted` | case | `release-plan-refuses-a-planned-tag-that-already-exists`, `release-plan-refuses-a-draft-of-the-planned-tag` |
+| `test_lost_push_response_is_reconciled_without_duplicate_push` | case | `release-run-reconciles-a-push-whose-response-was-lost` |
+| `test_ci_failure_records_publication_separately` | case | `release-run-on-actions-records-a-failed-tag-workflow-apart-from-the-publication` |
+| `test_draft_is_not_republished_and_can_later_resume` | case | `release-run-on-actions-leaves-a-draft-of-the-tag-workflow-pending` (the pending half; GitHub's state cannot change between steps, so the later resume is not a case) |
+| `test_checksum_and_signature_failures_do_not_run_smoke` | case | `release-run-with-an-unverifiable-asset-signature-does-not-smoke`, `release-run-needs-the-signed-release-statement` (a corrupt download: unit `release::run`, the stand-in serves the bytes it hashed) |
+| `test_a_required_matrix_job_gates_publication_on_every_leg` | case | `release-run-on-actions-needs-every-leg-of-a-required-matrix-job` |
+| `test_one_failed_matrix_leg_names_itself_and_refuses` | case | `release-run-on-actions-names-the-failed-leg-of-a-required-matrix-job` |
+| `test_no_other_green_run_or_missing_job_is_accepted` | case | `release-run-on-actions-refuses-two-matching-tag-runs`, `release-run-on-actions-refuses-a-run-without-a-required-job` |
+| `test_wrong_tag_times_out_even_with_same_sha` | case | `release-run-on-actions-waits-out-a-run-of-another-tag` |
+| `test_changed_run_attempt_is_not_silently_adopted` | withdrawn | `--accept-ci-attempt` (a new attempt of the tag run is not resumed; the path forward is a new version) |
+| `test_mutable_release_wrong_notes_and_extra_assets_fail` | case | `release-run-on-actions-refuses-a-mutable-release`, `release-run-on-actions-refuses-notes-that-differ-from-the-changelog`, `release-run-on-actions-refuses-an-asset-outside-the-plan` |
+| `test_the_signed_release_attestation_decides_the_published_asset_set` | case | `release-run-needs-the-signed-release-statement` (a statement whose digests or subjects differ from the assets: unit `release::run`, the stand-in signs what it serves) |
+| `test_an_attestation_for_another_tag_or_predicate_is_refused` | unit | `release::run`: the statement's predicate type, repository, release and tag object |
+| `test_changed_artifact_identity_is_not_adopted_on_resume` | unit | `release::run`: the recorded artifact identity against a later observation |
+| `test_local_edits_during_ci_do_not_change_snapshot_smoke_or_commit` | unit | `release::run`: the snapshot, smoke and `local_changes` after edits during the CI wait, which a case cannot make |
+| `test_stale_plan_and_concurrent_lock_block_writes` | case | `release-run-refuses-a-stale-plan-hash`, `release-run-refuses-while-another-release-holds-the-lock` |
+| `test_branch_tag_name_collision_rejected` | case | `release-plan-refuses-a-branch-named-as-the-tag` |
+| `test_foreign_temp_files_are_preserved` | unit | `release::run`: cleanup keeps a file it did not inventory in its scratch |
+| `test_second_project_uses_different_commands_and_asset_names` | case | `release-run-follows-the-projects-own-version-file-commands-and-assets` |
+| `test_previous_release_uses_loose_or_packed_tags_identically` | case | `release-plan-reads-loose-and-packed-tags-alike` |
+| `test_wrong_compare_boundary_and_old_commit_are_rejected` | case | `release-plan-refuses-a-compare-link-from-another-boundary` (a link to a commit of the previous release: unit `release::plan`, since a committed changelog cannot name a fixture commit's hash) |
+| `test_pre_push_hook_is_not_bypassed_and_run_can_resume` | case | `release-run-stops-at-a-refusing-pre-push-hook-and-resumes` |
+| `test_snapshot_ignores_export_attributes` | case | `release-run-smokes-the-exact-committed-blobs` |
+| `test_snapshot_keeps_literal_bracket_routes_from_git` | case | `release-run-smokes-the-exact-committed-blobs` |
+| `test_tree_paths_keep_portability_and_traversal_guards` | unit | `config::release`: repository-relative paths and tree paths |
+| `test_checksum_manifest_is_not_just_trusted_from_release_digest` | case | `release-prepare-refuses-a-checksum-manifest-that-does-not-match`, `release-run-publishes-a-checksum-manifest-that-matches` |
+| `test_exact_optional_branch_push_does_not_push_other_refs` | case | `release-run-pushes-only-the-planned-branch-and-tag` |
+| `test_bad_saved_plan_does_not_turn_into_a_new_run` | case | `release-resume-refuses-an-unreadable-receipt-and-pushes-nothing` |
+| `test_completed_release_does_not_keep_passed_status_after_bad_resume` | unit | `release::state`: a failed resume rewrites `verification`; the case would need GitHub to change between steps |
+| `test_interruption_after_push_resumes_without_another_push` | unit | `release::run`: an interruption after the push is pending and resumes without a push |
+| `test_tampered_receipt_cannot_add_a_force_push` | case | `release-verify-refuses-a-receipt-that-adds-a-force-push` |
+| `test_plan_prints_the_exact_asset_set_and_caveats_outside_the_json` | case | `release-plan-on-actions-prints-the-asset-set-and-caveats-outside-the-json` |
+| `test_required_job_missing_from_the_workflow_fails_before_any_tag` | case | `release-run-on-actions-refuses-a-required-job-the-workflow-does-not-declare` |
+| `test_matrix_labels_literal_names_and_optional_jobs_are_read_statically` | case | `release-plan-on-actions-reads-matrix-labels-names-and-optional-jobs` |
+| `test_flow_style_and_expression_job_names_are_reported_not_guessed` | case | `release-plan-on-actions-reports-workflow-jobs-it-cannot-read`, `release-plan-on-actions-reports-required-jobs-behind-expression-names` |
+| `test_workflow_job_parser_reads_only_what_it_can_prove` | unit | `release::plan`: the static reading of a workflow's jobs |
+| `test_busy_lock_reports_its_recorded_owner_and_liveness` | case | `release-run-names-the-recorded-owner-of-a-held-lock` (a running owner: unit `release::lock`) |
+| `test_abandon_records_the_outcome_and_frees_the_version_once_the_remote_tag_is_gone` | case | `release-abandon-frees-the-version-once-the-remote-tag-is-gone` |
+| `test_abandon_refuses_a_published_release_and_misplaced_reasons` | case | `release-abandon-refuses-a-published-release-and-reasons-elsewhere` |
+| `test_abandon_refuses_while_a_release_or_draft_exists_without_the_tag` | case | `release-abandon-refuses-while-a-draft-exists-without-its-tag` |
+| `test_unpublished_draft_is_found_through_authenticated_listing` | case | `release-plan-refuses-a-draft-of-the-planned-tag`, `release-plan-refuses-two-drafts-of-the-planned-tag` |
+| `test_creation_verifies_the_tag_and_returns_the_release_it_created` | unit | `release::github`: the draft is created only for the tag object this run pushed |
+| `test_local_delivery_commands_never_clobber` | case | `release-run-publishes-a-prepared-candidate-to-github` (`stand-in-gh` refuses `--clobber` and records `--draft=false` as `publish`) |
+| `test_verified_signature_from_other_ci_attempt_is_rejected` | case | `release-run-on-actions-refuses-provenance-of-another-attempt` |
+| `test_native_signature_policy_pins_full_ref_sha_and_workflow` | case | `release-run-on-actions-waits-for-the-tag-workflow-and-verifies-its-release` (`stand-in-gh` verifies provenance only for the tag ref, the commit and the workflow of the tag's run) |
+| `test_release_membership_is_verified_without_provenance_when_not_declared` | case | `release-run-on-actions-without-declared-provenance-verifies-only-the-release` |
+| `test_remote_url_cannot_redirect_publication` | case (blocked: reference defect) | `release-plan-refuses-a-remote-of-another-repository`, `release-plan-refuses-a-remote-on-another-host`; a URL with a credential is refused, but the refusal prints the URL with the credential |
+| `test_unknown_release_settings_fail_existing_config_loader` | case | `release-plan-refuses-an-unknown-release-setting` |
+| `test_path_and_filename_aliases_are_rejected` | unit | `config::release`: path and asset file name aliases |
+| `test_own_release_needs_no_hosted_runner_or_paid_provenance` | unit | the repository's own `relkit.toml`, read by a test of `crates/relkit` (not a behaviour of relkit) |
+| `test_hosted_checks_are_manual_and_cannot_publish_on_a_tag` | unit | the repository's own workflows, read by a test of `crates/relkit` (not a behaviour of relkit) |
+| `test_the_declared_asset_set_is_exactly_what_the_builder_produces` | withdrawn | the Python build of release-kit itself (`tools/build_release.py`, the wheel and the zipapp) |
+| `test_the_version_file_and_changelog_describe_exactly_this_version` | unit | the repository's own version file and changelog, read by a test of `crates/relkit` (not a behaviour of relkit) |
+| `test_declared_project_commands_exist_in_this_checkout` | unit | the repository's own `relkit.toml` commands, read by a test of `crates/relkit` (not a behaviour of relkit) |
+| `test_a_briefly_held_fixture_tree_is_removed_after_a_retry` | withdrawn | the Python test fixtures, removed with the Python tests |
+| `test_a_permanently_held_fixture_tree_still_fails_teardown` | withdrawn | the Python test fixtures, removed with the Python tests |
 
 ## `tests/test_release_one_invocation.py`
 

@@ -1,0 +1,179 @@
+description = """
+Provenance the tag's run signed in another attempt than the one observed is not
+this release's provenance.
+"""
+
+[fixture]
+remote = true
+remote_url = "git@github.com:example/project.git"
+pushes = ["refs/tags/v1.1.0"]
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[[fixture.commits]]
+message = "feat: start the project"
+push = true
+[fixture.commits.files]
+".gitignore" = """
+.cache/
+"""
+"VERSION" = """
+1.1.0
+"""
+"relkit.toml" = """
+[changelog]
+profile = "strict"
+first_version = "1.1.0"
+
+[release]
+publisher = "github-actions"
+repository = "example/project"
+workflow = ".github/workflows/release.yml"
+required_jobs = ["publish"]
+candidate_jobs = ["build"]
+version_file = "VERSION"
+version_pattern = "^([0-9]+[.][0-9]+[.][0-9]+)$"
+assets = ["app-{version}.txt"]
+checks = [["relkit-case-command", "expect-file", "VERSION"]]
+smoke = [["relkit-case-command", "expect-file", "{assets}/app-{version}.txt", "application {version}"]]
+smoke_platforms = ["linux", "darwin", "win32"]
+timeout = 1
+"""
+".github/workflows/release.yml" = """
+on: {push: {tags: ['v*']}, workflow_dispatch: {}}
+jobs:
+  build:
+    runs-on: ubuntu-latest
+  publish:
+    runs-on: ubuntu-latest
+"""
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.1.0](https://github.com/example/project/releases/tag/v1.1.0) - 2026-11-01
+
+### Added
+
+- The first release.
+"""
+
+[[fixture.commits]]
+message = "feat: add the second release"
+push = true
+[fixture.commits.files]
+"VERSION" = """
+1.2.0
+"""
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.2.0](https://github.com/example/project/compare/v1.1.0...v1.2.0) - 2026-11-27
+
+### Added
+
+- A second release.
+
+## [1.1.0](https://github.com/example/project/releases/tag/v1.1.0) - 2026-11-01
+
+### Added
+
+- The first release.
+"""
+
+[[fixture.tags]]
+name = "v1.1.0"
+message = "Release 1.1.0"
+target = "HEAD~1"
+
+[fixture.github]
+repository = "example/project"
+repository_id = 4242
+
+[[fixture.github.workflows]]
+id = 8
+path = ".github/workflows/release.yml"
+
+[[fixture.github.releases]]
+tag_name = "v1.1.0"
+body = """
+## [1.1.0](https://github.com/example/project/releases/tag/v1.1.0) - 2026-11-01
+
+### Added
+
+- The first release."""
+[[fixture.github.releases.assets]]
+name = "app-1.1.0.txt"
+text = "application 1.1.0"
+
+[[fixture.github.releases]]
+tag_name = "v1.2.0"
+on_tag_push = true
+target_commitish = "${rev:HEAD}"
+body = """
+## [1.2.0](https://github.com/example/project/compare/v1.1.0...v1.2.0) - 2026-11-27
+
+### Added
+
+- A second release."""
+[[fixture.github.releases.assets]]
+name = "app-1.2.0.txt"
+text = "application 1.2.0"
+
+[[fixture.github.runs]]
+id = 14
+path = ".github/workflows/release.yml"
+head_sha = "${rev:HEAD}"
+[[fixture.github.runs.jobs]]
+name = "build"
+[[fixture.github.runs.artifacts]]
+name = "release-candidate"
+[fixture.github.runs.artifacts.files]
+"app-1.2.0.txt" = "application 1.2.0"
+"relkit-candidate.json" = """
+{"schema": 1, "sha": "${rev:HEAD}", "version": "1.2.0", "tag": "v1.2.0", "repository": "example/project", "workflow": ".github/workflows/release.yml", "workflow_sha256": "${sha256:.github/workflows/release.yml}", "assets": ["app-1.2.0.txt"], "checksum_file": "", "ci": {"id": 14, "attempt": 1}, "files": [{"name": "app-1.2.0.txt", "size": 17, "digest": "sha256:656df7e422fa9e6e64f01158d3a97ec5b63b9e241a17e5e730156ed344d8b964"}]}
+"""
+
+[[fixture.github.runs]]
+id = 15
+path = ".github/workflows/release.yml"
+tag = "v1.2.0"
+event = "push"
+head_sha = "${rev:HEAD}"
+provenance_attempt = 2
+[[fixture.github.runs.jobs]]
+name = "publish"
+
+[[steps]]
+args = ["release", "prepare", "v1.2.0", "--ci-run", "14", "--json"]
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["release", "plan", "v1.2.0", "--json"]
+capture = { plan = "/data/plan/plan_sha256" }
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["release", "run", "v1.2.0", "--publish", "--plan-hash", "${captured:plan}", "--json"]
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 1
+stderr = ["verified artifact signature does not belong to the observed repository/CI attempt"]
+[steps.expect.github]
+mutations = []
+[steps.expect.remote]
+refs = { "refs/tags/v1.2.0" = "${rev:v1.2.0}", "refs/tags/v1.2.0^{}" = "${rev:HEAD}" }

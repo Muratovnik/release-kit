@@ -1,0 +1,270 @@
+description = """
+An attempt whose tag was pushed but never published can be abandoned only after its
+remote tag is gone, with a reason the receipt keeps; release-kit deletes no ref
+itself. Resume then reports the disappeared tag, a recorded abandonment is final, and
+once the local tag is removed a new run of the version archives the abandoned
+receipt and publishes.
+"""
+
+[fixture]
+remote = true
+remote_url = "git@github.com:example/project.git"
+pushes = ["refs/tags/v1.1.0"]
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[[fixture.commits]]
+message = "feat: start the project"
+push = true
+[fixture.commits.files]
+".gitignore" = """
+.cache/
+"""
+"VERSION" = """
+1.1.0
+"""
+"relkit.toml" = """
+[changelog]
+profile = "strict"
+first_version = "1.1.0"
+
+[release]
+publisher = "github"
+repository = "example/project"
+version_file = "VERSION"
+version_pattern = "^([0-9]+[.][0-9]+[.][0-9]+)$"
+assets = ["app-{version}.txt"]
+build = [["relkit-case-command", "write", "{assets}/app-{version}.txt", "application {version}"]]
+checks = [["relkit-case-command", "expect-file", "VERSION"]]
+smoke = [["relkit-case-command", "expect-file", "{assets}/app-{version}.txt", "application {version}"]]
+smoke_platforms = ["linux", "darwin", "win32"]
+"""
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.1.0](https://github.com/example/project/releases/tag/v1.1.0) - 2026-11-01
+
+### Added
+
+- The first release.
+"""
+
+[[fixture.commits]]
+message = "feat: add the second release"
+push = true
+[fixture.commits.files]
+"VERSION" = """
+1.2.0
+"""
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.2.0](https://github.com/example/project/compare/v1.1.0...v1.2.0) - 2026-11-27
+
+### Added
+
+- A second release.
+
+## [1.1.0](https://github.com/example/project/releases/tag/v1.1.0) - 2026-11-01
+
+### Added
+
+- The first release.
+"""
+
+[[fixture.tags]]
+name = "v1.1.0"
+message = "Release 1.1.0"
+target = "HEAD~1"
+
+[fixture.github]
+repository = "example/project"
+repository_id = 4242
+
+[[fixture.github.releases]]
+tag_name = "v1.1.0"
+body = """
+## [1.1.0](https://github.com/example/project/releases/tag/v1.1.0) - 2026-11-01
+
+### Added
+
+- The first release."""
+
+[[fixture.github.releases.assets]]
+name = "app-1.1.0.txt"
+text = "application 1.1.0"
+
+[[fixture.github.faults]]
+call = "create-draft"
+effect = "error"
+
+[[steps]]
+args = ["release", "prepare", "v1.2.0", "--json"]
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["release", "plan", "v1.2.0", "--json"]
+capture = { plan = "/data/plan/plan_sha256" }
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["release", "run", "v1.2.0", "--publish", "--plan-hash", "${captured:plan}", "--json"]
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 1
+[steps.expect.files]
+".git/relkit/releases/v1.2.0/state.json" = { json = """
+{"pushed": true, "publication": "not-pushed"}
+""" }
+[steps.expect.github]
+mutations = []
+[steps.expect.remote]
+refs = { "refs/tags/v1.2.0" = "${rev:v1.2.0}", "refs/tags/v1.2.0^{}" = "${rev:HEAD}" }
+
+[[steps]]
+args = ["release", "abandon", "v1.2.0", "--reason", "the draft was never created", "--json"]
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 2
+stderr = ["v1.2.0 still exists on origin; abandon records only an attempt whose remote tag is gone"]
+[steps.expect.remote]
+refs = { "refs/tags/v1.2.0" = "${rev:v1.2.0}", "refs/tags/v1.2.0^{}" = "${rev:HEAD}" }
+
+[[steps]]
+program = "git"
+args = ["push", "origin", ":refs/tags/v1.2.0"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["release", "resume", "v1.2.0", "--publish", "--plan-hash", "${captured:plan}", "--json"]
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 1
+stderr = ["previously pushed tag disappeared"]
+[steps.expect.github]
+mutations = []
+[steps.expect.remote]
+absent = ["refs/tags/v1.2.0"]
+
+[[steps]]
+args = ["release", "abandon", "v1.2.0", "--json"]
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 2
+stderr = ["abandon requires a non-empty --reason"]
+
+[[steps]]
+args = ["release", "abandon", "v1.2.0", "--reason", "x", "--publish", "--json"]
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 2
+stderr = ["publication flags are not accepted"]
+
+[[steps]]
+args = ["release", "run", "v1.2.0", "--publish", "--plan-hash", "${captured:plan}", "--json"]
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 2
+stderr = ["a run for v1.2.0 is already recorded; use release resume, or release abandon"]
+
+[[steps]]
+args = ["release", "abandon", "v1.2.0", "--reason", "the remote tag was removed by the owner", "--json"]
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 0
+stderr = ["local tag v1.2.0 still exists"]
+[steps.expect.files]
+".git/relkit/releases/v1.2.0/state.json" = { json = """
+{"outcome": {"status": "abandoned", "reason": "the remote tag was removed by the owner"},
+  "stages": {"abandoned": "recorded"}, "error": "${any}"}
+""" }
+
+[[steps]]
+args = ["release", "resume", "v1.2.0", "--publish", "--plan-hash", "${captured:plan}", "--json"]
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 2
+stderr = ["recorded as abandoned"]
+
+[[steps]]
+args = ["release", "abandon", "v1.2.0", "--reason", "again", "--json"]
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 2
+stderr = ["already recorded as abandoned"]
+
+[[steps]]
+program = "git"
+args = ["tag", "-d", "v1.2.0"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["release", "run", "v1.2.0", "--publish", "--plan-hash", "${captured:plan}", "--json"]
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 0
+stderr = ["archived the abandoned attempt receipt"]
+[steps.expect.files]
+".git/relkit/releases/v1.2.0.abandoned-*/state.json" = { json = """
+{"outcome": {"status": "abandoned"}}
+""" }
+".git/relkit/releases/v1.2.0/state.json" = { json = """
+{"publication": "published", "verification": "passed"}
+""" }
+[steps.expect.github]
+mutations = ["create-draft v1.2.0", "upload v1.2.0 app-1.2.0.txt", "publish v1.2.0"]
+[steps.expect.remote]
+refs = { "refs/tags/v1.2.0" = "${rev:v1.2.0}", "refs/tags/v1.2.0^{}" = "${rev:HEAD}" }

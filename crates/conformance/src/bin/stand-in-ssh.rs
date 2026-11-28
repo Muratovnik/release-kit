@@ -8,6 +8,10 @@
 //! writes only for such a case, with the standard streams passed through. `-G`, which
 //! Git may use to ask whether this is OpenSSH, answers yes. Anything else, or a case
 //! that names no SSH remote, is refused.
+//!
+//! When `${scratch}/ssh/lose-push-response` exists, the next `git-receive-pack` that
+//! succeeds removes it and exits 255 as a dropped connection does: the push reached
+//! the remote, and its answer was lost on the way back.
 
 use std::process::{Command, ExitCode};
 
@@ -45,6 +49,10 @@ fn main() -> ExitCode {
         }
     };
     match Command::new("git").args([service, remote.trim()]).status() {
+        Ok(status) if status.success() && service == "receive-pack" && lose_response() => {
+            eprintln!("stand-in ssh: the case loses this push's response: connection reset");
+            ExitCode::from(255)
+        }
         Ok(status) => ExitCode::from(
             status
                 .code()
@@ -57,3 +65,13 @@ fn main() -> ExitCode {
         }
     }
 }
+
+/// Whether the case asks to lose this push's response; asked once.
+fn lose_response() -> bool {
+    own_scratch()
+        .map(|scratch| std::fs::remove_file(scratch.join(LOSE_PUSH_RESPONSE)).is_ok())
+        .unwrap_or(false)
+}
+
+/// The marker of a push whose response is lost, below the case's scratch directory.
+const LOSE_PUSH_RESPONSE: &str = "ssh/lose-push-response";

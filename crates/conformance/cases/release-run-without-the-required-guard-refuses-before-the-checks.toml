@@ -1,0 +1,109 @@
+description = """
+With release.require_guard, a checkout without the owner pre-push guard is refused
+while planning, before any project check starts: no tag is made or pushed.
+"""
+
+[fixture]
+remote = true
+remote_url = "git@github.com:example/project.git"
+pushes = ["refs/tags/v1.1.0"]
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[[fixture.commits]]
+message = "feat: start the project"
+push = true
+[fixture.commits.files]
+".gitignore" = """
+.cache/
+"""
+"VERSION" = """
+1.1.0
+"""
+"relkit.toml" = """
+[changelog]
+profile = "strict"
+first_version = "1.1.0"
+
+[release]
+publisher = "github"
+repository = "example/project"
+version_file = "VERSION"
+version_pattern = "^([0-9]+[.][0-9]+[.][0-9]+)$"
+assets = ["app-{version}.txt"]
+build = [["relkit-case-command", "write", "{assets}/app-{version}.txt", "application {version}"]]
+checks = [["relkit-case-command", "fail", "1", "check should not start"]]
+smoke = [["relkit-case-command", "expect-file", "{assets}/app-{version}.txt", "application {version}"]]
+smoke_platforms = ["linux", "darwin", "win32"]
+require_guard = true
+"""
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.1.0](https://github.com/example/project/releases/tag/v1.1.0) - 2026-11-01
+
+### Added
+
+- The first release.
+"""
+
+[[fixture.commits]]
+message = "feat: add the second release"
+push = true
+[fixture.commits.files]
+"VERSION" = """
+1.2.0
+"""
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.2.0](https://github.com/example/project/compare/v1.1.0...v1.2.0) - 2026-11-27
+
+### Added
+
+- A second release.
+
+## [1.1.0](https://github.com/example/project/releases/tag/v1.1.0) - 2026-11-01
+
+### Added
+
+- The first release.
+"""
+
+[[fixture.tags]]
+name = "v1.1.0"
+message = "Release 1.1.0"
+target = "HEAD~1"
+
+[fixture.github]
+repository = "example/project"
+repository_id = 4242
+
+[[fixture.github.releases]]
+tag_name = "v1.1.0"
+body = """
+## [1.1.0](https://github.com/example/project/releases/tag/v1.1.0) - 2026-11-01
+
+### Added
+
+- The first release."""
+
+[[fixture.github.releases.assets]]
+name = "app-1.1.0.txt"
+text = "application 1.1.0"
+
+[[steps]]
+args = ["release", "run", "v1.2.0", "--publish", "--json"]
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 2
+stderr = ["protect check failed"]
+stderr_absent = ["check should not start"]
+files_absent = [".git/relkit/releases/v1.2.0/state.json", ".git/refs/tags/v1.2.0"]
+[steps.expect.github]
+mutations = []
+[steps.expect.remote]
+absent = ["refs/tags/v1.2.0"]

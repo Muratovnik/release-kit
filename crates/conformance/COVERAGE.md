@@ -350,7 +350,7 @@ default there, `legacy`, is withdrawn ([D6](DIFFERENCES.md#d6),
 
 `relkit release next --bump {patch,minor,major}` proposes the next version from the
 latest stable publication. The cases publish through the portable `directory`
-publisher: a publication is `.cache/releases/vX.Y.Z/relkit-release.json`, left in the
+publisher, one through `stand-in-gh`: a publication is `.cache/releases/vX.Y.Z/relkit-release.json`, left in the
 worktree, and the annotated tag this checkout holds.
 
 | Behaviour | Status | Cases |
@@ -362,7 +362,7 @@ worktree, and the annotated tag this checkout holds.
 | a publication whose tag is missing here, or outside this history, refused | port | `release-next-a-published-tag-missing-here-refuses`, `release-next-a-published-tag-outside-this-history-refuses` |
 | a publication directory without its manifest, or whose manifest names another version, refused | port | `release-next-a-publication-without-its-manifest-refuses`, `release-next-a-manifest-naming-another-version-refuses` |
 | without `--bump`, an unknown bump, a version argument, no `[release]` table, an invalid `version_pattern`: refused | port | `release-next-without-bump-refuses`, `release-next-unknown-bump-is-a-usage-error`, `release-next-takes-no-version`, `release-next-without-a-release-table-refuses`, `release-next-invalid-version-pattern-refuses` |
-| the `github` publisher: releases listed by GitHub, tags read from the remote; a draft or a release GitHub marks as a prerelease is no boundary; a published tag missing here, or outside this history, refused | port | `release-next-on-github-only-a-stable-published-release-is-a-boundary`, `release-next-on-github-a-published-tag-missing-here-refuses`, `release-next-on-github-a-published-release-outside-this-history-refuses` |
+| the `github` publisher: releases listed by GitHub, tags read from the remote; a draft or a release GitHub marks as a prerelease is no boundary; a published tag missing here, or outside this history, refused | port | `release-next-reads-the-published-releases-on-github`, `release-next-on-github-only-a-stable-published-release-is-a-boundary`, `release-next-on-github-a-published-tag-missing-here-refuses`, `release-next-on-github-a-published-release-outside-this-history-refuses` |
 | a local publication receipt: one whose release disappeared refused, another destination's ignored | port | `release-next-a-receipt-whose-release-disappeared-refuses`, `release-next-a-receipt-of-another-destination-is-not-this-history` |
 | `--prerelease` | withdrawn | — |
 
@@ -380,8 +380,36 @@ and publishers are later slices.
 
 ## Release run on GitHub (`release plan`, `run`, `resume`, `verify`)
 
-Rows follow with the cases of this surface; the Python tests it replaces are in
-[PYTHON-TESTS.md](PYTHON-TESTS.md).
+The cases publish to `stand-in-gh` with `publisher = "github"`, where relkit creates the
+draft and publishes it, and with `publisher = "github-actions"` and
+`release.candidate_jobs`, where a tagless run built the candidate and the run of the
+tag's push publishes it: the stand-in shows that run and its release only once the tag
+is in `${remote}`. The tag reaches `${remote}` over `stand-in-ssh`. The Python tests
+these cases replace are in [PYTHON-TESTS.md](PYTHON-TESTS.md).
+
+| Behaviour | Status | Cases |
+| --- | --- | --- |
+| `plan` is read-only, also with `--publish`; `run` without `--publish` writes nothing | port | `release-plan-is-read-only-even-with-publish`, `release-run-without-publish-refuses-before-any-service-file` |
+| planning refuses before any tag: a dirty worktree, another committed version, an empty changelog entry, an undeclared first release, an unknown `[release]` key | port | `release-run-refuses-a-dirty-worktree-and-another-committed-version`, `release-run-refuses-an-empty-changelog-entry-before-the-tag`, `release-plan-of-a-first-release-needs-the-declared-first-version`, `release-plan-refuses-an-unknown-release-setting` |
+| `release.require_guard`: refused without the owner guard before any check; planned with it installed | port | `release-run-without-the-required-guard-refuses-before-the-checks`, `release-plan-with-the-required-guard-installed-plans` |
+| the remote must be `release.repository` on github.com | port | `release-plan-refuses-a-remote-of-another-repository`, `release-plan-refuses-a-remote-on-another-host` |
+| tags: drift of a published tag, a published tag outside the ancestry, an existing release tag and a branch of its name refused; personal and pre-release tags ignored; loose and packed refs alike | port | `release-plan-refuses-a-published-tag-that-differs-locally`, `release-plan-refuses-a-published-tag-outside-the-release-ancestry`, `release-plan-refuses-a-planned-tag-that-already-exists`, `release-plan-refuses-a-branch-named-as-the-tag`, `release-plan-does-not-refuse-tags-outside-the-stable-line`, `release-plan-reads-loose-and-packed-tags-alike` |
+| a draft of the release tag is never adopted; two of them are ambiguous | port | `release-plan-refuses-a-draft-of-the-planned-tag`, `release-plan-refuses-two-drafts-of-the-planned-tag` |
+| the release heading compares the previous published release to this one | port | `release-plan-refuses-a-compare-link-from-another-boundary` |
+| the project's own version file, commands with `{temp}`, asset names and checksum manifest | port | `release-run-follows-the-projects-own-version-file-commands-and-assets`, `release-prepare-refuses-a-checksum-manifest-that-does-not-match`, `release-run-publishes-a-checksum-manifest-that-matches` |
+| a stale `--plan-hash` and a held lock refused; the refusal names the lock's recorded owner | port | `release-run-refuses-a-stale-plan-hash`, `release-run-refuses-while-another-release-holds-the-lock`, `release-run-names-the-recorded-owner-of-a-held-lock` |
+| the push: exactly the planned branch and tag; a lost push response reconciled; a refusing pre-push hook never bypassed, and resume pushes after it | port | `release-run-pushes-only-the-planned-branch-and-tag`, `release-run-reconciles-a-push-whose-response-was-lost`, `release-run-stops-at-a-refusing-pre-push-hook-and-resumes` |
+| verification with `publisher = "github"`: the signed release statement and each asset's membership, before the smoke; smoke on the exact committed blobs | port | `release-run-needs-the-signed-release-statement`, `release-run-with-an-unverifiable-asset-signature-does-not-smoke`, `release-run-smokes-the-exact-committed-blobs` |
+| receipts: one of an unknown schema refused as it is; one whose plan adds a force push refused against the committed configuration; one older than `require_provenance` still requires provenance | port | `release-resume-refuses-an-unreadable-receipt-and-pushes-nothing`, `release-verify-refuses-a-receipt-that-adds-a-force-push`, `release-status-of-a-receipt-older-than-the-provenance-setting-requires-provenance` |
+| `github-actions`: plan reads the workflow's jobs statically (matrix labels, literal names, optional jobs), reports what it cannot read, refuses an undeclared required job, and prints the asset set and caveats on standard error | port | `release-plan-on-actions-prints-the-asset-set-and-caveats-outside-the-json`, `release-plan-on-actions-reads-matrix-labels-names-and-optional-jobs`, `release-plan-on-actions-reports-workflow-jobs-it-cannot-read`, `release-plan-on-actions-reports-required-jobs-behind-expression-names`, `release-run-on-actions-refuses-a-required-job-the-workflow-does-not-declare` |
+| `github-actions`: the run waits for the tag's run, needs every leg of a required job, refuses two matching runs, a missing job and a failed leg, waits out a run of another tag, and records a failed run apart from the publication | port | `release-run-on-actions-waits-for-the-tag-workflow-and-verifies-its-release`, `release-run-on-actions-needs-every-leg-of-a-required-matrix-job`, `release-run-on-actions-names-the-failed-leg-of-a-required-matrix-job`, `release-run-on-actions-refuses-two-matching-tag-runs`, `release-run-on-actions-refuses-a-run-without-a-required-job`, `release-run-on-actions-waits-out-a-run-of-another-tag`, `release-run-on-actions-records-a-failed-tag-workflow-apart-from-the-publication` |
+| `github-actions`: verification of what CI published: immutable, the committed notes, the exact asset set, provenance the tag's run signed in the observed attempt, required by default and skipped only when `require_provenance = false` | port | `release-run-on-actions-refuses-a-mutable-release`, `release-run-on-actions-refuses-notes-that-differ-from-the-changelog`, `release-run-on-actions-refuses-an-asset-outside-the-plan`, `release-run-on-actions-refuses-provenance-of-another-attempt`, `release-run-on-actions-requires-build-provenance-by-default`, `release-run-on-actions-without-declared-provenance-verifies-only-the-release` |
+| `github-actions`: a draft the tag's workflow leaves is reported as pending | port, until the Rust port publishes a checked draft | `release-run-on-actions-leaves-a-draft-of-the-tag-workflow-pending` |
+| `resume` of a verified release verifies again without pushing; a second `run` is refused | port | `release-run-on-actions-waits-for-the-tag-workflow-and-verifies-its-release` |
+| `release abandon`: only once the remote tag is gone, never while a release or draft exists or after publication, with a reason kept in the receipt; a later run archives the abandoned receipt | port | `release-abandon-frees-the-version-once-the-remote-tag-is-gone`, `release-abandon-refuses-a-published-release-and-reasons-elsewhere`, `release-abandon-refuses-while-a-draft-exists-without-its-tag` |
+| a refused remote URL that carries a credential | not black-box yet | the reference prints the URL with its credential in the refusal; a case follows the fix |
+| `--accept-ci-attempt` | withdrawn | — |
+| a new `github-actions` plan without `release.candidate_jobs` | withdrawn | — |
 
 ## One invocation, stage lines and failures (`release run --prepare`)
 
