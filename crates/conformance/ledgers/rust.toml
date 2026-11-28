@@ -13,7 +13,6 @@
 "release-abandon-frees-the-version-once-the-remote-tag-is-gone" = "the release coordinator's abandon action (release abandon)"
 "release-abandon-refuses-a-published-release-and-reasons-elsewhere" = "the release coordinator's abandon action (release abandon)"
 "release-abandon-refuses-while-a-draft-exists-without-its-tag" = "the release coordinator's abandon action (release abandon)"
-"release-next-reads-the-published-releases-on-github" = "the release coordinator's next action with the github publisher (release next)"
 "release-plan-does-not-refuse-tags-outside-the-stable-line" = "the release coordinator's plan action (release plan)"
 "release-plan-is-read-only-even-with-publish" = "the release coordinator's plan action (release plan)"
 "release-plan-of-a-first-release-needs-the-declared-first-version" = "the release coordinator's plan action (release plan)"
@@ -66,7 +65,6 @@
 "release-run-with-an-unverifiable-asset-signature-does-not-smoke" = "the release coordinator's prepare, plan, run and resume actions with the github publisher (release prepare, plan, run --publish, resume --publish)"
 "release-run-without-publish-refuses-before-any-service-file" = "the release coordinator's prepare, plan, run and resume actions with the github publisher (release prepare, plan, run --publish, resume --publish)"
 "release-run-without-the-required-guard-refuses-before-the-checks" = "the release coordinator's prepare, plan, run and resume actions with the github publisher (release prepare, plan, run --publish, resume --publish)"
-"release-status-of-a-receipt-older-than-the-provenance-setting-requires-provenance" = "the release coordinator's status action (release status)"
 "release-verify-refuses-a-receipt-that-adds-a-force-push" = "the release coordinator's verify action (release verify)"
 
 # One invocation, stage lines and failures
@@ -119,11 +117,6 @@
 "release-unlock-without-a-version-removes-the-lock-of-any-tag" = "the release lock and its removal (release unlock)"
 
 # Receipts, republished notes and versions
-"release-next-a-receipt-of-another-destination-is-not-this-history" = "the release coordinator's next action with the github publisher (release next)"
-"release-next-a-receipt-whose-release-disappeared-refuses" = "the release coordinator's next action with the github publisher (release next)"
-"release-next-on-github-a-published-release-outside-this-history-refuses" = "the release coordinator's next action with the github publisher (release next)"
-"release-next-on-github-a-published-tag-missing-here-refuses" = "the release coordinator's next action with the github publisher (release next)"
-"release-next-on-github-only-a-stable-published-release-is-a-boundary" = "the release coordinator's next action with the github publisher (release next)"
 "release-notes-a-body-that-does-not-read-back-records-nothing" = "the release coordinator's notes action (release notes)"
 "release-notes-a-rerun-edits-nothing-and-records-the-revision-once" = "the release coordinator's notes action (release notes)"
 "release-notes-plan-shows-the-entry-and-changes-nothing" = "the release coordinator's notes action (release notes)"
@@ -137,11 +130,6 @@
 "release-notes-refuses-without-a-receipt" = "the release coordinator's notes action (release notes)"
 "release-notes-the-directory-publisher-refuses-to-rewrite-notes" = "the release coordinator's notes action (release notes)"
 "release-plan-ignores-an-unpublished-higher-tag-and-explains-itself" = "the release coordinator's plan action with the github publisher (release plan)"
-"release-status-reads-an-old-receipt-without-a-ci-verdict" = "the release coordinator's status action (release status)"
-"release-status-refuses-a-malformed-notes-revision" = "the release coordinator's status action (release status)"
-"release-status-refuses-saved-notes-a-later-markup-rule-rejects" = "the release coordinator's status action (release status)"
-"release-status-shows-a-pushed-tag-without-a-release-apart" = "the release coordinator's status action (release status)"
-"release-status-shows-failed-ci-beside-verified-artifacts" = "the release coordinator's status action (release status)"
 "release-verify-accepts-a-compatible-receipt-of-an-older-version" = "the release coordinator's status and verify actions with the github publisher (release status, verify)"
 "release-verify-checks-a-recorded-notes-revision-against-git" = "the release coordinator's prepare, plan, run, notes and verify actions with the github publisher (release prepare, plan, run --publish, notes --publish, verify)"
 "release-verify-checks-the-signed-release-statement-each-time" = "the release coordinator's prepare, plan, run and verify actions with the github publisher (release prepare, plan, run --publish, verify)"
