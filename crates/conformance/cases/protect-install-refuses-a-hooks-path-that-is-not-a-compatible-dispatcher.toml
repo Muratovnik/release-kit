@@ -1,0 +1,58 @@
+description = """
+With core.hooksPath naming another directory, Git runs the pre-push hook there, not the
+guard in the repository's own hooks directory. A hook there without the compatible
+dispatcher's marker line would never hand over to the guard, so `protect install`
+refuses with exit 2, names that hook and the marker it lacks, and writes nothing."""
+
+[fixture]
+mirror = true
+pin_layout = true
+config = [["core.hooksPath", "${root}/.git/elsewhere"]]
+
+[[fixture.commits]]
+message = "build: run relkit from the pin"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[fixture.commits.hex]
+# An empty ZIP archive stands in for the zipapp the reference runs.
+".github/relkit.pyz" = "504b0506000000000000000000000000000000000000"
+
+[fixture.git_dir."elsewhere/pre-push"]
+text = """
+#!/bin/sh
+echo another hook manager
+"""
+executable = true
+
+[run]
+args = ["protect", "install", "--json"]
+
+[run.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+
+[expect]
+exit = 2
+stderr = [
+  "relkit protect: effective pre-push hook is not a compatible repository dispatcher: ${root}/.git/elsewhere/pre-push; expected `# git-common-dir-hook-dispatcher: pre-push v1`",
+]
+json = """
+{
+  "command": ["protect", "install"],
+  "status": "refused",
+  "errors": [{
+    "code": "protection_error",
+    "message": "effective pre-push hook is not a compatible repository dispatcher: ${root}/.git/elsewhere/pre-push; expected `# git-common-dir-hook-dispatcher: pre-push v1`"
+  }]
+}
+"""
+files_absent = [
+  ".git/hooks/pre-push",
+  ".git/hooks/commit-msg",
+  ".git/hooks/relkit-guard",
+  ".git/hooks/relkit-commit-guard.pyz",
+]
+mirror_requests = []

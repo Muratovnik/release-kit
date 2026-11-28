@@ -1,0 +1,66 @@
+description = """
+A pre-push hook release-kit did not write, one without the guard's marker line, is the
+project's own: `protect install` refuses to replace it with exit 2 and a
+protection_error that names the hook and the two ways on, before it writes anything. The
+hook stays as it was, and neither the commit guard nor anything beside the hooks is
+written. The tree carries both layouts, so each implementation reaches the hook it would
+write: the reference its zipapp guard, the Rust implementation the native one."""
+
+[fixture]
+mirror = true
+pin_layout = true
+
+[[fixture.commits]]
+message = "build: run relkit from the pin"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[fixture.commits.hex]
+# An empty ZIP archive stands in for the zipapp the reference runs.
+".github/relkit.pyz" = "504b0506000000000000000000000000000000000000"
+
+[fixture.git_dir."hooks/pre-push"]
+text = """
+#!/bin/sh
+echo the project's own checks
+"""
+executable = true
+
+[run]
+args = ["protect", "install", "--json"]
+
+[run.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+
+[expect]
+exit = 2
+stderr = [
+  "relkit protect: refusing to replace an unmanaged repository pre-push hook: ${root}/.git/hooks/pre-push; move it aside or fold its checks into a compatible dispatcher, then retry",
+]
+json = """
+{
+  "command": ["protect", "install"],
+  "root": "${root}",
+  "status": "refused",
+  "errors": [{
+    "code": "protection_error",
+    "message": "refusing to replace an unmanaged repository pre-push hook: ${root}/.git/hooks/pre-push; move it aside or fold its checks into a compatible dispatcher, then retry"
+  }]
+}
+"""
+files_absent = [
+  ".git/hooks/commit-msg",
+  ".git/hooks/relkit-guard",
+  ".git/hooks/relkit-commit-guard.pyz",
+  ".gitattributes",
+]
+mirror_requests = []
+
+[expect.files]
+".git/hooks/pre-push" = """
+#!/bin/sh
+echo the project's own checks
+"""

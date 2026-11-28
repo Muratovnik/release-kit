@@ -1,0 +1,110 @@
+description = """
+`protect install --dry-run` prints the plan, the hooks it would write and the hash that
+binds it, and writes nothing: no hook, nothing beside the hooks, nothing in the tree. A
+--plan-hash that is not the plan's refuses with exit 2 and a protection_error that
+names both hashes, and still writes nothing; the plan's own hash installs both guards."""
+
+[fixture]
+mirror = true
+pin_layout = true
+
+[[fixture.commits]]
+message = "build: run relkit from the pin"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[fixture.commits.hex]
+# An empty ZIP archive stands in for the zipapp the reference runs.
+".github/relkit.pyz" = "504b0506000000000000000000000000000000000000"
+
+[[steps]]
+args = ["protect", "install", "--dry-run", "--json"]
+capture = { plan = "/data/plan/plan_sha256" }
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+[steps.expect]
+exit = 0
+stderr = [
+  "relkit protect: would write ${root}/.git/hooks/pre-push",
+  "relkit protect: would write ${root}/.git/hooks/commit-msg (runs ",
+  "relkit protect: apply this plan with --plan-hash ",
+  "relkit protect: dry run; no hook written",
+]
+json = """
+{
+  "command": ["protect", "install"],
+  "status": "ok",
+  "data": {
+    "plan": {
+      "root": "${root}",
+      "path": "${root}/.git/hooks/pre-push",
+      "before_sha256": null,
+      "effective_hook": "${root}/.git/hooks/pre-push",
+      "dispatcher_sha256": null,
+      "commit_guard": {
+        "path": "${root}/.git/hooks/commit-msg",
+        "status": "install",
+        "reason": null,
+        "before_sha256": null
+      },
+      "plan_sha256": "${any}"
+    }
+  },
+  "errors": [],
+  "warnings": []
+}
+"""
+files_absent = [
+  ".git/hooks/pre-push",
+  ".git/hooks/commit-msg",
+  ".git/hooks/relkit-guard",
+  ".git/hooks/relkit-commit-guard.pyz",
+  ".gitattributes",
+]
+mirror_requests = []
+
+[[steps]]
+args = [
+  "protect", "install", "--json",
+  "--plan-hash", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+[steps.expect]
+exit = 2
+stderr = [
+  "relkit protect: reviewed hook plan 0123456789ab no longer matches the current plan ",
+  " for ${root}/.git/hooks/pre-push; run `relkit protect install --dry-run`, review it, and pass its plan_sha256 as --plan-hash",
+]
+json = """
+{
+  "status": "refused",
+  "errors": [{"code": "protection_error"}]
+}
+"""
+files_absent = [
+  ".git/hooks/pre-push",
+  ".git/hooks/commit-msg",
+  ".git/hooks/relkit-guard",
+  ".git/hooks/relkit-commit-guard.pyz",
+  ".gitattributes",
+]
+mirror_requests = []
+
+[[steps]]
+args = ["protect", "install", "--json", "--plan-hash", "${captured:plan}"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+[steps.expect]
+exit = 0
+json = """
+{
+  "status": "ok",
+  "data": {"guard": "installed", "path": "${root}/.git/hooks/pre-push", "commit_guard": "installed"},
+  "errors": [],
+  "warnings": []
+}
+"""

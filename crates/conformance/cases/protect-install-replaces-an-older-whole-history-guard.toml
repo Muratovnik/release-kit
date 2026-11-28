@@ -1,0 +1,63 @@
+description = """
+The whole-history guard an older release-kit wrote, which runs `audit --history` on
+every push, still carries the guard's marker line, so `protect install` recognises it as
+release-kit's and refreshes it with the current guard, exit 0: the hook no longer judges
+the whole history. `protect check` then finds both guards installed, with no warning,
+the older template's among them."""
+
+[fixture]
+mirror = true
+pin_layout = true
+
+[[fixture.commits]]
+message = "build: run relkit from the pin"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[fixture.commits.hex]
+# An empty ZIP archive stands in for the zipapp the reference runs.
+".github/relkit.pyz" = "504b0506000000000000000000000000000000000000"
+
+[fixture.git_dir."hooks/pre-push"]
+guard = "pre-push-v2"
+executable = true
+
+[[steps]]
+args = ["protect", "install", "--json"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+[steps.expect]
+exit = 0
+json = """
+{
+  "command": ["protect", "install"],
+  "data": {"guard": "installed", "path": "${root}/.git/hooks/pre-push", "commit_guard": "installed"},
+  "errors": [],
+  "warnings": []
+}
+"""
+[steps.expect.files_text_absent]
+".git/hooks/pre-push" = ["--history"]
+
+[[steps]]
+args = ["protect", "check", "--json"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+[steps.expect]
+exit = 0
+stderr = [
+  "relkit protect: owner pre-push guard is installed",
+  "relkit protect: owner commit guard is installed",
+]
+json = """
+{
+  "command": ["protect", "check"],
+  "status": "ok",
+  "data": {"guard": "valid", "commit_guard": "valid"},
+  "errors": [],
+  "warnings": []
+}
+"""

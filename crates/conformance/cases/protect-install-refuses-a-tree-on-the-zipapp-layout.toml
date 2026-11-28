@@ -1,0 +1,43 @@
+description = """
+In a tree on the zipapp layout, .github/relkit.pyz and no pin, `protect install` refuses
+with exit 2 and a protection_error, and writes nothing: the Rust implementation writes
+no hook that starts Python. The refusal names `relkit update`, which moves the tree to
+the native build, and the zipapp's own `python .github/relkit.pyz protect install`. The
+reference writes its zipapp guard here."""
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[fixture.commits.hex]
+# An empty ZIP archive stands in for the zipapp.
+".github/relkit.pyz" = "504b0506000000000000000000000000000000000000"
+
+[run]
+args = ["protect", "install", "--json"]
+
+[expect]
+exit = 2
+stderr = [
+  "relkit protect: ${root} is on the zipapp layout (.github/relkit.pyz and no .github/relkit.pin)",
+  "move the tree to the native build with `relkit update`",
+  "install the zipapp guard with `python .github/relkit.pyz protect install`",
+]
+json = """
+{
+  "command": ["protect", "install"],
+  "status": "refused",
+  "data": {},
+  "errors": [{"code": "protection_error"}]
+}
+"""
+files_absent = [
+  ".git/hooks/pre-push",
+  ".git/hooks/commit-msg",
+  ".git/hooks/relkit-guard",
+  ".git/hooks/relkit-commit-guard.pyz",
+]

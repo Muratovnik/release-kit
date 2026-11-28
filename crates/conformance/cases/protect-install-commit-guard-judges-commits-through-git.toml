@@ -1,0 +1,188 @@
+description = """
+The commit-msg hook `protect install` writes on the pin layout judges every way Git
+commits, from a PATH on which no Python can be found, with the build the installation
+placed in the cache. A clean `commit -a` passes silently. A private value refuses the
+commit with exit 1, both through `commit -a` and through a commit of a pathspec, which
+Git makes in a temporary index the hook inherits. An amend is judged by its new message.
+A merge is judged by its message too, and the merge it refused completes with a clean
+one. A commit in a linked worktree runs the same hook from the common Git directory,
+with an absolute path to it, and is refused and passed the same way."""
+
+[fixture]
+mirror = true
+without_python = true
+pin_layout = true
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[[steps]]
+args = ["protect", "install", "--json"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+[steps.expect]
+exit = 0
+json = """
+{"data": {"guard": "installed", "commit_guard": "installed", "cache": {"state": "placed"}}}
+"""
+mirror_requests = ["GET ${archive} 200"]
+
+[[steps]]
+program = "relkit-case-command"
+args = ["write", "README.md", "# Example\nmore\n"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["commit", "-a", "--message", "docs: say more"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+[steps.expect]
+exit = 0
+stderr_absent = ["relkit wrapper:", "relkit audit"]
+
+[[steps]]
+program = "relkit-case-command"
+args = ["write", "README.md", "# Example\nmore\nSomeservice\n"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["commit", "-a", "--message", "docs: name the service"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+[steps.expect]
+exit = 1
+stderr = ["relkit audit: failed", "  README.md: private-value"]
+stderr_absent = ["relkit wrapper:"]
+
+[[steps]]
+program = "git"
+args = ["commit", "--message", "docs: name the service", "--", "README.md"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+[steps.expect]
+exit = 1
+stderr = ["relkit audit: failed", "  README.md: private-value"]
+
+[[steps]]
+program = "relkit-case-command"
+args = ["write", "README.md", "# Example\nmore\n"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["commit", "--amend", "--message", "docs: say more about Someservice"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+[steps.expect]
+exit = 1
+stderr = ["relkit audit: failed", "  commit message: private-value"]
+
+[[steps]]
+program = "git"
+args = ["switch", "--quiet", "--create", "side"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "relkit-case-command"
+args = ["write", "notes.md", "side notes\n"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["add", "notes.md"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["commit", "--message", "docs: side notes"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["switch", "--quiet", "main"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["merge", "--no-ff", "--message", "docs: merge the notes on Someservice", "side"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+[steps.expect]
+exit = 1
+stderr = ["relkit audit: failed", "  commit message: private-value"]
+
+[[steps]]
+program = "git"
+args = ["commit", "--message", "docs: merge the side notes"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+[steps.expect]
+exit = 0
+stderr_absent = ["relkit audit"]
+
+[[steps]]
+program = "git"
+args = ["rev-parse", "HEAD^2"]
+[steps.expect]
+exit = 0
+stdout = ["${rev:side}"]
+
+[[steps]]
+program = "git"
+args = ["worktree", "add", "--quiet", "-b", "linked", "${scratch}/linked"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = [
+  "-C", "${scratch}/linked",
+  "commit", "--allow-empty", "--message", "docs: Someservice from the linked worktree",
+]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+[steps.expect]
+exit = 1
+stderr = ["relkit audit: failed", "  commit message: private-value"]
+stderr_absent = ["relkit wrapper:"]
+
+[[steps]]
+program = "git"
+args = [
+  "-C", "${scratch}/linked",
+  "commit", "--allow-empty", "--message", "docs: from the linked worktree",
+]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+[steps.expect]
+exit = 0
+stderr_absent = ["relkit audit"]
+
+[[steps]]
+program = "git"
+args = ["log", "-1", "--format=%s", "linked"]
+[steps.expect]
+exit = 0
+stdout = ["docs: from the linked worktree"]
+mirror_requests = ["GET ${archive} 200"]

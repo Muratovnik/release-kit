@@ -1,0 +1,31 @@
+description = """
+A tree with neither .github/relkit.pin nor .github/relkit.pyz runs no pinned release-kit
+the guard could run, so `protect install` refuses with exit 2 and a protection_error that
+names the missing .github/relkit.pyz, and writes nothing."""
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[run]
+args = ["protect", "install", "--json"]
+
+[expect]
+exit = 2
+stderr = ["relkit protect: ", ".github/relkit.pyz"]
+json = """
+{
+  "command": ["protect", "install"],
+  "status": "refused",
+  "errors": [{"code": "protection_error"}]
+}
+"""
+files_absent = [
+  ".git/hooks/pre-push",
+  ".git/hooks/commit-msg",
+  ".git/hooks/relkit-guard",
+]

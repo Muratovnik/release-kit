@@ -1,0 +1,53 @@
+description = """
+A tree whose pinned zipapp is release-kit 0.32.0, older than `audit --push`, which the
+guard runs on every push: a guard installed there would refuse every push, so `protect
+install` refuses with exit 2 and a protection_error that names `relkit update`, and
+writes nothing. The reference refuses this zipapp for its version; the Rust
+implementation writes no guard in a tree on the zipapp layout at all
+(`protect-install-refuses-a-tree-on-the-zipapp-layout`). Both refuse here and name the
+same next step."""
+
+[[fixture.commits]]
+message = "build: pin release-kit 0.32.0"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+# __main__.py (the release-kit entry point), releasekit/__init__.py declaring
+# __version__ = "0.32.0" and an empty releasekit/cli.py, stored.
+[fixture.commits.hex]
+".github/relkit.pyz" = """
+504b030414000000000000007c5dd6b8a4af39000000390000000b0000005f5f6d61696e5f5f2e7079
+66726f6d2072656c656173656b69742e636c6920696d706f7274206d61696e0a726169736520537973
+74656d45786974286d61696e2829290a504b030414000000000000007c5da130356717000000170000
+001600000072656c656173656b69742f5f5f696e69745f5f2e70795f5f76657273696f6e5f5f203d20
+22302e33322e30220a504b030414000000000000007c5d000000000000000000000000110000007265
+6c656173656b69742f636c692e7079504b0102140014000000000000007c5dd6b8a4af390000003900
+00000b00000000000000000000008001000000005f5f6d61696e5f5f2e7079504b0102140014000000
+000000007c5da1303567170000001700000016000000000000000000000080016200000072656c6561
+73656b69742f5f5f696e69745f5f2e7079504b0102140014000000000000007c5d0000000000000000
+000000001100000000000000000000008001ad00000072656c656173656b69742f636c692e7079504b
+05060000000003000300bc000000dc0000000000
+"""
+
+[run]
+args = ["protect", "install", "--json"]
+
+[expect]
+exit = 2
+stderr = ["`relkit update`"]
+json = """
+{
+  "command": ["protect", "install"],
+  "status": "refused",
+  "errors": [{"code": "protection_error"}]
+}
+"""
+files_absent = [
+  ".git/hooks/pre-push",
+  ".git/hooks/commit-msg",
+  ".git/hooks/relkit-guard",
+  ".git/hooks/relkit-commit-guard.pyz",
+]

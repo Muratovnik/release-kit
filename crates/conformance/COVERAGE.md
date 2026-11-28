@@ -19,7 +19,7 @@ Status:
 
 This table covers `relkit audit` in the worktree scope (the default) with owner policy
 and engines; the index, commit, push and history scopes and published history have
-sections of their own, and so do `notes` and `release next`. `protect`, `update` and
+sections of their own, and so do `notes`, `release next` and `protect`. `update` and
 the other `release` actions are later slices; their rows appear only where a case of
 these scopes also touches them.
 
@@ -220,7 +220,7 @@ harness stages changes with `[fixture.staged]` and writes a message file with
 | `--message` without `--commit` refused with exit 2 | port | `commit-message-needs-the-commit-scope` |
 | `--owner` under the native guard: a staged change to a guarded input, a rename by either name, warns `guarded_input_changed` with its path and keeps the verdict and exit; a deleted required input asks for the file back instead of a guard refresh; an unguarded change, a change the record accepts and a repository without the record do not warn ([dx-guard-4](DIFFERENCES.md#dx-guard-4)) | port | `commit-owner-change-to-a-guarded-input-warns-by-name`, `commit-owner-rename-out-of-a-guarded-input-warns-and-fails-on-its-finding`, `commit-owner-deleted-required-guarded-input-must-be-restored`, `commit-owner-change-to-an-unguarded-file-does-not-warn`, `commit-owner-change-the-guard-already-accepts-does-not-warn`, `commit-owner-without-a-guard-record-does-not-warn`; the path comparison by the Rust unit tests in `crates/relkit/src/exposure/commit/tests.rs`, the text for a required and an optional input in `crates/relkit/src/guard/native/tests.rs` |
 | private paths mounted by the `install.conf.yaml` overlay manifest | withdrawn | — (the overlay manifest is withdrawn) |
-| the commit-msg hook `protect install` writes; `commit -a`, a pathspec, an amend, a merge and a linked worktree judged through it | later slice (`protect`) | — |
+| the commit-msg hook `protect install` writes; `commit -a`, a pathspec, an amend, a merge and a linked worktree judged through it | port | the native hook on the pin layout ([dx-guard-1](DIFFERENCES.md#dx-guard-1)): `protect-install-commit-guard-judges-commits-through-git`; the suite builds no zipapp the reference's hook could run |
 
 ## Push scope (`audit --push`)
 
@@ -262,8 +262,8 @@ refs with `fixture.refs` and `[[fixture.tags]]`, makes commits on other branches
 | `owner_identities`: an owner commit may not credit an agent; a contributor's commit may; a push of contributors' commits only is no misspelt identity; an identity matching nobody fails | port | `push-owner-commit-may-not-credit-an-agent`, `push-of-contributor-commits-leaves-their-attribution-to-them`, `push-misspelt-owner-identity-fails` |
 | the secret scanner runs over the pushed commits: its finding exit refuses with exit 1, another failure with exit 2, `engine_error` | port | `push-secret-finding-refuses`, `push-secret-scanner-failure-refuses` |
 | the scanner is given exactly the pushed range as its log options | not black-box | the engine stand-in does not read Git objects; `tests/test_push_audit.py` (`test_the_secret_scanner_is_given_the_pushed_range_and_no_other_ref`) and the Rust unit test of the same name in `crates/relkit/src/exposure/push/tests.rs` keep it |
-| the pre-push hook `protect install` writes runs `audit --push --owner --remote "$1"`; a real `git push` through it, a tag push and a deletion, a changed pinned projection | later slice (`protect`) | — |
-| an older whole-history guard is recognised, refreshable and named with its adoption command; a pinned projection without `--push` refuses the guard | later slice (`protect`) | — |
+| the pre-push hook `protect install` writes runs `audit --push --owner --remote "$1"`; a real `git push` through it, a tag push and a deletion, a changed pinned projection | port | the native hook on the pin layout ([dx-guard-1](DIFFERENCES.md#dx-guard-1)), from a PATH without Python, with a changed pin as the changed pinned tool: `protect-install-writes-the-native-guard-that-a-real-push-runs`; the suite builds no zipapp the reference's hook could run |
+| an older whole-history guard is recognised, refreshable and named with its adoption command; a pinned projection without `--push` refuses the guard | port, simplified | refreshed by `protect install`: `protect-install-replaces-an-older-whole-history-guard`; a zipapp older than `audit --push` refused naming `relkit update`: `protect-install-refuses-a-zipapp-too-old-to-run-the-push-audit`; the older template's own verdict is withdrawn ([D7](DIFFERENCES.md#d7)): `audit-owner-previous-guard-template-is-withdrawn` |
 
 ## History scope (`audit --history`)
 
@@ -316,6 +316,25 @@ or `[release] remote` for the history audit, the pushed-to remote for a push.
 | which URLs Git reaches on this machine (`file://`, a path, `C:/` only on Windows) | not black-box | the unit tests `test_urls_are_read_as_git_reads_them` in `tests/test_published_history.py` and `urls_are_read_as_git_reads_them` in `crates/relkit/src/exposure/published.rs` keep the table |
 | without an owner policy nothing is looked up: `already_published` is null | port | `published-nothing-is-looked-up-without-an-owner-policy` |
 | `release prepare` names the listing and where its log is | later slice (`release`) | — |
+
+## Owner guards (`protect install`, `protect check`)
+
+`protect install` writes the guards of the tree's layout: the reference its zipapp
+guard, the Rust implementation the native guard of the pin layout. The shared cases give
+the tree both layouts, so each implementation reaches the hooks it would write.
+
+| Behaviour | Status | Cases |
+| --- | --- | --- |
+| a pre-push hook without the guard's marker line is refused with exit 2, `protection_error`, nothing written | port | `protect-install-refuses-to-replace-a-foreign-pre-push-hook` |
+| a `core.hooksPath` hook that is not a compatible dispatcher is refused with exit 2 | port | `protect-install-refuses-a-hooks-path-that-is-not-a-compatible-dispatcher` |
+| a hook with the guard's marker line is replaced, an edited one and an older template alike | port | `protect-install-replaces-a-hook-with-the-guard-marker-line`, `protect-install-replaces-an-older-whole-history-guard` |
+| a commit-msg hook of someone else's leaves the commit guard out: `commit_guard` `skipped` and a warning with the reason | port | `protect-install-leaves-a-foreign-commit-msg-hook-and-says-why` |
+| `--dry-run` prints the plan and its `plan_sha256` and writes nothing; another `--plan-hash` refuses with exit 2; the plan's own installs | port | `protect-install-dry-run-writes-nothing-and-binds-the-plan`; that a plan writes nothing and keeps its hash by the Rust unit tests in `crates/relkit/src/guard/install/tests.rs` |
+| a tree with neither the pin nor the zipapp, or with a zipapp too old for `audit --push`, is refused with exit 2 | port | `protect-install-refuses-a-tree-on-neither-layout`, `protect-install-refuses-a-zipapp-too-old-to-run-the-push-audit` |
+| the native guard on the pin layout: hooks, `relkit-guard/` with the copies and the record, the tree's wrappers and `.gitattributes`, the pinned build placed in the cache, a second installation writing nothing ([dx-guard-1](DIFFERENCES.md#dx-guard-1)) | port | `protect-install-writes-the-native-guard-that-a-real-push-runs`, `protect-install-commit-guard-judges-commits-through-git`; the newest pin among the live worktrees and the installed copy, never moved to an older one, by the Rust unit tests in `crates/relkit/src/guard/install/tests.rs` |
+| a tree on the zipapp layout is refused by the Rust implementation, naming `relkit update` ([dx-guard-4](DIFFERENCES.md#dx-guard-4)) | port | `protect-install-refuses-a-tree-on-the-zipapp-layout` |
+| `protect check`: an intact guard passes, a changed input fails with exit 1 and names it, a drifted commit guard is a `commit_guard` warning | port | `protect-check-intact-guard-passes`, `protect-check-names-a-changed-input`, `protect-check-drifted-commit-guard-is-a-warning`; each hook state through the `audit --owner` cases above, which share the check |
+| `protect check` with `--dry-run` or `--plan-hash`: exit 2, `invalid_arguments` | port | `protect-check-refuses-dry-run-and-plan-hash` |
 
 ## Release notes (`notes`)
 

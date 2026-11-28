@@ -272,6 +272,17 @@ release-kit. The cases `audit-owner-native-guard-intact-passes`,
 `audit-owner-zipapp-guard-on-the-pin-layout-names-protect-install` and
 `push-owner-native-guard-in-a-tree-without-either-layout-refuses` hold these.
 
+`relkit protect install` writes this guard in a tree on the pin layout: the native hooks,
+`hooks/relkit-guard/` with the copy of the sh wrapper, the copy of the newest pin a live
+worktree or the installed copy carries and the record, the tree's own wrappers, and the
+`.gitattributes` lines that keep the wrappers and the pin LF. It then runs the copy once,
+so the pinned build is in the cache before the first push, and a second installation
+writes nothing. The reference refuses there with exit 2: the tree has no
+`.github/relkit.pyz`. The cases
+`protect-install-writes-the-native-guard-that-a-real-push-runs` and
+`protect-install-commit-guard-judges-commits-through-git` hold the installation with
+real pushes and commits through its hooks.
+
 **Why.** The hooks then start no Python, and the tool that guards the repository is the
 pinned native build. The reference is frozen and does not learn the new layout.
 
@@ -305,6 +316,16 @@ shows the native guard naming the input and the error.
 
 **Why.** Absence is a fact the guard records. An input the guard cannot read is not
 that fact, and a push should not pass on it.
+
+## <a id="dx-guard-4"></a>dx-guard-4. `protect install` in a tree on the zipapp layout
+
+**What differs.** In a tree with `.github/relkit.pyz` and no pin, `relkit protect
+install` refuses with exit 2. It names `relkit update`, which moves the repository to
+the native build, and the reference's own command, `python .github/relkit.pyz protect
+install`. The reference writes its guard, whose hooks run Python
+(`protect-install-refuses-a-tree-on-the-zipapp-layout`).
+
+**Why.** The Rust implementation writes no hook that starts Python.
 
 ## <a id="dx-release-1"></a>dx-release-1. Release actions that write in a tree on the zipapp layout
 

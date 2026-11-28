@@ -1,0 +1,60 @@
+description = """
+The commit guard is the early warning; the pre-push guard is the gate. A commit-msg hook
+release-kit did not write is left as it is: `protect install` still installs the
+pre-push guard, exit 0, reports the commit guard as skipped and warns with the reason,
+which says how to call the commit audit from that hook."""
+
+[fixture]
+mirror = true
+pin_layout = true
+
+[[fixture.commits]]
+message = "build: run relkit from the pin"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[fixture.commits.hex]
+# An empty ZIP archive stands in for the zipapp the reference runs.
+".github/relkit.pyz" = "504b0506000000000000000000000000000000000000"
+
+[fixture.git_dir."hooks/commit-msg"]
+text = """
+#!/bin/sh
+echo the project's own commit check
+"""
+executable = true
+
+[run]
+args = ["protect", "install", "--json"]
+
+[run.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+
+[expect]
+exit = 0
+json = """
+{
+  "command": ["protect", "install"],
+  "status": "ok",
+  "data": {
+    "guard": "installed",
+    "path": "${root}/.git/hooks/pre-push",
+    "commit_guard": "skipped",
+    "plan": {"commit_guard": {"status": "skipped", "copy_after_sha256": null}}
+  },
+  "errors": [],
+  "warnings": [{
+    "code": "commit_guard",
+    "message": "${root}/.git/hooks/commit-msg is a commit-msg hook release-kit did not write; call `relkit audit --commit --owner --message \\"$1\\"` from it, or move it aside and run `relkit protect install` again"
+  }]
+}
+"""
+
+[expect.files]
+".git/hooks/commit-msg" = """
+#!/bin/sh
+echo the project's own commit check
+"""

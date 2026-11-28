@@ -1,0 +1,252 @@
+description = """
+`protect install` on the pin layout, end to end, from a PATH on which no Python can be
+found. It writes the native pre-push and commit-msg hooks, which start no Python, and
+beside them hooks/relkit-guard/ with the copy of the sh wrapper, the copy of the pin and
+the record of every guarded input; it ends .gitattributes with the lines that keep the
+wrappers and the pin LF; and it runs the copy once, which downloads the pinned build from
+the release mirror into the cache. A second installation writes nothing and says so, and
+`protect check` accepts the guard. Then real pushes through the hook with no mirror
+named, so the build can only come from the cache the installation filled: a branch, an
+annotated tag of a pushed commit and a deletion pass with the owner policy enforced; a
+commit passes through the commit guard; and once the tree's pin has changed, the guard
+refuses the push by naming the pin."""
+
+[fixture]
+remote = true
+mirror = true
+without_python = true
+pin_layout = true
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[[fixture.tags]]
+name = "v1.0.0"
+message = "release 1.0.0"
+
+[[steps]]
+args = ["protect", "install", "--json"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+[steps.expect]
+exit = 0
+stderr = [
+  "relkit protect: installed ${root}/.git/hooks/pre-push",
+  "relkit protect: installed ${root}/.git/hooks/commit-msg (runs ${root}/.git/hooks/relkit-guard/relkit)",
+  "relkit protect: wrote ${root}/.git/hooks/relkit-guard/guard.toml",
+  "relkit protect: wrote ${root}/.gitattributes",
+  "relkit protect: the guard runs relkit 0.0.0-conformance as ${root}/.github/relkit.pin pins it",
+  "relkit protect: placed relkit 0.0.0-conformance in the cache for the first push: ${bin_cache}/${archive_sha256}/relkit",
+]
+stderr_absent = ["relkit wrapper:"]
+json = """
+{
+  "command": ["protect", "install"],
+  "status": "ok",
+  "data": {
+    "guard": "installed",
+    "path": "${root}/.git/hooks/pre-push",
+    "commit_guard": "installed",
+    "cache": {"state": "placed", "entry": "${any}"},
+    "plan": {
+      "guard": {
+        "directory": "${root}/.git/hooks/relkit-guard",
+        "pin": {
+          "path": "${root}/.git/hooks/relkit-guard/relkit.pin",
+          "before_sha256": null,
+          "version": "0.0.0-conformance",
+          "source": "${root}/.github/relkit.pin",
+          "archive_sha256": "${archive_sha256}"
+        },
+        "skipped_worktrees": [],
+        "left_in_place": []
+      }
+    }
+  },
+  "errors": [],
+  "warnings": []
+}
+"""
+mirror_requests = ["GET ${archive} 200"]
+
+[steps.expect.files]
+".git/hooks/pre-push" = """
+#!/bin/sh
+# managed by release-kit: owner publication guard v1
+# native guard 1: the reviewed relkit in relkit-guard/ judges this push
+exec "${0%/*}/relkit-guard/relkit" audit --push --owner --remote "$1"
+"""
+".git/hooks/commit-msg" = """
+#!/bin/sh
+# managed by release-kit: owner commit guard v1
+# native guard 1: the reviewed relkit in relkit-guard/ judges this commit
+exec "${0%/*}/relkit-guard/relkit" audit --commit --owner --message "$1" >/dev/null
+"""
+".gitattributes" = """
+/.github/relkit text eol=lf
+/.github/relkit.ps1 text eol=lf
+/.github/relkit.pin text eol=lf
+"""
+".git/hooks/relkit-guard/relkit" = { contains = [
+  "# relkit wrapper: runs the relkit release that the pin beside this file names.",
+] }
+".git/hooks/relkit-guard/relkit.pin" = { contains = [
+  "format 1\nversion 0.0.0-conformance\n",
+  " ${archive} ${archive_size} ${archive_sha256}\n",
+] }
+".git/hooks/relkit-guard/guard.toml" = { contains = [
+  "format = 1\ntemplate = 1\nwrapper = \"",
+  "[accepted]\n",
+  "\".betterleaks.toml\" = [\"absent\"]\n",
+  "\".github/relkit\" = [\"",
+  "\".github/relkit.pin\" = [\"",
+  "\".github/relkit.ps1\" = [\"",
+  "\"relkit.toml\" = [\"",
+] }
+
+[steps.expect.modes]
+".git/hooks/pre-push" = "755"
+".git/hooks/commit-msg" = "755"
+".git/hooks/relkit-guard/relkit" = "755"
+".github/relkit" = "755"
+
+# The same installation again: nothing to write, and the build is in the cache.
+[[steps]]
+args = ["protect", "install", "--json"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+[steps.expect]
+exit = 0
+stderr = [
+  "relkit protect: nothing changed: the guard was already installed as planned",
+  "relkit protect: relkit 0.0.0-conformance is in the cache: ",
+]
+json = """
+{
+  "status": "ok",
+  "data": {
+    "guard": "installed",
+    "written": [],
+    "cache": {"state": "present"},
+    "plan": {"guard": {"changes": []}}
+  },
+  "warnings": []
+}
+"""
+mirror_requests = ["GET ${archive} 200"]
+
+[[steps]]
+args = ["protect", "check", "--json"]
+[steps.expect]
+exit = 0
+json = """
+{
+  "status": "ok",
+  "data": {"guard": "valid", "commit_guard": "valid"},
+  "errors": [],
+  "warnings": []
+}
+"""
+
+# No mirror from here on: a push that had to download would fail.
+[[steps]]
+program = "git"
+args = ["push", "origin", "main"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+[steps.expect]
+exit = 0
+stdout = ["relkit audit: passed (1 pushed commit(s) checked) (owner policy enforced)"]
+stderr = ["main -> main"]
+stderr_absent = ["relkit wrapper:", "drifted", "failed"]
+mirror_requests = ["GET ${archive} 200"]
+
+[[steps]]
+program = "git"
+args = ["push", "origin", "v1.0.0"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+[steps.expect]
+exit = 0
+stdout = ["relkit audit: passed (0 pushed commit(s) checked) (owner policy enforced)"]
+stderr = ["v1.0.0 -> v1.0.0"]
+stderr_absent = ["relkit wrapper:", "failed"]
+
+[[steps]]
+program = "git"
+args = ["push", "origin", "main:second"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+[steps.expect]
+exit = 0
+stderr = ["main -> second"]
+
+[[steps]]
+program = "git"
+args = ["push", "origin", ":second"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+[steps.expect]
+exit = 0
+stdout = ["relkit audit: nothing is being pushed; passed"]
+stderr = ["[deleted]"]
+mirror_requests = ["GET ${archive} 200"]
+
+[steps.expect.remote]
+refs = { "refs/heads/main" = "${rev:main}", "refs/tags/v1.0.0^{}" = "${rev:main}" }
+absent = ["refs/heads/second"]
+
+# A commit passes through the commit guard, silently.
+[[steps]]
+program = "git"
+args = ["commit", "--allow-empty", "--message", "docs: an empty commit"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+[steps.expect]
+exit = 0
+stderr_absent = ["relkit wrapper:", "relkit audit"]
+
+# The tree's pin changes, as a branch that moves the tool would change it.
+[[steps]]
+program = "relkit-case-command"
+args = [
+  "write", ".github/relkit.pin",
+  "format 1\nversion 9.9.9\nurl https://example.invalid/release-kit/releases/download/v9.9.9\n",
+]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["push", "origin", "main"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+[steps.expect]
+exit = 1
+stderr = [
+  "owner pre-push guard has drifted: ${root}/.git/hooks/relkit-guard/guard.toml",
+  "  .github/relkit.pin: current ",
+  " is not among the 1 reviewed",
+  "failed to push some refs",
+]
+stderr_absent = ["relkit wrapper:", "relkit.toml: current", ".github/relkit: current"]
+mirror_requests = ["GET ${archive} 200"]

@@ -1,0 +1,53 @@
+description = """
+`protect check` with an intact pre-push guard and a managed commit guard whose bytes
+changed: the commit guard is reported invalid with a commit_guard warning that names it,
+and the check still passes with exit 0, since the pre-push guard is the gate."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[fixture.commits.hex]
+# An empty ZIP archive stands in for the projection.
+".github/relkit.pyz" = "504b0506000000000000000000000000000000000000"
+
+[fixture.git_dir."hooks/pre-push"]
+guard = "pre-push"
+executable = true
+
+[fixture.git_dir."hooks/commit-msg"]
+text = """
+#!/bin/sh
+# managed by release-kit: owner commit guard v1
+exit 0
+"""
+executable = true
+
+[fixture.git_dir."hooks/relkit-commit-guard.pyz"]
+text = "a projection stand-in\n"
+
+[run]
+args = ["protect", "check", "--json"]
+
+[expect]
+exit = 0
+json = """
+{
+  "command": ["protect", "check"],
+  "status": "ok",
+  "data": {"guard": "valid", "commit_guard": "invalid"},
+  "errors": [],
+  "warnings": [{
+    "code": "commit_guard",
+    "message": "owner commit guard has drifted: ${root}/.git/hooks/commit-msg; run `relkit protect install`"
+  }]
+}
+"""

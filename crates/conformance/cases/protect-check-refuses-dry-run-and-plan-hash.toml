@@ -1,0 +1,38 @@
+description = """
+`protect check` only reads, so it takes neither --dry-run nor --plan-hash: each is
+refused with exit 2 and an invalid_arguments error that points to `protect install
+--dry-run`, before anything is checked."""
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+
+[[steps]]
+args = ["protect", "check", "--dry-run", "--json"]
+[steps.expect]
+exit = 2
+json = """
+{
+  "command": ["protect", "check"],
+  "status": "refused",
+  "data": {},
+  "errors": [{
+    "code": "invalid_arguments",
+    "message": "protect check does not accept --dry-run or --plan-hash; preview a hook change with `relkit protect install --dry-run`"
+  }]
+}
+"""
+
+[[steps]]
+args = ["protect", "check", "--plan-hash", "0123456789ab", "--json"]
+[steps.expect]
+exit = 2
+json = """
+{
+  "status": "refused",
+  "errors": [{"code": "invalid_arguments"}]
+}
+"""

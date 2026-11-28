@@ -1,0 +1,58 @@
+description = """
+`protect check` after relkit.toml changed in the worktree: the pre-push guard pins its
+earlier digest, so the check fails with exit 1 and a check_failed error that names the
+input with its pinned and current digests and the command that adopts the change."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[fixture.commits.hex]
+# An empty ZIP archive stands in for the projection.
+".github/relkit.pyz" = "504b0506000000000000000000000000000000000000"
+
+[fixture.git_dir."hooks/pre-push"]
+guard = "pre-push"
+executable = true
+
+[fixture.git_dir."hooks/commit-msg"]
+guard = "commit-msg"
+executable = true
+
+[fixture.git_dir."hooks/relkit-commit-guard.pyz"]
+text = "a projection stand-in\n"
+
+[fixture.worktree.files]
+"relkit.toml" = """
+[exposure]
+exclude = []
+"""
+
+[run]
+args = ["protect", "check", "--json"]
+
+[expect]
+exit = 1
+stderr = [
+  "relkit protect: owner pre-push guard has drifted: ${root}/.git/hooks/pre-push",
+  "  relkit.toml: pinned ",
+  "relkit update --refresh-guard",
+]
+stderr_absent = ["  .github/relkit.pyz: pinned"]
+json = """
+{
+  "command": ["protect", "check"],
+  "status": "failed",
+  "data": {"guard": "invalid"},
+  "errors": [{"code": "check_failed"}],
+  "warnings": []
+}
+"""

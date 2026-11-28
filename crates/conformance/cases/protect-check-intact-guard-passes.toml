@@ -1,0 +1,52 @@
+description = """
+`protect check` on a clean tree whose guards are installed as the zipapp's `protect
+install` writes them: the pre-push guard pins the current digest of every guarded input,
+the commit guard is intact beside its projection copy, and Git reaches both. Exit 0,
+both reported installed, no warning. It runs no engine and needs no owner policy."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[fixture.commits.hex]
+# An empty ZIP archive stands in for the projection.
+".github/relkit.pyz" = "504b0506000000000000000000000000000000000000"
+
+[fixture.git_dir."hooks/pre-push"]
+guard = "pre-push"
+executable = true
+
+[fixture.git_dir."hooks/commit-msg"]
+guard = "commit-msg"
+executable = true
+
+[fixture.git_dir."hooks/relkit-commit-guard.pyz"]
+text = "a projection stand-in\n"
+
+[run]
+args = ["protect", "check", "--json"]
+
+[expect]
+exit = 0
+stderr = [
+  "relkit protect: owner pre-push guard is installed",
+  "relkit protect: owner commit guard is installed",
+]
+json = """
+{
+  "command": ["protect", "check"],
+  "root": "${root}",
+  "status": "ok",
+  "data": {"guard": "valid", "commit_guard": "valid"},
+  "errors": [],
+  "warnings": []
+}
+"""
