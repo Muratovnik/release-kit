@@ -367,17 +367,31 @@ impl Sets {
     /// now, as a command that is about to write that input there records it; a digest no
     /// worktree carries any more leaves the set.
     pub fn replace(&mut self, section: Section, input: &str, worktree: &Path, entry: &str) {
-        let mut spelled = worktree.to_path_buf();
-        if let Some(digests) = self.sets.get_mut(&(section, input.to_owned())) {
-            for carriers in digests.values_mut() {
-                if let Some(known) = carriers.iter().find(|known| same_path(known, worktree)) {
-                    spelled = known.clone();
-                }
-                carriers.retain(|known| !same_path(known, worktree));
-            }
-            digests.retain(|_, carriers| !carriers.is_empty());
-        }
+        let spelled = self
+            .forget(section, input, worktree)
+            .unwrap_or_else(|| worktree.to_path_buf());
         self.add(section, input, entry, &spelled);
+    }
+
+    /// Make `worktree` carry nothing for `input` in `section`, as a command that is about
+    /// to remove that input there records it; a digest no worktree carries any more
+    /// leaves the set, and a set left empty leaves the record. Returns the worktree as
+    /// the sets spelled it, when they had it.
+    pub fn forget(&mut self, section: Section, input: &str, worktree: &Path) -> Option<PathBuf> {
+        let key = (section, input.to_owned());
+        let digests = self.sets.get_mut(&key)?;
+        let mut spelled = None;
+        for carriers in digests.values_mut() {
+            if let Some(known) = carriers.iter().find(|known| same_path(known, worktree)) {
+                spelled = Some(known.clone());
+            }
+            carriers.retain(|known| !same_path(known, worktree));
+        }
+        digests.retain(|_, carriers| !carriers.is_empty());
+        if digests.is_empty() {
+            self.sets.remove(&key);
+        }
+        spelled
     }
 
     /// Take every input of one worktree, refusing, by the worktree and the file, an

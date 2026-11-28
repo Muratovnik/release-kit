@@ -13,7 +13,7 @@
 //! A tree on the pin layout (`.github/relkit.pin`), and any tree under the native hooks,
 //! is judged by the native guard, [`native`], instead; [`verify`] tells which judges.
 
-mod distribution;
+pub(crate) mod distribution;
 pub mod install;
 pub mod native;
 pub mod record;

@@ -23,9 +23,11 @@
 //! - `refresh`: `--refresh-guard` without another release: the guard takes every
 //!   guarded input of the live worktrees, each one the plan names.
 //! - `current`: nothing to do.
-//!
-//! A tree on the zipapp layout is moved to the native build by another part of this
-//! command, which this build does not carry yet ([`zipapp_tree`]).
+//! - `move`: the tree is on the zipapp layout, `.github/relkit.pyz` and no pin. The update
+//!   moves it to the native build once: it writes the pin and the wrappers as a version
+//!   update does, removes the zipapp with `git rm`, and replaces the zipapp guard with the
+//!   native one, whose hooks start no Python. Before the first change it records what a
+//!   manual restore needs ([`moving`]); `docs/updates.md` gives the restore's order.
 
 use std::io::{BufRead, ErrorKind, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -155,6 +157,7 @@ pub enum Mode {
     Version,
     Refresh,
     Current,
+    Move,
 }
 
 impl Mode {
@@ -163,6 +166,7 @@ impl Mode {
             Mode::Version => "version",
             Mode::Refresh => "refresh",
             Mode::Current => "current",
+            Mode::Move => "move",
         }
     }
 }
@@ -269,9 +273,10 @@ fn update(
     let say = |line: &str| console.say(&format!("relkit update: {line}"));
     let tree = locate(root, cancel)?;
     preconditions(&tree)?;
-    match pin::layout(root)? {
-        Layout::Pin => {}
-        Layout::Zipapp => return zipapp_tree(&tree, request),
+    let before = match pin::layout(root)? {
+        Layout::Pin => Before::pinned(root)?,
+        Layout::Zipapp if request.refresh_guard => return Err(refused(refresh_on_zipapp(root))),
+        Layout::Zipapp => Before::zipapp(root)?,
         Layout::Neither => {
             return Err(refused(format!(
                 "{} has neither {} nor {}, so it is not set up for release-kit",
@@ -280,50 +285,44 @@ fn update(
                 pin::ZIPAPP_PATH
             )));
         }
-    }
-    let pin_path = path_in(root, pin::PIN_PATH);
-    let pinned_bytes = std::fs::read(&pin_path)
-        .map_err(|error| refused(format!("{}: {error}", pin_path.display())))?;
-    let pinned = pin::parse(&pinned_bytes).map_err(|error| {
-        refused(format!(
-            "{} is not a pin relkit reads: {error}",
-            pin::PIN_PATH
-        ))
-    })?;
+    };
     let source = Source::new(
         BUILD_REPOSITORY,
-        &pinned.url,
+        &before.url,
         std::env::var_os(DOWNLOAD_URL)
             .map(|value| value.to_string_lossy().into_owned())
             .filter(|value| !value.is_empty()),
     );
-    let version = selected_version(request, &pinned, &source, cancel)?;
-    let mode = if version != pinned.version {
-        Mode::Version
-    } else if request.refresh_guard {
-        Mode::Refresh
-    } else {
-        Mode::Current
+    let version = selected_version(request, &before.version, &source, cancel)?;
+    let mode = match &before.pin {
+        None => Mode::Move,
+        Some(pinned) if version != pinned.version => Mode::Version,
+        Some(_) if request.refresh_guard => Mode::Refresh,
+        Some(_) => Mode::Current,
     };
     report.data.insert("mode".into(), mode.name().into());
     let tag = format!("v{version}");
     let release = Release {
         version: version.clone(),
         url: match mode {
-            Mode::Version => source.canonical(&tag)?,
-            Mode::Refresh | Mode::Current => pinned.url.clone(),
+            Mode::Version | Mode::Move => source.canonical(&tag)?,
+            Mode::Refresh | Mode::Current => before.url.clone(),
         },
         source: source.shown(&tag),
     };
-    let pinned_sha256 = hex_digest(&pinned_bytes);
+    let pinned_assets = before
+        .pin
+        .as_ref()
+        .map(|pin| pin.assets.as_slice())
+        .unwrap_or_default();
 
     if mode == Mode::Current {
         let plan = plan_json(&PlanParts {
             root,
             mode,
-            pinned: (&pinned.version, &pinned_sha256),
+            pinned: (&before.version, &before.sha256),
             release: &release,
-            assets: &pinned.assets,
+            assets: pinned_assets,
             files: &[],
             repinned: &[],
             guard: None,
@@ -353,7 +352,7 @@ fn update(
     // The release's archives, checked, and the pin they make.
     let cache = binary_cache::root()?;
     let staging = match mode {
-        Mode::Version => Some(Staging::create(&cache)?),
+        Mode::Version | Mode::Move => Some(Staging::create(&cache)?),
         Mode::Refresh | Mode::Current => None,
     };
     let (new_pin, host_archive) = match &staging {
@@ -382,7 +381,11 @@ fn update(
         None => (None, None),
     };
     let pin_text = new_pin.as_ref().map(Pin::to_text);
-    let files = plan_tree(&tree, pin_text.as_deref().map(str::as_bytes))?;
+    let files = plan_tree(
+        &tree,
+        pin_text.as_deref().map(str::as_bytes),
+        mode == Mode::Move,
+    )?;
 
     let guard_plan = if installed {
         Some(
@@ -402,19 +405,48 @@ fn update(
         .as_ref()
         .map(|plan| repinned(&plan.changes))
         .unwrap_or_default();
-    let plan = plan_json(&PlanParts {
+    // A move records the tree and the hooks as they are, and lists what still names the
+    // zipapp.
+    let planned_move = match mode {
+        Mode::Move => {
+            let shown = |path: &Path| path.to_string_lossy().into_owned();
+            let (writes, copies) = match &guard_plan {
+                Some(plan) => (
+                    std::iter::once(plan.guard.as_path())
+                        .chain(plan.writes())
+                        .map(shown)
+                        .collect(),
+                    plan.left_in_place.iter().map(|path| shown(path)).collect(),
+                ),
+                None => (Vec::new(), Vec::new()),
+            };
+            Some(moving::plan(
+                &tree,
+                tree_paths(&files, false),
+                tree_paths(&files, true),
+                writes,
+                copies,
+            )?)
+        }
+        _ => None,
+    };
+    let mut plan = plan_json(&PlanParts {
         root,
         mode,
-        pinned: (&pinned.version, &pinned_sha256),
+        pinned: (&before.version, &before.sha256),
         release: &release,
         assets: new_pin
             .as_ref()
             .map(|pin| pin.assets.as_slice())
-            .unwrap_or(&pinned.assets),
+            .unwrap_or(pinned_assets),
         files: &files,
         repinned: &repinned,
         guard: guard_plan.as_ref().map(guard_json),
     });
+    if let Some(planned) = &planned_move {
+        plan["lists"] = planned.lists.json();
+        plan["record"] = planned.record_path().to_string_lossy().into_owned().into();
+    }
     let sha256 = canonical::fingerprint(&plan);
     report.data.insert("plan".into(), plan);
     report
@@ -424,21 +456,38 @@ fn update(
     show_plan(
         root,
         mode,
-        &pinned.version,
+        &before.shown(),
         &release,
         &files,
         &repinned,
         guard_plan.as_ref(),
         &say,
     );
-    if mode == Mode::Version && !request.refresh_guard {
-        let drifted = drifted(
-            guard_plan.as_ref().map_or(&[][..], |plan| &plan.changes),
-            &written_inputs,
-        );
-        if !drifted.is_empty() {
-            return Err(refused(drift_refusal(&drifted, &version)));
+    if let Some(planned) = &planned_move {
+        for line in planned.lists.lines() {
+            say(&line);
         }
+        say(&format!(
+            "  the move is recorded first, in {}",
+            planned.record_path().display()
+        ));
+    }
+    match mode {
+        Mode::Version if !request.refresh_guard => {
+            let drifted = drifted(
+                guard_plan.as_ref().map_or(&[][..], |plan| &plan.changes),
+                &written_inputs,
+            );
+            if !drifted.is_empty() {
+                return Err(refused(drift_refusal(&drifted, &version)));
+            }
+        }
+        Mode::Move => {
+            if let Some(plan) = &guard_plan {
+                move_drift(root, plan, &written_inputs)?;
+            }
+        }
+        _ => {}
     }
     bound(request, &sha256)?;
     if request.dry_run {
@@ -467,19 +516,41 @@ fn update(
     };
 
     let written = Written::of(&files);
-    if let Err(stop) = log.stage("write", |_| write_tree(&tree, &files)) {
-        return Err(undo(&tree, &written, stop));
+    // The record of a move is written before the first change.
+    let mut pending: Option<moving::Pending> = None;
+    let wrote = log.stage("write", |_| {
+        if let Some(planned) = &planned_move {
+            pending = Some(moving::write_pending(planned)?);
+        }
+        write_tree(&tree, &files)
+    });
+    if let Some(pending) = &pending {
+        report
+            .data
+            .insert("record".into(), shown_path(pending.path()).into());
     }
-    report.data.insert("written".into(), written.paths().into());
+    let put_back = |stop: Stop| undo(&tree, &written, pending.as_ref(), stop);
+    if let Err(stop) = wrote {
+        return Err(put_back(stop));
+    }
+    report
+        .data
+        .insert("written".into(), tree_paths(&files, false).into());
+    if mode == Mode::Move {
+        report
+            .data
+            .insert("removed".into(), tree_paths(&files, true).into());
+    }
     let checked = log.stage("candidate", |_| {
         candidate(&entry, root, &version, request.no_download, cancel)
     });
     if let Err(stop) = checked {
         report.data.insert("state".into(), "restored".into());
-        return Err(undo(&tree, &written, stop));
+        return Err(put_back(stop));
     }
 
     let mut guard_data = Map::new();
+    let mut outside: Option<(Vec<String>, Vec<String>)> = None;
     if let Some(planned) = &guard_plan {
         let written_guard = log.stage("guard", |_| {
             rewrite_guard(root, &tree.project(), planned, cancel)
@@ -490,20 +561,67 @@ fn update(
                 // The plan no longer holds: nothing of the guard was written yet.
                 if let Stop::Refused(message) = stop {
                     report.data.insert("state".into(), "restored".into());
-                    return Err(undo(&tree, &written, Stop::Failed(message)));
+                    return Err(put_back(Stop::Failed(message)));
                 }
-                return Err(stop);
+                return Err(match (stop, &pending) {
+                    (Stop::Failed(message), Some(pending)) => Stop::Failed(format!(
+                        "{message}; the move did not finish, and its record {} stays pending: \
+                         restore the tree and the hooks as docs/updates.md describes under \
+                         \"Restoring a tree moved to the native build\"",
+                        pending.path().display()
+                    )),
+                    (stop, _) => stop,
+                });
             }
         };
+        let mut removed = Vec::new();
+        // The zipapp guard's copy, which the native hooks no longer run, goes once the
+        // record holds it: in the repository's first move.
+        if planned_move.as_ref().is_some_and(moving::Planned::first) {
+            for copy in &planned.left_in_place {
+                match std::fs::remove_file(copy) {
+                    Ok(()) => removed.push(shown_path(copy)),
+                    Err(error) if error.kind() == ErrorKind::NotFound => {}
+                    Err(error) => say(&format!(
+                        "{} could not be removed, and stays: {error}",
+                        copy.display()
+                    )),
+                }
+            }
+            outside = Some((
+                std::iter::once(shown_path(&planned.guard))
+                    .chain(paths.iter().map(|path| shown_path(path)))
+                    .collect(),
+                removed.clone(),
+            ));
+        }
         guard_data.insert(
             "written".into(),
             paths
                 .iter()
-                .map(|path| path.to_string_lossy().into_owned())
+                .map(|path| shown_path(path))
                 .collect::<Vec<_>>()
                 .into(),
         );
+        if mode == Mode::Move {
+            guard_data.insert("removed".into(), removed.into());
+        }
         guard_data.insert("cache".into(), cache_state.into());
+    }
+    if let Some(pending) = &pending {
+        pending
+            .finish(
+                outside
+                    .as_ref()
+                    .map(|(written, removed)| (written.as_slice(), removed.as_slice())),
+            )
+            .map_err(|problem| {
+                Stop::Failed(format!(
+                    "the tree is moved and staged and the guard written, and the record {} \
+                     could not be marked moved: {problem}",
+                    pending.path().display()
+                ))
+            })?;
     }
     report.data.insert("state".into(), "installed".into());
     report.data.insert(
@@ -515,6 +633,13 @@ fn update(
         },
     );
     match mode {
+        Mode::Move => say(&format!(
+            "moved {} to the native build: pinned relkit {version} in {}, wrote its wrappers \
+             and removed {}; its candidate passed --version and the audit",
+            root.display(),
+            pin::PIN_PATH,
+            pin::ZIPAPP_PATH
+        )),
         Mode::Version => say(&format!(
             "pinned relkit {version} in {}; its candidate passed --version and the audit",
             pin::PIN_PATH
@@ -533,8 +658,154 @@ fn update(
             say("no guard is installed, so none was written; `relkit protect install` installs one")
         }
     }
+    if let Some(pending) = &pending {
+        say(&format!(
+            "recorded the move in {}; docs/updates.md says how to restore the tree and the \
+             hooks from it",
+            pending.path().display()
+        ));
+    }
     say("review the staged change with `git diff --cached`, then commit it");
     Ok(0)
+}
+
+/// What the tree runs before the update: the pin, or the zipapp a move replaces.
+struct Before {
+    /// `None` on the zipapp layout.
+    pin: Option<Pin>,
+    /// The version it runs; empty for a zipapp that declares none.
+    version: String,
+    /// The digest of the pin, or of the zipapp.
+    sha256: String,
+    /// The address the pin names; for a zipapp, its release's address when its build
+    /// metadata names the repository, else empty.
+    url: String,
+}
+
+impl Before {
+    fn pinned(root: &Path) -> Result<Before, Stop> {
+        let path = path_in(root, pin::PIN_PATH);
+        let bytes = std::fs::read(&path)
+            .map_err(|error| refused(format!("{}: {error}", path.display())))?;
+        let pinned = pin::parse(&bytes).map_err(|error| {
+            refused(format!(
+                "{} is not a pin relkit reads: {error}",
+                pin::PIN_PATH
+            ))
+        })?;
+        Ok(Before {
+            version: pinned.version.clone(),
+            sha256: hex_digest(&bytes),
+            url: pinned.url.clone(),
+            pin: Some(pinned),
+        })
+    }
+
+    fn zipapp(root: &Path) -> Result<Before, Stop> {
+        let path = path_in(root, pin::ZIPAPP_PATH);
+        let bytes = std::fs::read(&path)
+            .map_err(|error| refused(format!("{}: {error}", path.display())))?;
+        let version = guard::distribution::version(&bytes).unwrap_or_default();
+        // The release the zipapp's own update would download from, which the native build
+        // is published beside, when its builder recorded it.
+        let url = guard::distribution::repository(&bytes)
+            .map(|repository| {
+                format!("https://github.com/{repository}/releases/download/v{version}")
+            })
+            .unwrap_or_default();
+        Ok(Before {
+            pin: None,
+            version,
+            sha256: hex_digest(&bytes),
+            url,
+        })
+    }
+
+    /// What the plan says the tree runs now.
+    fn shown(&self) -> String {
+        match (&self.pin, self.version.as_str()) {
+            (Some(_), version) => version.to_owned(),
+            (None, "") => format!("of no declared version in {}", pin::ZIPAPP_PATH),
+            (None, version) => format!("{version} in {}", pin::ZIPAPP_PATH),
+        }
+    }
+}
+
+/// The refusal of `--refresh-guard` in a tree on the zipapp layout, which names both
+/// commands that do apply there.
+fn refresh_on_zipapp(root: &Path) -> String {
+    format!(
+        "{} is on the zipapp layout ({} and no {}), and --refresh-guard re-pins the native \
+         guard of a tree on the pin layout; re-pin the zipapp guard with `python {} update \
+         --refresh-guard`, or move the tree to the native build with `relkit update` without \
+         --refresh-guard",
+        root.display(),
+        pin::ZIPAPP_PATH,
+        pin::PIN_PATH,
+        pin::ZIPAPP_PATH
+    )
+}
+
+/// Refuse a move over a guard that does not accept the tree as it is. Under the native
+/// guard, as an update of the version, only the files the move writes may be new to it;
+/// under the zipapp guard, which the move replaces, that guard must accept the tree.
+fn move_drift(root: &Path, plan: &install::Plan, written: &[(String, String)]) -> Result<(), Stop> {
+    if plan.guard.join(guard::native::RECORD).is_file() {
+        let drifted = drifted(&plan.changes, written);
+        if drifted.is_empty() {
+            return Ok(());
+        }
+        let named: Vec<String> = drifted
+            .iter()
+            .map(|(input, digest, worktrees)| {
+                let carriers: Vec<String> = worktrees
+                    .iter()
+                    .map(|path| path.display().to_string())
+                    .collect();
+                format!("{input} {} in {}", short(digest), carriers.join(", "))
+            })
+            .collect();
+        return Err(refused(format!(
+            "the guard does not accept {}; a move re-pins only the files it writes, so review \
+             these, then run `relkit update --refresh-guard` in a worktree on the pin layout, \
+             which re-pins them too, and move this tree again",
+            named.join("; ")
+        )));
+    }
+    match guard_problem(root) {
+        None => Ok(()),
+        Some(problem) => Err(refused(format!(
+            "the zipapp guard does not accept this tree, so the move would re-pin what it has \
+             not reviewed: {problem}; review it and re-pin it with `python {} update \
+             --refresh-guard`, then move the tree",
+            pin::ZIPAPP_PATH
+        ))),
+    }
+}
+
+/// Why the installed guard does not accept the tree at `root`, as `protect check` says.
+fn guard_problem(root: &Path) -> Option<String> {
+    let loaded = config::load(root);
+    let failure = loaded.as_ref().err().map(ToString::to_string);
+    let config = match (&loaded, &failure) {
+        (Ok(config), _) => Ok(config),
+        (Err(_), Some(failure)) => Err(failure.as_str()),
+        (Err(_), None) => unreachable!("a failed load has its message"),
+    };
+    guard::verify(root, config).pre_push
+}
+
+/// The paths of `files` an update writes, or with `removed` the ones it removes.
+fn tree_paths(files: &[TreeFile], removed: bool) -> Vec<String> {
+    files
+        .iter()
+        .filter(|file| (file.action == REMOVE) == removed)
+        .map(|file| file.path.to_owned())
+        .collect()
+}
+
+fn shown_path(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
 }
 
 /// The tree at `root`, which must be the top of its working tree.
@@ -588,7 +859,8 @@ fn preconditions(tree: &Tree) -> Result<(), Stop> {
     {
         return Err(refused(format!(
             "a move to the native build did not finish: {} is pending; restore the tree and \
-             the hooks it records as docs/updates.md describes, then run `relkit update` again",
+             the hooks it records as docs/updates.md describes under \"Restoring a tree moved \
+             to the native build\", then run `relkit update` again",
             record.display()
         )));
     }
@@ -652,28 +924,6 @@ pub fn changed_paths(status: &[u8]) -> Vec<String> {
         }
     }
     paths
-}
-
-/// A tree on the zipapp layout. Moving it to the native build is the move, which this
-/// build does not carry yet, so it refuses with exit 2 and names what still updates it.
-/// The move replaces this function.
-fn zipapp_tree(tree: &Tree, request: &Request) -> Result<u8, Stop> {
-    let refresh = if request.refresh_guard {
-        format!(
-            "; `python {} update --refresh-guard` re-pins its guard",
-            pin::ZIPAPP_PATH
-        )
-    } else {
-        String::new()
-    };
-    Err(refused(format!(
-        "{} is on the zipapp layout ({} and no {}); moving it to the native build is not \
-         carried by this build yet; update it with `python {} update`{refresh}",
-        tree.root.display(),
-        pin::ZIPAPP_PATH,
-        pin::PIN_PATH,
-        pin::ZIPAPP_PATH
-    )))
 }
 
 /// Where the release comes from.
@@ -746,7 +996,7 @@ impl Source {
 /// The release the update pins, without its `v`.
 fn selected_version(
     request: &Request,
-    pinned: &Pin,
+    pinned: &str,
     source: &Source,
     cancel: &Cancel,
 ) -> Result<String, Stop> {
@@ -754,7 +1004,7 @@ fn selected_version(
         return parse_release(request.release);
     }
     if request.refresh_guard {
-        return Ok(pinned.version.clone());
+        return Ok(pinned.to_owned());
     }
     if source.mirror.is_some() {
         return Err(refused(format!(
@@ -821,14 +1071,7 @@ fn current(
         ));
         return Ok(());
     }
-    let loaded = config::load(root);
-    let failure = loaded.as_ref().err().map(ToString::to_string);
-    let config = match (&loaded, &failure) {
-        (Ok(config), _) => Ok(config),
-        (Err(_), Some(failure)) => Err(failure.as_str()),
-        (Err(_), None) => unreachable!("a failed load has its message"),
-    };
-    match guard::verify(root, config).pre_push {
+    match guard_problem(root) {
         None => say(&format!(
             "relkit {version} is already pinned; the guard is current"
         )),
@@ -1018,10 +1261,13 @@ pub struct TreeFile {
     /// The digest in the tree now, `None` when it is not there.
     pub before: Option<String>,
     pub after: String,
-    /// What the update does: `create`, `write`, or `mode` when only the index mode
-    /// changes.
+    /// What the update does: `create`, `write`, `mode` when only the index mode
+    /// changes, or [`REMOVE`], which a move does to the zipapp: then `after` is empty.
     pub action: &'static str,
 }
+
+/// The action of a file the update removes from the tree and the index.
+pub const REMOVE: &str = "remove";
 
 impl TreeFile {
     pub fn mode(&self) -> &'static str {
@@ -1029,19 +1275,35 @@ impl TreeFile {
     }
 
     fn json(&self) -> Value {
+        let removed = self.action == REMOVE;
         let mut object = Map::new();
         object.insert("path".into(), self.path.into());
         object.insert("action".into(), self.action.into());
         object.insert("before_sha256".into(), self.before.clone().into());
-        object.insert("after_sha256".into(), self.after.clone().into());
-        object.insert("mode".into(), self.mode().into());
+        object.insert(
+            "after_sha256".into(),
+            if removed {
+                Value::Null
+            } else {
+                self.after.clone().into()
+            },
+        );
+        object.insert(
+            "mode".into(),
+            if removed {
+                Value::Null
+            } else {
+                self.mode().into()
+            },
+        );
         Value::Object(object)
     }
 }
 
 /// The files of the tree the update changes: the pin `pin`, when it writes one, this
-/// relkit's wrappers and `.gitattributes` ending with the lines that keep them LF.
-fn plan_tree(tree: &Tree, pin: Option<&[u8]>) -> Result<Vec<TreeFile>, Stop> {
+/// relkit's wrappers and `.gitattributes` ending with the lines that keep them LF, and,
+/// for a move (`zipapp`), the zipapp it removes.
+fn plan_tree(tree: &Tree, pin: Option<&[u8]>, zipapp: bool) -> Result<Vec<TreeFile>, Stop> {
     let mut wanted: Vec<(&'static str, Vec<u8>, bool)> = Vec::new();
     if let Some(pin) = pin {
         wanted.push((pin::PIN_PATH, pin.to_vec(), false));
@@ -1096,6 +1358,18 @@ fn plan_tree(tree: &Tree, pin: Option<&[u8]>) -> Result<Vec<TreeFile>, Stop> {
             action,
         });
     }
+    if zipapp {
+        let before =
+            read_optional(&path_in(tree.root, pin::ZIPAPP_PATH))?.map(|bytes| hex_digest(&bytes));
+        files.push(TreeFile {
+            path: pin::ZIPAPP_PATH,
+            bytes: Vec::new(),
+            executable: false,
+            before,
+            after: String::new(),
+            action: REMOVE,
+        });
+    }
     Ok(files)
 }
 
@@ -1116,7 +1390,7 @@ pub fn index_modes(listed: &[u8]) -> Vec<(String, String)> {
 fn written_inputs(files: &[TreeFile]) -> Vec<(String, String)> {
     files
         .iter()
-        .filter(|file| file.path != wrappers::GITATTRIBUTES)
+        .filter(|file| file.path != wrappers::GITATTRIBUTES && file.action != REMOVE)
         .map(|file| (file.path.to_owned(), file.after.clone()))
         .collect()
 }
@@ -1237,7 +1511,13 @@ pub fn plan_json(parts: &PlanParts) -> Value {
     );
     plan.insert("mode".into(), parts.mode.name().into());
     let mut pinned = Map::new();
-    pinned.insert("version".into(), parts.pinned.0.into());
+    // A zipapp that declares no version has none to name.
+    pinned.insert(
+        "version".into(),
+        Some(parts.pinned.0)
+            .filter(|version| !version.is_empty())
+            .into(),
+    );
     pinned.insert("sha256".into(), parts.pinned.1.into());
     plan.insert("pinned".into(), Value::Object(pinned));
     let mut release = Map::new();
@@ -1341,6 +1621,13 @@ fn show_plan(
         let before = file.before.as_deref().map_or("none".to_owned(), |digest| {
             format!("sha256:{}", short(digest))
         });
+        if file.action == REMOVE {
+            say(&format!(
+                "  {} {}: {before} -> none",
+                file.action, file.path
+            ));
+            continue;
+        }
         say(&format!(
             "  {} {}: {before} -> sha256:{}, mode {}",
             file.action,
@@ -1431,9 +1718,13 @@ impl Written {
 }
 
 /// Write the planned files, check that Git keeps the wrappers and the pin LF, and stage
-/// exactly those files, the sh wrapper with mode 100755.
+/// exactly those files, the sh wrapper with mode 100755; remove the ones a move removes
+/// with `git rm`.
 fn write_tree(tree: &Tree, files: &[TreeFile]) -> Result<(), Stop> {
-    for file in files.iter().filter(|file| file.action != "mode") {
+    for file in files
+        .iter()
+        .filter(|file| file.action != "mode" && file.action != REMOVE)
+    {
         let path = path_in(tree.root, file.path);
         match wrappers::ALL
             .iter()
@@ -1451,12 +1742,18 @@ fn write_tree(tree: &Tree, files: &[TreeFile]) -> Result<(), Stop> {
         .collect();
     let plain: Vec<&str> = files
         .iter()
-        .filter(|file| !file.executable)
+        .filter(|file| !file.executable && file.action != REMOVE)
+        .map(|file| file.path)
+        .collect();
+    let removed: Vec<&str> = files
+        .iter()
+        .filter(|file| file.action == REMOVE)
         .map(|file| file.path)
         .collect();
     for (flags, paths) in [
         (&["add", "--chmod=+x", "--"][..], executable),
         (&["add", "--"][..], plain),
+        (&["rm", "--quiet", "--"][..], removed),
     ] {
         if paths.is_empty() {
             continue;
@@ -1467,14 +1764,32 @@ fn write_tree(tree: &Tree, files: &[TreeFile]) -> Result<(), Stop> {
     Ok(())
 }
 
-/// Put back what the update wrote after `stop`, and say whether it could.
-fn undo(tree: &Tree, written: &Written, stop: Stop) -> Stop {
+/// Put back what the update wrote after `stop`, and say whether it could. A move's
+/// record, `pending`, is taken back with the tree; it stays when the tree cannot be put
+/// back, since then a restore needs it.
+fn undo(tree: &Tree, written: &Written, pending: Option<&moving::Pending>, stop: Stop) -> Stop {
     let (message, interrupted) = match stop {
         Stop::Refused(message) | Stop::Failed(message) => (message, false),
         Stop::Interrupted => (Fault::Interrupted.to_string(), true),
     };
     let paths = written.paths().join(" ");
-    match restore(tree.root, written, tree.cancel) {
+    let restored = restore(tree.root, written, tree.cancel);
+    let message = match (&restored, pending) {
+        (Ok(()), Some(pending)) => match pending.discard() {
+            Ok(()) => message,
+            Err(problem) => format!(
+                "{message}; the record {} could not be taken back ({problem}): remove it once \
+                 the tree is as HEAD has it",
+                pending.path().display()
+            ),
+        },
+        (Err(_), Some(pending)) => format!(
+            "{message}; the record {} stays pending for the restore",
+            pending.path().display()
+        ),
+        (_, None) => message,
+    };
+    match restored {
         Ok(()) if interrupted => Stop::Interrupted,
         // A refresh writes no file of the tree, so there is nothing to put back.
         Ok(()) if paths.is_empty() => {
@@ -1705,5 +2020,6 @@ fn short(digest: &str) -> String {
     digest.chars().take(12).collect()
 }
 
+mod moving;
 #[cfg(test)]
 mod tests;

@@ -231,8 +231,10 @@ fn check_located(root: &Path, project: &Path) -> Result<Located, String> {
 
 /// [`plan`] for the tree as it will be once its pin holds `pin`, such as the pin `relkit
 /// update` is about to write: the record takes that pin's digest for the tree, and the
-/// guard's copy may take that pin. `None` reads the pin the tree holds. The hooks stay
-/// inside `project`, as [`check_hooks`] says.
+/// guard's copy may take that pin. `None` reads the pin the tree holds. A tree on the
+/// zipapp layout is planned so only with a `pin`, as `relkit update` moves it: as on the
+/// pin layout, its zipapp no longer in the record. The hooks stay inside `project`, as
+/// [`check_hooks`] says.
 pub fn plan_with_pin(
     root: &Path,
     cancel: &Cancel,
@@ -244,8 +246,10 @@ pub fn plan_with_pin(
     let commit_copy = guard.join(native::WRAPPER);
     let effective = &located.effective_pre_push;
     let dispatcher = !same_path(effective, &located.pre_push);
-    match pin::layout(root).map_err(|fault| fault.to_string())? {
+    let layout = pin::layout(root).map_err(|fault| fault.to_string())?;
+    match layout {
         Layout::Pin => {}
+        Layout::Zipapp if pin.is_some() => {}
         Layout::Zipapp => return Err(zipapp_refusal(root)),
         Layout::Neither => {
             return Err(format!(
@@ -272,6 +276,9 @@ pub fn plan_with_pin(
 
     let built = record::build(root, cancel)?;
     let mut sets = built.sets;
+    if layout == Layout::Zipapp {
+        sets.forget(Section::Legacy, pin::ZIPAPP_PATH, root);
+    }
     let mut files = Vec::new();
     // The tree's wrappers become this relkit's, so the record takes their new digests.
     for wrapper in wrappers::ALL {

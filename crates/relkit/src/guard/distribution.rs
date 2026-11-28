@@ -19,6 +19,17 @@ const SYMLINK: u32 = 0o120000;
 /// point, `releasekit/` modules and build metadata, within the size limits, every entry
 /// intact, and exactly one literal `__version__ = "X.Y.Z"` in `releasekit/__init__.py`.
 pub fn version(payload: &[u8]) -> Option<String> {
+    identify(payload).map(|(version, _)| version)
+}
+
+/// The GitHub `OWNER/REPO` the build metadata of `payload` names, when it is a
+/// release-kit zipapp whose builder recorded one: where its update downloads from.
+pub fn repository(payload: &[u8]) -> Option<String> {
+    identify(payload)?.1
+}
+
+/// The version `payload` declares and the repository its build metadata names.
+fn identify(payload: &[u8]) -> Option<(String, Option<String>)> {
     if payload.len() > MAX_ARCHIVE_BYTES {
         return None;
     }
@@ -63,10 +74,15 @@ pub fn version(payload: &[u8]) -> Option<String> {
     }
     let source = std::str::from_utf8(member("releasekit/__init__.py")?).ok()?;
     let version = source_version(source)?;
+    let mut repository = None;
     if let Some(metadata) = member(BUILD_INFO) {
         build_info_matches(metadata, &version).then_some(())?;
+        repository = serde_json::from_slice::<Value>(metadata)
+            .ok()
+            .and_then(|fields| fields.get("repository")?.as_str().map(str::to_owned))
+            .filter(|repository| !repository.is_empty());
     }
-    Some(version)
+    Some((version, repository))
 }
 
 /// Whether `version` is older than `than`; both are `X.Y.Z`.
