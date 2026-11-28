@@ -86,8 +86,9 @@ impl Record {
         }
     }
 
-    /// Every input the record holds a set for, by section and name: the files the
-    /// pre-push guard pins, which a commit that changes one is warned about.
+    /// Every input the record holds a set for, by section and name. The guard judges a
+    /// tree by the inputs of its own layout and policy ([`inputs`]), so a set no tree's
+    /// inputs name any more is only dropped.
     pub fn inputs(&self) -> impl Iterator<Item = (Section, &str)> {
         let accepted = self
             .accepted
@@ -264,9 +265,32 @@ pub fn classify(read: std::io::Result<Vec<u8>>, optional: bool) -> State {
     }
 }
 
+/// The inputs among `inputs` whose path is one of `paths`, as Git names a path: from
+/// the top of the tree, with `/` between its parts. A setting that names the file with
+/// `./` or a doubled `/` still names it.
+pub fn touched(inputs: Vec<Input>, paths: &[String]) -> Vec<Input> {
+    inputs
+        .into_iter()
+        .filter(|input| {
+            let parts: Vec<&str> = input
+                .path
+                .split('/')
+                .filter(|part| !part.is_empty() && *part != ".")
+                .collect();
+            let name = parts.join("/");
+            paths.contains(&name)
+        })
+        .collect()
+}
+
 /// The state of every guarded input of the tree at `root`, read in this process.
 pub fn observe(root: &Path, config: &Config, layout: Layout) -> Vec<(Input, State)> {
-    inputs(config, layout)
+    observe_each(root, inputs(config, layout))
+}
+
+/// The state of each of `inputs` in the tree at `root`, read in this process.
+pub fn observe_each(root: &Path, inputs: Vec<Input>) -> Vec<(Input, State)> {
+    inputs
         .into_iter()
         .map(|input| {
             let state = classify(

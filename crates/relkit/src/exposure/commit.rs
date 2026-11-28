@@ -6,7 +6,9 @@
 //! changed file Git cannot show as lines, and its message. What the repository already
 //! holds was judged when it arrived, and the push audit judges what leaves the machine.
 //! Reading the staged diff instead of the whole index keeps the cost proportional to the
-//! change, not to the repository. No `relkit.toml` is read and no engine runs.
+//! change, not to the repository. No engine runs, and `relkit.toml` is read only under
+//! `--owner`, to name the inputs the native pre-push guard pins: a commit that changes
+//! one is warned that its push will need the guard refreshed.
 //!
 //! Only the owner's kinds are judged. A public rule a repository already fails is the
 //! full audit's verdict; refusing every commit over it would teach the owner to bypass
@@ -17,13 +19,14 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 use regex::Regex;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::audit::{Console, Verdict as Ended};
 use crate::exposure::payload;
 use crate::exposure::scan::Finding;
 use crate::fault::Fault;
 use crate::git;
+use crate::guard::native;
 use crate::output::Report;
 use crate::owner::{self, OwnerRules};
 use crate::process::Cancel;
@@ -49,14 +52,19 @@ const GITLINK: &str = "160000";
 const NEW_NAME: &[u8] = b"ACR";
 
 /// Every option that a user's configuration could otherwise change in the diff output.
-const DIFF_OPTIONS: [&str; 6] = [
+const DIFF_OPTIONS: [&str; 5] = [
     "--cached",
     "--no-ext-diff",
     "--no-textconv",
     "--no-relative",
     "--find-renames",
-    "--diff-filter=ACMRT",
 ];
+
+/// The changes the listing names: what the commit adds, changes, renames or retypes,
+/// and what it deletes, which adds nothing but may be a guarded input.
+const LISTED: &str = "--diff-filter=ACDMRT";
+/// The changes whose added lines are judged; a deletion adds none.
+const SHOWN: &str = "--diff-filter=ACMRT";
 
 /// `git commit --verbose` appends the diff below this line; Git drops it, and so must a
 /// check of the message, or the removed lines of the diff would be judged as prose.
@@ -71,19 +79,25 @@ pub struct Change {
     pub path: String,
     /// The path's bytes, which tell apart two paths of the same replaced name.
     pub bytes: Vec<u8>,
-    /// The first letter of the status: `A`, `C`, `M`, `R` or `T`.
+    /// The first letter of the status: `A`, `C`, `D`, `M`, `R` or `T`.
     pub status: u8,
+    /// The path a rename takes the file from, which the commit removes.
+    pub renamed_from: Option<String>,
     pub old_object: String,
     pub new_object: String,
     pub new_mode: String,
 }
 
-/// What the commit audit found, and how many staged paths it judged.
+/// What the commit audit found, how many staged paths it judged, and which paths the
+/// commit touches.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Verdict {
     /// Sorted by path, then kind; one finding of each kind per path.
     pub findings: Vec<Finding>,
     pub changed_paths: usize,
+    /// Every path the commit adds, changes, deletes or renames, a rename by both its
+    /// names: what the guarded inputs are compared against ([`touched`]).
+    pub touched: Vec<String>,
 }
 
 /// The owner's rules in the form the text and path rules take them.
@@ -175,6 +189,17 @@ pub fn run(audit: &CommitAudit, report: &mut Report) -> Ended {
         Err(Fault::Interrupted) => return Ended::Interrupted,
         Err(fault) => return refuse(report, "check_error", fault.to_string()),
     };
+    if audit.owner_required {
+        // The verdict and the exit stay as they are: the pre-push guard refuses the push.
+        for (path, message) in native::commit_warnings(&root, &verdict.touched) {
+            eprintln!("relkit audit: {message}");
+            report.warnings.push(json!({
+                "code": native::GUARDED_INPUT_CHANGED,
+                "message": message,
+                "path": path,
+            }));
+        }
+    }
     report
         .data
         .insert("changed_paths".into(), verdict.changed_paths.into());
@@ -212,7 +237,12 @@ pub fn judge(
     message: Option<&Path>,
     cancel: &Cancel,
 ) -> Result<Verdict, Fault> {
-    let changes = staged_changes(root, cancel)?;
+    let listed = staged_changes(root, cancel)?;
+    let touched = touched(&listed);
+    let changes: Vec<Change> = listed
+        .into_iter()
+        .filter(|change| change.status != b'D')
+        .collect();
     let hunks = if changes.is_empty() {
         HashMap::new()
     } else {
@@ -286,14 +316,30 @@ pub fn judge(
             .map(|((path, kind), detail)| Finding { path, kind, detail })
             .collect(),
         changed_paths: changes.len(),
+        touched,
     })
 }
 
-/// The paths the next commit adds, changes, renames or retypes; deletions add nothing.
+/// Every path `changes` adds, changes, deletes or renames, each once, in the order of
+/// the listing: a rename by its old name and its new one, since the commit removes the
+/// one and creates the other.
+pub fn touched(changes: &[Change]) -> Vec<String> {
+    let mut paths: Vec<String> = Vec::new();
+    for change in changes {
+        for path in change.renamed_from.iter().chain([&change.path]) {
+            if !paths.contains(path) {
+                paths.push(path.clone());
+            }
+        }
+    }
+    paths
+}
+
+/// The paths the next commit adds, changes, renames, retypes or deletes.
 pub fn staged_changes(root: &Path, cancel: &Cancel) -> Result<Vec<Change>, Fault> {
     let mut arguments = vec!["diff"];
     arguments.extend(DIFF_OPTIONS);
-    arguments.extend(["--raw", "-z", "--no-abbrev"]);
+    arguments.extend([LISTED, "--raw", "-z", "--no-abbrev"]);
     let output = git::run(root, &arguments, None, cancel)?;
     if !output.success() {
         return Err(Fault::Failed(
@@ -329,10 +375,13 @@ fn parse_raw(stdout: &[u8]) -> Result<Vec<Change>, Fault> {
         // destination is in the commit.
         index += if b"RC".contains(&status) { 3 } else { 2 };
         let path = fields.get(index - 1).ok_or_else(unexpected)?;
+        let renamed_from =
+            (status == b'R').then(|| String::from_utf8_lossy(fields[index - 2]).into_owned());
         changes.push(Change {
             path: String::from_utf8_lossy(path).into_owned(),
             bytes: path.to_vec(),
             status,
+            renamed_from,
             old_object: old_object.to_owned(),
             new_object: new_object.to_owned(),
             new_mode: new_mode.to_owned(),
@@ -350,6 +399,7 @@ pub fn added_hunks(root: &Path, cancel: &Cancel) -> Result<HashMap<Vec<u8>, Vec<
     let mut arguments = vec!["-c", "core.quotePath=false", "diff"];
     arguments.extend(DIFF_OPTIONS);
     arguments.extend([
+        SHOWN,
         "--no-color",
         "--unified=0",
         "--src-prefix=a/",

@@ -18,13 +18,13 @@
 use std::io::ErrorKind;
 use std::path::Path;
 
-use super::record::{self, Record, Section, State};
+use super::record::{self, Input, Record, Section, State};
 use super::{
     COMMIT_DISPATCHER_MARKER, COMMIT_MARKER, COMPATIBLE_DISPATCHER_MARKER, Located,
     commit_hook_content, dispatcher_problem, executable, hex_digest, same_path, universal_newlines,
     zipapp_template,
 };
-use crate::config::Config;
+use crate::config::{self, Config};
 use crate::pin::{self, Layout};
 
 /// The pre-push hook of the native guard, byte for byte.
@@ -47,6 +47,9 @@ pub const WRAPPER: &str = "relkit";
 pub const PIN: &str = "relkit.pin";
 /// The record of the reviewed copies and inputs.
 pub const RECORD: &str = "guard.toml";
+
+/// The code of the warning that a commit changes an input the pre-push guard pins.
+pub const GUARDED_INPUT_CHANGED: &str = "guarded_input_changed";
 
 /// The command that writes the native guard in a tree on the pin layout.
 const INSTALL: &str = "`.github/relkit protect install`";
@@ -128,17 +131,77 @@ pub(super) fn pre_push_problem(
         Ok(config) => config,
         Err(error) => return Some(format!("owner pre-push guard cannot be verified: {error}")),
     };
-    let changes = input_changes(root, config, &record, layout);
+    let changes = input_changes(&record, record::observe(root, config, layout));
     if changes.is_empty() {
         return None;
     }
+    let lines: Vec<String> = changes
+        .iter()
+        .map(|(input, change)| format!("{input}: {change}"))
+        .collect();
     Some(format!(
         "owner pre-push guard has drifted: {}\n  {}\nReview these exact inputs and obtain any \
          project-required hook permission; then run `relkit update --refresh-guard` (or \
          `relkit protect install`).",
         guard.join(RECORD).display(),
-        changes.join("\n  ")
+        lines.join("\n  ")
     ))
+}
+
+/// The warnings a commit gets for the guarded inputs among `touched`, the paths it adds,
+/// changes, deletes or renames: each such input of the tree at `root` that the native
+/// pre-push guard will find outside its reviewed set, by name, with the message. The
+/// pre-push guard judges the inputs as the tree holds them, so the commit learns now
+/// what the push would refuse, and a change the guard already accepts, as after `relkit
+/// update`, gets no warning.
+///
+/// Nothing here fails the commit: a tree the native guard does not judge, a policy that
+/// does not load, or a record that is missing or cannot be read gives no warning, and
+/// the pre-push guard reports it. A commit that touches no guarded input reads only
+/// `relkit.toml` and starts no Git process.
+pub fn commit_warnings(root: &Path, touched: &[String]) -> Vec<(String, String)> {
+    if touched.is_empty() {
+        return Vec::new();
+    }
+    let Ok(layout) = pin::layout(root) else {
+        return Vec::new();
+    };
+    if layout == Layout::Neither {
+        return Vec::new();
+    }
+    let Ok(config) = config::load(root) else {
+        return Vec::new();
+    };
+    let guarded = record::touched(record::inputs(&config, layout), touched);
+    if guarded.is_empty() {
+        return Vec::new();
+    }
+    let Ok(located) = Located::find(root) else {
+        return Vec::new();
+    };
+    // As `verify` tells which guard judges: a tree on the zipapp layout is the native
+    // guard's only under its hook.
+    if layout != Layout::Pin
+        && std::fs::read(&located.pre_push).ok().as_deref() != Some(PRE_PUSH.as_bytes())
+    {
+        return Vec::new();
+    }
+    let Ok(bytes) = std::fs::read(located.hooks.join(DIRECTORY).join(RECORD)) else {
+        return Vec::new();
+    };
+    let Ok(record) = record::parse(&bytes) else {
+        return Vec::new();
+    };
+    input_changes(&record, record::observe_each(root, guarded))
+        .into_iter()
+        .map(|(input, change)| {
+            let message = format!(
+                "this commit changes {input}, which the owner pre-push guard pins: {change}; \
+                 the push will need `relkit update --refresh-guard` once the change is reviewed"
+            );
+            (input, message)
+        })
+        .collect()
 }
 
 /// Why commits are not being checked against the owner policy, or `None`. As with the
@@ -266,38 +329,35 @@ pub fn reviewed(guard: &Path) -> Result<Record, String> {
     Ok(record)
 }
 
-/// One line per guarded input whose state is not in its reviewed set, by name. Only an
-/// input that is not found is absent, and only the secret policy may be; any other
-/// answer about an input refuses it with the error.
-fn input_changes(root: &Path, config: &Config, record: &Record, layout: Layout) -> Vec<String> {
+/// Each observed guarded input whose state is not in its reviewed set: its name and what
+/// is wrong with it. Only an input that is not found is absent, and only the secret
+/// policy may be; any other answer about an input refuses it with the error.
+fn input_changes(record: &Record, observed: Vec<(Input, State)>) -> Vec<(String, String)> {
     let mut changes = Vec::new();
-    for (input, state) in record::observe(root, config, layout) {
-        let relative = &input.path;
+    for (input, state) in observed {
         let observed = match state {
             State::Entry(entry) => entry,
             State::Missing => {
-                changes.push(format!("{relative}: missing from the tree"));
+                changes.push((input.path, "missing from the tree".to_owned()));
                 continue;
             }
             State::Unexaminable(error) => {
-                changes.push(format!("{relative}: cannot be examined: {error}"));
+                changes.push((input.path, format!("cannot be examined: {error}")));
                 continue;
             }
         };
-        match record.set(input.section, relative) {
-            None => changes.push(format!(
-                "{relative}: current {observed}; the record has no set for it{}",
+        let change = match record.set(input.section, &input.path) {
+            None => format!(
+                "current {observed}; the record has no set for it{}",
                 match input.section {
                     Section::Accepted => "",
                     Section::Legacy => " in [legacy]",
                 }
-            )),
-            Some(set) if set.contains(&observed) => {}
-            Some(set) => changes.push(format!(
-                "{relative}: current {observed} is not among the {} reviewed",
-                set.len()
-            )),
-        }
+            ),
+            Some(set) if set.contains(&observed) => continue,
+            Some(set) => format!("current {observed} is not among the {} reviewed", set.len()),
+        };
+        changes.push((input.path, change));
     }
     changes
 }

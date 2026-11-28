@@ -106,7 +106,8 @@ Error codes include `invalid_arguments`, `configuration_error`, `io_error`,
 `release_pending`, `engine_cleanup_unconfirmed`, `generation_cleanup_unconfirmed`,
 `update_cleanup_unconfirmed`, `release_cleanup_unconfirmed`, `interrupted`,
 `internal_error` and fallback `command_failed`.
-`lock_retained`, `guards_not_checked` and `already_published` are warnings.
+`lock_retained`, `guards_not_checked`, `already_published` and `guarded_input_changed`
+are warnings.
 
 `release_cleanup_unconfirmed` retains the release lock and recovery evidence.
 `data.process_cleanup` and, when available, `data.release.process_cleanup` are
@@ -149,8 +150,11 @@ exit also includes history, guard and overlay failures. Push scope adds `remote`
 for the push's destination, and runs no link engine. Commit scope
 (`commit`) runs no engine and adds `changed_paths` (staged paths judged),
 `message_checked` and `owner_policy` (`false` when no policy was configured, so
-nothing was judged); each finding is a `check_failed` error. Owner-mode audits report
-a commit guard problem as a `commit_guard` warning.
+nothing was judged); each finding is a `check_failed` error. Under `--owner` and the
+native guard, each guarded input the commit changes, and the guard does not accept as
+the tree now holds it, adds a `guarded_input_changed` warning with its `path`: the push
+will need `relkit update --refresh-guard`. It changes no exit code. Owner-mode audits
+report a commit guard problem as a `commit_guard` warning.
 
 `engine_cleanup_unconfirmed` is an exit `2` refusal: owned engine descendants
 could not be confirmed stopped. The entire scanner workspace is retained. Verify

@@ -326,3 +326,70 @@ fn the_scissors_line_is_recognised_only_whole() {
     assert!(!SCISSORS.is_match(&format!("# {dashes} >8 {dashes} trailing\n")));
     assert!(!SCISSORS.is_match(&format!("# {} >8 {dashes}\n", "-".repeat(23))));
 }
+
+#[test]
+fn a_rename_touches_a_guarded_input_by_either_name() {
+    use crate::guard::record::{self, Input, Section};
+    use crate::pin::Layout;
+
+    let old = "a".repeat(40);
+    let new = "b".repeat(40);
+    let zero = "0".repeat(40);
+    // Into a guarded path, out of one, a deletion, and two changes that guard nothing.
+    let listing = format!(
+        ":100644 100644 {old} {old} R100\0drafts/relkit.toml\0relkit.toml\0\
+         :100644 100644 {old} {old} R100\0.github/relkit.ps1\0attic/relkit.ps1\0\
+         :100755 000000 {old} {zero} D\0.github/relkit\0\
+         :100644 100644 {old} {new} M\0README.md\0\
+         :100644 100644 {old} {old} R100\0docs/a.md\0docs/b.md\0"
+    );
+    let changes = parse_raw(listing.as_bytes()).expect("a valid listing");
+    let paths = touched(&changes);
+    assert_eq!(
+        paths,
+        [
+            "drafts/relkit.toml",
+            "relkit.toml",
+            ".github/relkit.ps1",
+            "attic/relkit.ps1",
+            ".github/relkit",
+            "README.md",
+            "docs/a.md",
+            "docs/b.md",
+        ]
+    );
+
+    let directory = tempfile::tempdir().expect("directory");
+    std::fs::write(
+        directory.path().join("relkit.toml"),
+        "[exposure]\nbetterleaks_config = \"ci/leaks.toml\"\n",
+    )
+    .expect("relkit.toml");
+    let config = crate::config::load(directory.path()).expect("config");
+    let guarded = |layout| {
+        record::touched(record::inputs(&config, layout), &paths)
+            .into_iter()
+            .map(|input| input.path)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        guarded(Layout::Pin),
+        ["relkit.toml", ".github/relkit", ".github/relkit.ps1"]
+    );
+    // A tree on the zipapp layout has no wrappers among its inputs.
+    assert_eq!(guarded(Layout::Zipapp), ["relkit.toml"]);
+    // A setting's spelling of a path is matched as Git names it, and only a whole name
+    // matches: neither a directory nor a part of a path.
+    let named = |path: &str| Input {
+        path: path.to_owned(),
+        section: Section::Accepted,
+        optional: false,
+    };
+    let inputs = vec![named("./ci//leaks.toml"), named("relkit"), named("drafts")];
+    let paths = ["ci/leaks.toml".to_owned(), "drafts/relkit.toml".to_owned()];
+    let found: Vec<String> = record::touched(inputs, &paths)
+        .into_iter()
+        .map(|input| input.path)
+        .collect();
+    assert_eq!(found, ["./ci//leaks.toml"]);
+}
