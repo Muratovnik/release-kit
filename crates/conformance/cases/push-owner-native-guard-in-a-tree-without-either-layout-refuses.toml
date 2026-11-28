@@ -1,0 +1,89 @@
+description = """
+The native guard is installed and intact, but the tree being pushed has neither
+.github/relkit.pin nor .github/relkit.pyz: it is not set up for release-kit, so the
+guard has no reviewed inputs to judge it by. The push audit with --owner refuses with
+exit 1 and says so, by the tree's root and both layout files, instead of naming one
+guarded input as unavailable."""
+
+[fixture]
+remote = true
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[[fixture.commits]]
+message = "docs: add notes"
+[fixture.commits.files]
+"notes.txt" = "nothing private\n"
+
+[fixture.git_dir."hooks/pre-push"]
+guard = "native-pre-push"
+executable = true
+
+[fixture.git_dir."hooks/commit-msg"]
+guard = "native-commit-msg"
+executable = true
+
+# The copies are stand-ins; the record holds their digests.
+[fixture.git_dir."hooks/relkit-guard/relkit"]
+text = """
+#!/bin/sh
+# A stand-in for the reviewed copy of the sh wrapper: hashed, never run.
+"""
+executable = true
+
+[fixture.git_dir."hooks/relkit-guard/relkit.pin"]
+text = """
+format 1
+version 0.0.0-conformance
+url https://example.invalid/release-kit/releases/download/v0.0.0-conformance
+"""
+
+[fixture.git_dir."hooks/relkit-guard/guard.toml"]
+text = '''
+format = 1
+template = 1
+wrapper = "d04b78c08ea667643a40d2e6d134aaabafe115651d8e23aa4b0729ff2717029d"
+pin = "85c078c3c0ac33c342324f39e4f8fffd8ecf5ced9e9e398707743c154ff4376f"
+
+[accepted]
+".betterleaks.toml" = ["absent"]
+"relkit.toml" = ["${sha256:relkit.toml}"]
+'''
+
+[run]
+args = ["audit", "--push", "--remote", "origin", "--owner", "--no-download", "--json"]
+stdin = "refs/heads/main ${rev:HEAD} refs/heads/main ${rev:refs/remotes/origin/main}\n"
+
+[run.env]
+RELKIT_DELEGATE = "0"
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+stderr_absent = ["guarded publication input is unavailable", "git commit --amend"]
+json = """
+{
+  "data": {"scope": "push", "pushed_commits": 1},
+  "errors": [
+    {
+      "code": "check_failed",
+      "message": "owner pre-push guard cannot judge this tree: ${root} has neither .github/relkit.pin nor .github/relkit.pyz, so it is not set up for release-kit; check out a branch that has the pin"
+    }
+  ]
+}
+"""

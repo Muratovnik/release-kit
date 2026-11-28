@@ -1,0 +1,83 @@
+description = """
+A clone that received the move to the pin layout keeps the hooks it had: the zipapp
+guard, which runs .github/relkit.pyz through Python. The tree now has the pin and the
+wrappers, and its zipapp is gone. --owner fails with a drifted pre-push guard that says
+the hook is the zipapp guard on a tree on the pin layout and names `.github/relkit
+protect install`, which writes the native guard; the zipapp commit guard is a warning
+naming the same command. The zipapp guard's pins are not compared: they guard a tool the
+tree no longer runs."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "build: run relkit from the pin"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+".github/relkit.pin" = """
+format 1
+version 0.0.0-conformance
+url https://example.invalid/release-kit/releases/download/v0.0.0-conformance
+"""
+".github/relkit" = """
+#!/bin/sh
+# A stand-in for the sh wrapper: hashed as a guarded input, never run.
+"""
+".github/relkit.ps1" = """
+# A stand-in for the PowerShell wrapper: hashed as a guarded input, never run.
+"""
+
+[fixture.commits.hex]
+# An empty ZIP archive stands in for the projection the old hooks pinned.
+".github/relkit.pyz" = "504b0506000000000000000000000000000000000000"
+
+[fixture.git_dir."hooks/pre-push"]
+guard = "pre-push"
+executable = true
+
+[fixture.git_dir."hooks/commit-msg"]
+guard = "commit-msg"
+executable = true
+
+[fixture.git_dir."hooks/relkit-commit-guard.pyz"]
+text = "a projection stand-in\n"
+
+# The move took the zipapp out of the tree after the hooks pinned it.
+[fixture.worktree]
+remove = [".github/relkit.pyz"]
+
+[run]
+args = ["audit", "--owner", "--json"]
+
+[run.env]
+RELKIT_DELEGATE = "0"
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+stderr_absent = ["guarded publication input is unavailable"]
+json = """
+{
+  "data": {"scope": "worktree", "exposure": {"new": []}},
+  "errors": [
+    {
+      "code": "check_failed",
+      "message": "owner pre-push guard has drifted: ${root}/.git/hooks/pre-push; the hook is the zipapp guard, which runs .github/relkit.pyz, and this tree is on the pin layout; review it, then run `.github/relkit protect install`"
+    }
+  ],
+  "warnings": [
+    {
+      "code": "commit_guard",
+      "message": "owner commit guard has drifted: ${root}/.git/hooks/commit-msg; the hook is the zipapp guard, and this tree is on the pin layout; run `.github/relkit protect install`"
+    }
+  ]
+}
+"""

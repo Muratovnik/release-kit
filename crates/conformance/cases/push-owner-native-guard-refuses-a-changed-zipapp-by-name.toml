@@ -1,0 +1,100 @@
+description = """
+On a tree on the zipapp layout under the native guard the zipapp is a guarded input,
+checked against [legacy]: here .github/relkit.pyz has changed since the review, so the
+push audit with --owner fails with a drifted guard that names .github/relkit.pyz and no
+other input. relkit.toml and the absent secret policy are still in their [accepted] sets.
+A guard problem alone gives no hint to rewrite the pushed commits."""
+
+[fixture]
+remote = true
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "chore: start the project"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[fixture.commits.hex]
+# An empty ZIP archive stands in for the projection.
+".github/relkit.pyz" = "504b0506000000000000000000000000000000000000"
+
+[[fixture.commits]]
+message = "docs: add notes"
+[fixture.commits.files]
+"notes.txt" = "nothing private\n"
+
+[fixture.git_dir."hooks/pre-push"]
+guard = "native-pre-push"
+executable = true
+
+[fixture.git_dir."hooks/commit-msg"]
+guard = "native-commit-msg"
+executable = true
+
+# The copies are stand-ins; the record holds their digests.
+[fixture.git_dir."hooks/relkit-guard/relkit"]
+text = """
+#!/bin/sh
+# A stand-in for the reviewed copy of the sh wrapper: hashed, never run.
+"""
+executable = true
+
+[fixture.git_dir."hooks/relkit-guard/relkit.pin"]
+text = """
+format 1
+version 0.0.0-conformance
+url https://example.invalid/release-kit/releases/download/v0.0.0-conformance
+"""
+
+[fixture.git_dir."hooks/relkit-guard/guard.toml"]
+text = '''
+format = 1
+template = 1
+wrapper = "d04b78c08ea667643a40d2e6d134aaabafe115651d8e23aa4b0729ff2717029d"
+pin = "85c078c3c0ac33c342324f39e4f8fffd8ecf5ced9e9e398707743c154ff4376f"
+
+[accepted]
+".betterleaks.toml" = ["absent"]
+"relkit.toml" = ["${sha256:relkit.toml}"]
+
+[legacy]
+".github/relkit.pyz" = ["${sha256:.github/relkit.pyz}"]
+'''
+
+# An empty ZIP archive with a comment: another projection than the one reviewed.
+[fixture.worktree.hex]
+".github/relkit.pyz" = "504b050600000000000000000000000000000000010021"
+
+[run]
+args = ["audit", "--push", "--remote", "origin", "--owner", "--no-download", "--json"]
+stdin = "refs/heads/main ${rev:HEAD} refs/heads/main ${rev:refs/remotes/origin/main}\n"
+
+[run.env]
+RELKIT_DELEGATE = "0"
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+stderr = [
+  "owner pre-push guard has drifted: ${root}/.git/hooks/relkit-guard/guard.toml",
+  "  .github/relkit.pyz: current ",
+  " is not among the 1 reviewed",
+]
+stderr_absent = ["relkit.toml: current", ".betterleaks.toml: current", "git commit --amend"]
+json = """
+{
+  "data": {"scope": "push", "pushed_commits": 1},
+  "errors": [{"code": "check_failed"}]
+}
+"""

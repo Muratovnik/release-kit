@@ -1,0 +1,94 @@
+description = """
+Only a file that does not exist counts as an absent optional guarded input. Here a
+directory stands where the secret policy would be, so the file cannot be read, and that
+is not the fact the record holds ("absent"): --owner fails with a drifted guard that
+names .betterleaks.toml and says it cannot be examined, with the system's error. No
+other input is named."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+".github/relkit.pin" = """
+format 1
+version 0.0.0-conformance
+url https://example.invalid/release-kit/releases/download/v0.0.0-conformance
+"""
+".github/relkit" = """
+#!/bin/sh
+# A stand-in for the sh wrapper: hashed as a guarded input, never run.
+"""
+".github/relkit.ps1" = """
+# A stand-in for the PowerShell wrapper: hashed as a guarded input, never run.
+"""
+
+[fixture.git_dir."hooks/pre-push"]
+guard = "native-pre-push"
+executable = true
+
+[fixture.git_dir."hooks/commit-msg"]
+guard = "native-commit-msg"
+executable = true
+
+[fixture.git_dir."hooks/relkit-guard/relkit"]
+copy = ".github/relkit"
+executable = true
+
+[fixture.git_dir."hooks/relkit-guard/relkit.pin"]
+copy = ".github/relkit.pin"
+
+[fixture.git_dir."hooks/relkit-guard/guard.toml"]
+text = '''
+format = 1
+template = 1
+wrapper = "${sha256:.github/relkit}"
+pin = "${sha256:.github/relkit.pin}"
+
+[accepted]
+".betterleaks.toml" = ["absent"]
+".github/relkit" = ["${sha256:.github/relkit}"]
+".github/relkit.pin" = ["${sha256:.github/relkit.pin}"]
+".github/relkit.ps1" = ["${sha256:.github/relkit.ps1}"]
+"relkit.toml" = ["${sha256:relkit.toml}"]
+'''
+
+# A directory, made by a file inside it, where the secret policy would be.
+[fixture.worktree.files]
+".betterleaks.toml/notes.txt" = "not a secret policy\n"
+
+[run]
+args = ["audit", "--owner", "--json"]
+
+[run.env]
+RELKIT_DELEGATE = "0"
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+stderr = [
+  "owner pre-push guard has drifted: ${root}/.git/hooks/relkit-guard/guard.toml",
+  "  .betterleaks.toml: cannot be examined: ",
+]
+stderr_absent = [
+  "relkit.toml: current",
+  ".github/relkit: current",
+  ".github/relkit.pin: current",
+  ".github/relkit.ps1: current",
+]
+json = """
+{
+  "errors": [{"code": "check_failed"}],
+  "warnings": []
+}
+"""

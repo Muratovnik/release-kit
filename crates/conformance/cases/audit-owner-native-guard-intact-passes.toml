@@ -1,0 +1,106 @@
+description = """
+--owner passes on a tree on the pin layout whose native guard is intact: the native
+pre-push and commit-msg hooks, the copies of the wrapper and the pin in
+hooks/relkit-guard/ whose digests guard.toml records, and every guarded input of the
+layout (relkit.toml, the absent secret policy, the release workflow, the pin and both
+wrappers) with a digest in its reviewed set. No error and no warning. The relkit under
+test judges the tree itself (RELKIT_DELEGATE=0): the pin names no reachable release."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "ci: publish releases from a workflow"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+
+[release]
+version_file = "VERSION"
+version_pattern = '^([0-9.]+)$'
+assets = []
+checks = [["make", "check"]]
+smoke = [["make", "smoke"]]
+smoke_platforms = ["linux"]
+publisher = "github-actions"
+repository = "example/project"
+workflow = ".github/workflows/release.yml"
+required_jobs = ["release"]
+"""
+"VERSION" = "1.2.3\n"
+"README.md" = "# Example\n"
+".github/workflows/release.yml" = """
+on:
+  push:
+    tags: ["v*"]
+jobs:
+  release:
+    runs-on: ubuntu-latest
+"""
+".github/relkit.pin" = """
+format 1
+version 0.0.0-conformance
+url https://example.invalid/release-kit/releases/download/v0.0.0-conformance
+"""
+".github/relkit" = """
+#!/bin/sh
+# A stand-in for the sh wrapper: hashed as a guarded input, never run.
+"""
+".github/relkit.ps1" = """
+# A stand-in for the PowerShell wrapper: hashed as a guarded input, never run.
+"""
+
+[fixture.git_dir."hooks/pre-push"]
+guard = "native-pre-push"
+executable = true
+
+[fixture.git_dir."hooks/commit-msg"]
+guard = "native-commit-msg"
+executable = true
+
+[fixture.git_dir."hooks/relkit-guard/relkit"]
+copy = ".github/relkit"
+executable = true
+
+[fixture.git_dir."hooks/relkit-guard/relkit.pin"]
+copy = ".github/relkit.pin"
+
+[fixture.git_dir."hooks/relkit-guard/guard.toml"]
+text = '''
+format = 1
+template = 1
+wrapper = "${sha256:.github/relkit}"
+pin = "${sha256:.github/relkit.pin}"
+
+[accepted]
+".betterleaks.toml" = ["absent"]
+".github/relkit" = ["${sha256:.github/relkit}"]
+".github/relkit.pin" = ["${sha256:.github/relkit.pin}"]
+".github/relkit.ps1" = ["${sha256:.github/relkit.ps1}"]
+".github/workflows/release.yml" = ["${sha256:.github/workflows/release.yml}"]
+"relkit.toml" = ["${sha256:relkit.toml}"]
+'''
+
+[run]
+args = ["audit", "--owner", "--json"]
+
+[run.env]
+RELKIT_DELEGATE = "0"
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 0
+stderr = ["relkit audit: passed (owner policy enforced)"]
+json = """
+{
+  "command": ["audit"],
+  "data": {"scope": "worktree", "exposure": {"new": []}},
+  "errors": [],
+  "warnings": []
+}
+"""

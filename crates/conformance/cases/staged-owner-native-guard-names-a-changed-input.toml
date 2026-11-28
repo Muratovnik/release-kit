@@ -1,0 +1,96 @@
+description = """
+--staged --owner checks the native guard against the worktree, as it checks the zipapp
+guard: the PowerShell wrapper in the worktree has changed since the owner reviewed it,
+so its digest is in no reviewed set, and the audit fails with a drifted guard that names
+.github/relkit.ps1 and no other input. The commit guard is intact: no warning."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+".github/relkit.pin" = """
+format 1
+version 0.0.0-conformance
+url https://example.invalid/release-kit/releases/download/v0.0.0-conformance
+"""
+".github/relkit" = """
+#!/bin/sh
+# A stand-in for the sh wrapper: hashed as a guarded input, never run.
+"""
+".github/relkit.ps1" = """
+# A stand-in for the PowerShell wrapper: hashed as a guarded input, never run.
+"""
+
+[fixture.git_dir."hooks/pre-push"]
+guard = "native-pre-push"
+executable = true
+
+[fixture.git_dir."hooks/commit-msg"]
+guard = "native-commit-msg"
+executable = true
+
+[fixture.git_dir."hooks/relkit-guard/relkit"]
+copy = ".github/relkit"
+executable = true
+
+[fixture.git_dir."hooks/relkit-guard/relkit.pin"]
+copy = ".github/relkit.pin"
+
+[fixture.git_dir."hooks/relkit-guard/guard.toml"]
+text = '''
+format = 1
+template = 1
+wrapper = "${sha256:.github/relkit}"
+pin = "${sha256:.github/relkit.pin}"
+
+[accepted]
+".betterleaks.toml" = ["absent"]
+".github/relkit" = ["${sha256:.github/relkit}"]
+".github/relkit.pin" = ["${sha256:.github/relkit.pin}"]
+".github/relkit.ps1" = ["${sha256:.github/relkit.ps1}"]
+"relkit.toml" = ["${sha256:relkit.toml}"]
+'''
+
+[fixture.worktree.files]
+".github/relkit.ps1" = """
+# A stand-in for the PowerShell wrapper, changed after the review.
+"""
+
+[run]
+args = ["audit", "--staged", "--owner", "--json"]
+
+[run.env]
+RELKIT_DELEGATE = "0"
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 1
+stderr = [
+  "owner pre-push guard has drifted: ${root}/.git/hooks/relkit-guard/guard.toml",
+  "  .github/relkit.ps1: current ",
+  " is not among the 1 reviewed",
+]
+stderr_absent = [
+  "relkit.toml: current",
+  ".github/relkit: current",
+  ".github/relkit.pin: current",
+  ".betterleaks.toml: current",
+]
+json = """
+{
+  "data": {"scope": "staged", "exposure": {"new": []}},
+  "errors": [{"code": "check_failed"}],
+  "warnings": []
+}
+"""

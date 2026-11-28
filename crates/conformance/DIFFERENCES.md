@@ -259,5 +259,49 @@ commit guard has drifted. The cases
 `push-native-guard-refuses-a-changed-pin-by-name` hold the native guard through a real
 push.
 
+The Rust implementation also names what is wrong with each hook state on the pin
+layout. A changed copy in `hooks/relkit-guard/` is drift that names the copy, and the
+commit guard warns of it too. An input outside its reviewed set, or one the record holds
+no set for, is drift that names the input. The zipapp guard, which a clone keeps after it
+pulls the move, is drift that names `.github/relkit protect install`. Under the native
+hooks, a tree with neither the pin nor the zipapp is refused as not set up for
+release-kit. The cases `audit-owner-native-guard-intact-passes`,
+`staged-owner-native-guard-names-a-changed-input`,
+`audit-owner-native-guard-changed-copy-has-drifted`,
+`audit-owner-native-guard-refuses-an-input-the-record-has-no-set-for`,
+`audit-owner-zipapp-guard-on-the-pin-layout-names-protect-install` and
+`push-owner-native-guard-in-a-tree-without-either-layout-refuses` hold these.
+
 **Why.** The hooks then start no Python, and the tool that guards the repository is the
 pinned native build. The reference is frozen and does not learn the new layout.
+
+## <a id="dx-guard-2"></a>dx-guard-2. A tree on the zipapp layout in a repository with the native guard
+
+**What differs.** When the hooks are the native guard and the checked-out tree still has
+`.github/relkit.pyz` and no pin (a branch from before the move), the native guard judges
+the push and the commit itself. It checks the tree's `relkit.toml`, Betterleaks
+configuration, release workflow and `.github/relkit.pyz` against the digests the guard
+accepted, the zipapp against the record's `[legacy]` sets. The reference, run from that
+tree, reports the guard as drifted and refuses the push
+(`audit-owner-native-guard-judges-a-zipapp-tree-by-its-legacy-digests`,
+`push-owner-native-guard-refuses-a-changed-zipapp-by-name`).
+
+**Why.** A branch made before the move stays pushable without Python, and one
+implementation judges every branch by the same rules.
+
+## <a id="dx-guard-3"></a>dx-guard-3. A guarded input that cannot be examined
+
+**What differs.** Only a file that does not exist counts as an absent optional guarded
+input. When its metadata cannot be read, for example because a directory on its path
+denies access, the guard check fails with exit 1 and names the file and the error. The
+reference takes any such error for absence. When the guard is installed, an optional
+input that Git tracks but the worktree lacks is not recorded as absent: the
+installation refuses and names the file. The reference records it as absent. The Rust
+unit tests of the guard record in `crates/relkit/src/guard/record/tests.rs` hold both,
+with a permission error where the platform has one. In the case
+`audit-owner-native-guard-input-that-cannot-be-examined-refuses` a directory stands in
+the file's place: the reference refuses that too, as an unavailable input, and the case
+shows the native guard naming the input and the error.
+
+**Why.** Absence is a fact the guard records. An input the guard cannot read is not
+that fact, and a push should not pass on it.
