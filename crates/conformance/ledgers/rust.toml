@@ -26,7 +26,6 @@
 "release-bundle-refuses-an-asset-named-like-the-candidate-manifest" = "the release coordinator's Actions adapter (release bundle)"
 "release-candidate-is-bundled-prepared-promoted-and-its-draft-checked" = "the release coordinator's Actions adapter (release bundle, prepare --ci-run, plan, promote, draft)"
 "release-draft-with-an-asset-the-candidate-lacks-is-refused" = "the release coordinator's Actions adapter (release bundle, prepare --ci-run, promote, draft)"
-"release-next-equal-precedence-publications-refuse" = "the release coordinator's next action (release next)"
 "release-prepare-a-failed-audit-engine-releases-the-lock" = "the release coordinator's Actions adapter (release prepare --ci-run)"
 "release-prepare-a-failed-candidate-check-that-wrote-nothing-leaves-no-workspace" = "the release coordinator's Actions adapter (release prepare --ci-run)"
 "release-prepare-a-failed-local-check-that-wrote-nothing-leaves-no-workspace" = "the release coordinator's prepare action with the github publisher (release prepare)"
@@ -40,7 +39,6 @@
 "release-prepare-refuses-a-run-of-another-commit-event-or-attempt" = "the release coordinator's Actions adapter (release prepare --ci-run)"
 "release-prerelease-flag-is-accepted-only-by-release-next" = "the release coordinator's plan and prepare actions (release plan, prepare)"
 "release-run-needs-a-candidate-prepared-at-this-commit" = "the release coordinator's Actions adapter (release plan, run --publish, prepare --ci-run)"
-"release-status-reads-a-receipt-of-unconfirmed-process-cleanup" = "the release coordinator's status action (release status)"
 
 # Release-note drafts
 "notes-draft-asks-git-cliff-for-the-unreleased-entry-of-the-version" = "release-note drafts with git-cliff (notes --draft)"
