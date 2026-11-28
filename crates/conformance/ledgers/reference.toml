@@ -28,3 +28,4 @@
 "release-unlock-and-abandon-refuse-in-a-tree-on-the-zipapp-layout" = "DIFFERENCES.md#dx-release-1"
 "commit-owner-change-to-a-guarded-input-warns-by-name" = "DIFFERENCES.md#dx-guard-4"
 "commit-owner-rename-out-of-a-guarded-input-warns-and-fails-on-its-finding" = "DIFFERENCES.md#dx-guard-4"
+"commit-owner-deleted-required-guarded-input-must-be-restored" = "DIFFERENCES.md#dx-guard-4"

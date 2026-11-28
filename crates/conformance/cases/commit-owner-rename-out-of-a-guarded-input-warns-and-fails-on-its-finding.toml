@@ -78,7 +78,7 @@ RELKIT_PRIVATE_ROOT = "${private}"
 [expect]
 exit = 1
 stderr = [
-  "relkit audit: this commit changes .github/relkit.ps1, which the owner pre-push guard pins: missing from the tree; the push will need `relkit update --refresh-guard` once the change is reviewed",
+  "relkit audit: this commit changes .github/relkit.ps1, which the owner pre-push guard pins: missing from the tree; it is a required guarded input, so the push will be refused until .github/relkit.ps1 is restored",
   "relkit audit: failed",
 ]
 stderr_absent = ["changes attic/relkit.ps1", "changes notes.md"]

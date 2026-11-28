@@ -327,14 +327,18 @@ out.
 
 **What differs.** `relkit audit --commit --owner` warns, without failing, when the commit
 changes a file the pre-push guard pins. The warning `guarded_input_changed` names the
-file and says that the push will need `relkit update --refresh-guard`. The reference
+file and says that the push will need `relkit update --refresh-guard`. When the commit
+deletes a required guarded input or renames it away, which a refresh cannot record, it
+says instead that the push will be refused until the file is restored; a deleted
+optional input, the Betterleaks configuration, keeps the refresh text. The reference
 says nothing until the push is refused. A change is an added, modified, deleted or
 renamed path, a rename by both its names, among the guarded inputs of the tree's layout
 under the native guard. A change whose result the record already accepts, as after
 `relkit update --refresh-guard`, is not warned about, and neither is a commit in a
 repository without the record. The warning changes neither the verdict nor the exit
 code (`commit-owner-change-to-a-guarded-input-warns-by-name`,
-`commit-owner-rename-out-of-a-guarded-input-warns-and-fails-on-its-finding`).
+`commit-owner-rename-out-of-a-guarded-input-warns-and-fails-on-its-finding`,
+`commit-owner-deleted-required-guarded-input-must-be-restored`).
 
 **Why.** The owner learns at the commit, not at the push, that the change needs a
 review, and the commit is not blocked.
