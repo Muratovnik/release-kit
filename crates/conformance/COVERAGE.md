@@ -344,7 +344,7 @@ default there, `legacy`, is withdrawn ([D6](DIFFERENCES.md#d6),
 | `--strict` does not weaken `conventional-changelog`; without a profile it applies the strict checks | port | `notes-strict-flag-cannot-weaken-the-conventional-profile`, `notes-strict-flag-without-a-profile-refuses-an-empty-entry`, `notes-strict-flag-without-a-profile-refuses-a-duplicate-entry`, `notes-strict-flag-without-a-profile-keeps-hand-written-prose` |
 | `notes` without a profile and without `--strict`: the `strict` rules, not the reference's `legacy` | port, simplified | `notes-without-a-profile-reads-the-entry-as-strict` ([dx-notes-1](DIFFERENCES.md#dx-notes-1)) |
 | `[changelog] section_aliases` | withdrawn | — ([D6](DIFFERENCES.md#d6)) |
-| `--draft`, `--from-tag`, `--write` | later slice (`notes --draft`) | — |
+| `--draft`, `--from-tag`, `--write` | port | the cases of [Release-note drafts](#release-note-drafts-notes---draft---from-tag---write) |
 
 ## Next release number (`release next`)
 
