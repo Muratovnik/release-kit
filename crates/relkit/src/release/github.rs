@@ -52,11 +52,48 @@ impl GitHub<'_> {
 
     /// The repository's own id, which receipts record as `repository_id`.
     pub fn identity(&self) -> Result<Value> {
+        Ok(self.described()?.0)
+    }
+
+    /// The repository's id and its name as GitHub now gives it, which a redirect
+    /// changes, from one request.
+    pub fn described(&self) -> Result<(Value, String)> {
         let repository = self.api("", false, false)?.unwrap_or_default();
-        repository
+        let id = repository
             .get("id")
             .cloned()
-            .ok_or_else(|| refused(format!("gh returned no id for {}", self.repository)))
+            .ok_or_else(|| refused(format!("gh returned no id for {}", self.repository)))?;
+        let name = repository
+            .get("full_name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        Ok((id, name))
+    }
+
+    /// Refuse to publish where releases are not immutable.
+    pub fn preflight(&self) -> Result<()> {
+        let setting = self.api("/immutable-releases", true, false)?;
+        let enabled = setting
+            .as_ref()
+            .and_then(|setting| setting.get("enabled"))
+            .is_some_and(super::versions::truthy);
+        if !enabled {
+            return Err(refused(format!(
+                "enable immutable releases for {} (Settings > General > Releases) before \
+                 publishing; no tag was created. This check needs repository administration \
+                 read access",
+                self.repository
+            )));
+        }
+        Ok(())
+    }
+
+    /// The Actions workflow of the file `name`, as the API describes it.
+    pub fn workflow(&self, name: &str) -> Result<Value> {
+        Ok(self
+            .api(&format!("/actions/workflows/{}", quote(name)), false, false)?
+            .unwrap_or_default())
     }
 
     /// Every release and draft the caller can see.

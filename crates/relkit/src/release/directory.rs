@@ -1,11 +1,14 @@
-//! The `directory` publisher's read side: the publications an exact release directory
-//! holds, each one a `v<version>` folder with its manifest (`release/directory.py`).
-//! No hosting account and no network: what is on disk is what is published.
+//! The `directory` publisher: the publications an exact release directory holds, each
+//! one a `v<version>` folder with its manifest, and the export that adds one
+//! (`release/directory.py`). No hosting account and no network: what is on disk is what
+//! is published.
 
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use super::candidate::{copy_tree, inventory};
+use super::repo::{Repo, TIMEOUT};
 use super::semver::Version;
 use super::{Error, Published, Result, refused};
 use crate::canonical;
@@ -79,6 +82,170 @@ impl Directory {
             prerelease: number.is_prerelease(),
             record,
         }))
+    }
+
+    /// Refuse a release directory Git does not ignore: an export there would be
+    /// committed with the next change.
+    pub fn preflight(&self, repo: &Repo) -> Result<()> {
+        let probe = self.path.join("probe");
+        let probe = probe.to_string_lossy();
+        if repo
+            .run("git", &["check-ignore", "--quiet", &probe], TIMEOUT)?
+            .code
+            != 0
+        {
+            return Err(refused(format!(
+                "release.directory {} must be ignored by Git before preparation; add it to \
+                 .gitignore",
+                self.path.display()
+            )));
+        }
+        Ok(())
+    }
+
+    /// The publication whose id is `identifier`: read from disk, so it cannot lag behind
+    /// an export, and still the one recorded rather than whichever now has the tag.
+    pub fn release_by_id(&self, identifier: &Value) -> Result<Option<Published>> {
+        Ok(self
+            .releases()?
+            .into_iter()
+            .find(|release| &release.id == identifier))
+    }
+
+    /// The files of the publication `identifier`, each as an uploaded asset with its
+    /// position as its id.
+    pub fn assets(&self, identifier: &Value) -> Result<Vec<Value>> {
+        let release = self
+            .release_by_id(identifier)?
+            .ok_or_else(|| refused("published directory disappeared or changed"))?;
+        let files = release.record["files"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let mut assets = Vec::new();
+        for (index, item) in files.into_iter().enumerate() {
+            let mut asset = item.as_object().cloned().unwrap_or_default();
+            asset.insert("id".into(), (index + 1).into());
+            asset.insert("state".into(), "uploaded".into());
+            assets.push(Value::Object(asset));
+        }
+        Ok(assets)
+    }
+
+    /// Refuse a publication of `plan` that is not exactly what its manifest records: the
+    /// commit, the tag object, the folder's entries and every file.
+    pub fn verify(&self, plan: &Value, release: &Published, tag_oid: &str) -> Result<()> {
+        let tag = plan["tag"].as_str().unwrap_or_default();
+        let record = &release.record;
+        if record.get("sha") != plan.get("sha")
+            || record.get("tag_oid").and_then(Value::as_str) != Some(tag_oid)
+        {
+            return Err(refused(format!(
+                "published directory {} records a different source commit or tag object than \
+                 this plan for {tag}",
+                self.path.join(tag).display()
+            )));
+        }
+        let folder = self.path.join(tag);
+        let assets = storage::inside(&self.path, &folder.join("assets")).map_err(Error::from)?;
+        let mut names = std::collections::BTreeSet::new();
+        for entry in std::fs::read_dir(&folder)
+            .map_err(|error| refused(format!("{} could not be read: {error}", folder.display())))?
+        {
+            let entry = entry.map_err(|error| {
+                refused(format!("{} could not be read: {error}", folder.display()))
+            })?;
+            names.insert(entry.file_name().to_string_lossy().into_owned());
+        }
+        if names != [MANIFEST.to_owned(), "assets".to_owned()].into() {
+            return Err(refused(format!(
+                "published directory {} contains unexpected files; only {MANIFEST} and assets \
+                 belong there",
+                folder.display()
+            )));
+        }
+        if Value::from(inventory(plan, &assets)?) != record["files"] {
+            return Err(refused(format!(
+                "published directory files changed under {}; a publication is never rewritten",
+                assets.display()
+            )));
+        }
+        Ok(())
+    }
+
+    /// Copy the file `name` the publication of `tag` holds to `destination`.
+    pub fn download(&self, tag: &str, name: &str, destination: &Path) -> Result<()> {
+        let source = storage::inside(&self.path, &self.path.join(tag).join("assets").join(name))
+            .map_err(Error::from)?;
+        std::fs::copy(&source, destination).map_err(|error| {
+            refused(format!("{} could not be copied: {error}", source.display()))
+        })?;
+        Ok(())
+    }
+
+    /// Publish the prepared files in `directory` as the release of `plan`: staged beside
+    /// the destination under a name of its manifest's fingerprint, then renamed into place
+    /// in one step, so a reader finds the whole publication or none. An interrupted stage
+    /// stays for inspection; an existing publication is never overwritten.
+    pub fn export(
+        &self,
+        repo: &Repo,
+        plan: &Value,
+        directory: &Path,
+        tag_oid: &str,
+    ) -> Result<Published> {
+        self.preflight(repo)?;
+        let tag = plan["tag"].as_str().unwrap_or_default();
+        let record = json!({
+            "schema": 1,
+            "tag": tag,
+            "version": plan["version"],
+            "sha": plan["sha"],
+            "tag_oid": tag_oid,
+            "notes": plan["notes"],
+            "files": inventory(plan, directory)?,
+        });
+        std::fs::create_dir_all(&self.path).map_err(|error| {
+            refused(format!(
+                "{} could not be created: {error}",
+                self.path.display()
+            ))
+        })?;
+        let name = format!(".pending-{tag}-{}", canonical::fingerprint(&record));
+        let staged = storage::inside(&self.path, &self.path.join(name)).map_err(Error::from)?;
+        if staged.exists() {
+            return Err(refused(format!(
+                "retained export stage exists; inspect before retrying: {}",
+                staged.display()
+            )));
+        }
+        std::fs::create_dir(&staged).map_err(|error| {
+            refused(format!(
+                "{} could not be created: {error}",
+                staged.display()
+            ))
+        })?;
+        copy_tree(directory, &staged.join("assets"))?;
+        super::state::save(&staged.join(MANIFEST), &record)?;
+        if Value::from(inventory(plan, &staged.join("assets"))?) != record["files"] {
+            return Err(refused("exported files changed during copy"));
+        }
+        let destination = storage::inside(&self.path, &self.path.join(tag)).map_err(Error::from)?;
+        if destination.exists() {
+            return Err(refused(format!(
+                "release directory {} already exists; a publication is never overwritten, so \
+                 publish a new version instead",
+                destination.display()
+            )));
+        }
+        std::fs::rename(&staged, &destination).map_err(|error| {
+            refused(format!(
+                "{} could not be moved into place: {error}",
+                staged.display()
+            ))
+        })?;
+        self.release(tag)?
+            .ok_or_else(|| refused("published directory disappeared or changed"))
     }
 
     /// Every publication in the directory: each folder named `v` and a version.

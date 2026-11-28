@@ -6,6 +6,10 @@
 //! publication; `release status` reads a saved receipt and checks it against the
 //! committed inputs it pinned, contacting no host; `release unlock` removes a lock whose
 //! owner is provably gone; `release abandon` records that an unpublished attempt ends.
+//! `release plan` shows what a release of a version would do (`plan`), `release prepare`
+//! builds and smokes its local candidate (`local`), and `release run`, `resume` and
+//! `verify` publish it with a local publisher and verify the publication
+//! (`publication`).
 //!
 //! A tree on the zipapp layout runs its releases with the Python implementation, so the
 //! actions that write release state refuse there; the reading ones stay available.
@@ -13,13 +17,18 @@
 //! Exit codes are the reference's: 2 for a refusal before a receipt is written (a usage
 //! error, an invalid or missing receipt included), 3 for work still pending.
 
+pub mod candidate;
+pub mod checks;
 pub mod directory;
 pub mod feedback;
 pub mod github;
+pub mod local;
 pub mod lock;
 pub mod plan;
+pub mod publication;
 pub mod repo;
 pub mod saved;
+pub mod scratch;
 pub mod semver;
 pub mod state;
 pub mod versions;
@@ -49,6 +58,8 @@ pub enum Error {
     Pending(String),
     /// Processes it started may still run: `release_cleanup_unconfirmed`.
     CleanupUnconfirmed(String),
+    /// The step is one this implementation does not carry yet: `not_implemented`.
+    NotCarried(String),
 }
 
 impl Error {
@@ -61,6 +72,7 @@ impl Error {
             Error::Refused(_) => "release_error",
             Error::Pending(_) => "release_pending",
             Error::CleanupUnconfirmed(_) => "release_cleanup_unconfirmed",
+            Error::NotCarried(_) => "not_implemented",
         }
     }
 }
@@ -70,7 +82,8 @@ impl fmt::Display for Error {
         match self {
             Error::Refused(message)
             | Error::Pending(message)
-            | Error::CleanupUnconfirmed(message) => formatter.write_str(message),
+            | Error::CleanupUnconfirmed(message)
+            | Error::NotCarried(message) => formatter.write_str(message),
         }
     }
 }
@@ -147,6 +160,44 @@ impl<'a> Publisher<'a> {
             Publisher::GitHub(github) => github.release(tag),
         }
     }
+
+    /// The destination's identity and its name as it now gives it: a repository's
+    /// `full_name`, which a redirect changes, and none for a directory.
+    pub fn described(&self) -> Result<(Value, String)> {
+        match self {
+            Publisher::Directory(directory) => Ok((directory.identity(), String::new())),
+            Publisher::GitHub(github) => github.described(),
+        }
+    }
+
+    /// Refuse a destination that cannot take this release before anything is tagged.
+    pub fn preflight(&self, repo: &Repo) -> Result<()> {
+        match self {
+            Publisher::Directory(directory) => directory.preflight(repo),
+            Publisher::GitHub(github) => github.preflight(),
+        }
+    }
+
+    /// The release with the id `identifier`, read by its id.
+    pub fn release_by_id(&self, identifier: &Value) -> Result<Option<Published>> {
+        match self {
+            Publisher::Directory(directory) => directory.release_by_id(identifier),
+            Publisher::GitHub(github) => match identifier.as_u64() {
+                Some(identifier) => github.release_by_id(identifier),
+                None => Err(refused("malformed saved release id")),
+            },
+        }
+    }
+
+    /// Copy the file `name` of the publication of `tag` to `destination`.
+    pub fn download(&self, tag: &str, name: &str, destination: &Path) -> Result<()> {
+        match self {
+            Publisher::Directory(directory) => directory.download(tag, name, destination),
+            Publisher::GitHub(_) => Err(Error::NotCarried(
+                "downloading a GitHub release asset is not carried by this relkit yet".into(),
+            )),
+        }
+    }
 }
 
 /// The part of the version `release next --bump` raises.
@@ -180,6 +231,11 @@ impl Bump {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Next,
+    Plan,
+    Prepare,
+    Run,
+    Resume,
+    Verify,
     Status,
     Unlock,
     Abandon,
@@ -189,6 +245,11 @@ impl Action {
     pub fn name(self) -> &'static str {
         match self {
             Action::Next => "next",
+            Action::Plan => "plan",
+            Action::Prepare => "prepare",
+            Action::Run => "run",
+            Action::Resume => "resume",
+            Action::Verify => "verify",
             Action::Status => "status",
             Action::Unlock => "unlock",
             Action::Abandon => "abandon",
@@ -202,6 +263,8 @@ pub struct Request<'a> {
     pub action: Action,
     pub version: &'a str,
     pub bump: Option<Bump>,
+    /// `--prerelease`, which only `release next` takes.
+    pub prerelease: &'a str,
     pub publish: bool,
     pub plan_hash: &'a str,
     pub no_download: bool,
@@ -216,8 +279,18 @@ pub struct Request<'a> {
 /// Run `request`, record its result in `report` and return the exit code.
 pub fn run(request: &Request, report: &mut Report) -> u8 {
     let mut held = None;
-    let outcome = act(request, report, process::interrupts(), &mut held);
-    if let Err(error) = &outcome {
+    // Set once a failure was recorded in a receipt, which then reported it.
+    let mut written = false;
+    let outcome = act(
+        request,
+        report,
+        process::interrupts(),
+        &mut held,
+        &mut written,
+    );
+    if let Err(error) = &outcome
+        && !written
+    {
         let _ = writeln!(std::io::stderr(), "relkit release: {error}");
         report.error(error.code(), error.to_string());
         if matches!(error, Error::CleanupUnconfirmed(_)) {
@@ -235,6 +308,7 @@ pub fn run(request: &Request, report: &mut Report) -> u8 {
     match outcome {
         Ok(()) => 0,
         Err(Error::Pending(_)) => 3,
+        Err(_) if written => 1,
         Err(_) => 2,
     }
 }
@@ -245,6 +319,7 @@ fn act(
     report: &mut Report,
     cancel: &Cancel,
     held: &mut Option<lock::Lock>,
+    written: &mut bool,
 ) -> Result<()> {
     let spelled = storage::root_spelling(request.root)
         .map_err(|error| refused(format!("{}: {error}", request.root.display())))?;
@@ -253,6 +328,13 @@ fn act(
     repo.check()?;
     match request.action {
         Action::Next => next(request, &repo, report),
+        Action::Plan => show(request, &repo, report),
+        Action::Prepare => prepare(request, &repo, report, held),
+        Action::Run | Action::Resume | Action::Verify => {
+            tagged(request)?;
+            require_native_layout(request, &repo)?;
+            publication::run(request, &repo, report, held, written)
+        }
         Action::Status => status(request, &repo, report),
         Action::Unlock => unlock(request, &repo, report),
         Action::Abandon => abandon(request, &repo, report, held),
@@ -318,6 +400,7 @@ fn next(request: &Request, repo: &Repo, report: &mut Report) -> Result<()> {
         || request.ci_run != 0
         || !request.assets.is_empty()
         || request.prepare
+        || !request.prerelease.is_empty()
     {
         return Err(refused("release next accepts only --bump and --root"));
     }
@@ -370,13 +453,25 @@ fn tagged(request: &Request) -> Result<String> {
     if request.bump.is_some() {
         return Err(refused("--bump is accepted only by release next"));
     }
+    if !request.prerelease.is_empty() {
+        return Err(refused(
+            "--prerelease is accepted only by release next; other actions take an explicit \
+             version",
+        ));
+    }
     let (_, tag) = state::version_tag(request.version)?;
     let abandon = request.action == Action::Abandon;
     if !request.reason.is_empty() && !abandon {
         return Err(refused("--reason is accepted only by release abandon"));
     }
-    if request.prepare {
+    let run = request.action == Action::Run;
+    if request.prepare && !run {
         return Err(refused("--prepare is accepted only by release run"));
+    }
+    if request.action == Action::Verify && (request.publish || request.no_download) {
+        return Err(refused(
+            "verify never publishes; --publish/--no-download are not accepted",
+        ));
     }
     if abandon {
         if request.reason.trim().is_empty() {
@@ -390,12 +485,56 @@ fn tagged(request: &Request) -> Result<String> {
             ));
         }
     }
-    if !request.assets.is_empty() || request.ci_run != 0 {
+    let takes_ci_run = request.action == Action::Prepare || (run && request.prepare);
+    if !request.assets.is_empty() || (request.ci_run != 0 && !takes_ci_run) {
         return Err(refused(
             "--assets is only for CI helpers; --ci-run is only for prepare and run --prepare",
         ));
     }
     Ok(tag)
+}
+
+/// `release plan`: the plan of the version, shown, with nothing written.
+fn show(request: &Request, repo: &Repo, report: &mut Report) -> Result<()> {
+    tagged(request)?;
+    let runner = checks::Runner::new(repo, request.json);
+    let value = plan::plan(&runner, request.version, true)?;
+    report
+        .data
+        .insert("plan".into(), state::described_plan(&value));
+    plan::show_plan(&runner, &value);
+    Ok(())
+}
+
+/// `release prepare`: the local candidate of the version, built and smoked, under the
+/// release lock.
+fn prepare(
+    request: &Request,
+    repo: &Repo,
+    report: &mut Report,
+    held: &mut Option<lock::Lock>,
+) -> Result<()> {
+    let tag = tagged(request)?;
+    if request.publish || !request.plan_hash.is_empty() {
+        return Err(refused(
+            "prepare never publishes; review the resulting plan afterwards",
+        ));
+    }
+    require_native_layout(request, repo)?;
+    *held = Some(lock::acquire(repo, &tag)?);
+    let runner = checks::Runner::new(repo, request.json);
+    let value = plan::plan(&runner, request.version, false)?;
+    if saved::hosted(&value["settings"]) {
+        return Err(Error::NotCarried(
+            "release prepare with the github-actions publisher prepares from a CI candidate, \
+             which this relkit does not carry yet"
+                .into(),
+        ));
+    }
+    if request.ci_run != 0 {
+        return Err(refused("local preparation needs no --ci-run"));
+    }
+    local::prepare(&runner, &value, request.no_download, report)
 }
 
 fn status(request: &Request, repo: &Repo, report: &mut Report) -> Result<()> {
@@ -435,6 +574,7 @@ fn unlock(request: &Request, repo: &Repo, report: &mut Report) -> Result<()> {
         || request.ci_run != 0
         || !request.assets.is_empty()
         || request.prepare
+        || !request.prerelease.is_empty()
     {
         return Err(refused(
             "release unlock accepts only an optional VERSION and --root",

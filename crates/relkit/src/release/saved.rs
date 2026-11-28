@@ -150,6 +150,16 @@ fn toml_value(value: &Value) -> Option<toml::Value> {
     })
 }
 
+/// The settings a new plan saves for the current `[release]`, which no longer carries
+/// `candidate_artifact`: its default, as the reference saves it.
+pub fn saved_settings(release: &Release) -> Value {
+    Settings {
+        release: release.clone(),
+        candidate_artifact: DEFAULT_CANDIDATE_ARTIFACT.to_owned(),
+    }
+    .to_json()
+}
+
 impl Settings {
     /// Every setting, by the reference's field names: what two readings are compared by.
     pub fn to_json(&self) -> Value {

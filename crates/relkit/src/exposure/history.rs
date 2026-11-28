@@ -460,6 +460,17 @@ impl<'p> History<'p> {
         Ok(failures)
     }
 
+    /// The names of the public refs and every annotated tag object they reach, by the
+    /// rules a history audit holds them to: what a new annotated tag adds to what is
+    /// published, judged without scanning the history again.
+    pub fn tag_metadata_failures(
+        &self,
+        root: &Path,
+        cancel: &Cancel,
+    ) -> Result<Vec<String>, Fault> {
+        self.reference_failures(root, None, cancel)
+    }
+
     /// Everything but the blobs' content: path names, refs and tags, identities,
     /// messages, commit headers and the lines the content search finds. `false` when the
     /// revisions could not be listed, which ends the audit's reading of history.

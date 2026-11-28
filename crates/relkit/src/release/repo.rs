@@ -172,7 +172,7 @@ impl Repo<'_> {
                     "{remote} {kind} URL {} does not match release.repository {expected} on \
                      github.com; fix it with `git remote set-url{option} {remote} \
                      https://github.com/{expected}.git`",
-                    urls[0]
+                    without_credentials(urls[0])
                 )));
             }
         }
@@ -300,6 +300,31 @@ fn invalid_remote_ref() -> Error {
     Error::Refused("invalid or duplicate remote Git reference".into())
 }
 
+/// `url` with its user information, which can carry a token, replaced by `***`:
+/// `^((?:[A-Za-z][A-Za-z0-9+.-]*://)?)[^/]*@` with `***@` after the scheme.
+fn without_credentials(url: &str) -> String {
+    let scheme = url
+        .find("://")
+        .filter(|&end| {
+            let name = &url[..end];
+            name.starts_with(|first: char| first.is_ascii_alphabetic())
+                && name
+                    .chars()
+                    .all(|character| character.is_ascii_alphanumeric() || "+.-".contains(character))
+        })
+        .map(|end| end + 3);
+    // The scheme is optional: without user information after it, the whole URL is
+    // read again from its start.
+    for prefix in scheme.into_iter().chain([0]) {
+        let rest = &url[prefix..];
+        let authority = &rest[..rest.find('/').unwrap_or(rest.len())];
+        if let Some(at) = authority.rfind('@') {
+            return format!("{}***@{}", &url[..prefix], &rest[at + 1..]);
+        }
+    }
+    url.to_owned()
+}
+
 /// A full SHA-1 or SHA-256 object name in lowercase.
 pub fn is_object_id(text: &str) -> bool {
     matches!(text.len(), 40 | 64)
@@ -368,6 +393,29 @@ mod tests {
             ("http://github.com/someone/project", None),
         ] {
             assert_eq!(github_repository(url), named, "{url}");
+        }
+    }
+
+    #[test]
+    fn a_remote_url_is_shown_without_its_user_information() {
+        let token = format!(
+            "https://user:{}@github.com/someone/project.git",
+            "x".repeat(8)
+        );
+        for (url, shown) in [
+            (token.as_str(), "https://***@github.com/someone/project.git"),
+            ("ssh://git@example.invalid/x", "ssh://***@example.invalid/x"),
+            (
+                "git@example.invalid:someone/project",
+                "***@example.invalid:someone/project",
+            ),
+            (
+                "https://github.com/someone/project",
+                "https://github.com/someone/project",
+            ),
+            ("https://github.com/a@b", "https://github.com/a@b"),
+        ] {
+            assert_eq!(without_credentials(url), shown, "{url}");
         }
     }
 

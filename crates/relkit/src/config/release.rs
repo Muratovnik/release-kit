@@ -357,7 +357,17 @@ fn fullmatch(pattern: &str, text: &str) -> bool {
 /// A path the release reads or writes: portable, exact, used verbatim, so without an
 /// empty segment, a `.` segment or Git's own directory.
 fn release_path(value: &str) -> Result<()> {
-    portable_repository_path(value, "release path", false)?;
+    checked_release_path(value, false)
+}
+
+/// A file name `git ls-tree` gives for the release commit, held to the rule of a
+/// release path; brackets and other glob characters are ordinary there.
+pub(crate) fn tree_path(value: &str) -> Result<()> {
+    checked_release_path(value, true)
+}
+
+fn checked_release_path(value: &str, from_tree: bool) -> Result<()> {
+    portable_repository_path(value, "release path", from_tree)?;
     if value.contains(['*', '?'])
         || value
             .split('/')
@@ -378,28 +388,38 @@ fn asset_template(template: &str) -> Result<()> {
 /// An asset name template with `{version}` and `{tag}` filled in, as Python's
 /// `str.format` fills it; any other field is refused.
 pub(crate) fn fill_template(template: &str, version: &str, tag: &str) -> Result<String> {
-    let mut name = String::new();
-    format_markup(template, |literal, field| {
-        name.push_str(literal);
+    fill_fields(
+        template,
+        |name| match name {
+            "version" => Some(version.to_owned()),
+            "tag" => Some(tag.to_owned()),
+            _ => None,
+        },
+        "asset templates only support {version} and {tag}",
+    )
+}
+
+/// `text` with each replacement field filled by `value` of its name, as Python's
+/// `str.format` fills it; a field `value` does not know, or one with a format spec or a
+/// conversion, is refused with `refusal`.
+pub(crate) fn fill_fields(
+    text: &str,
+    mut value: impl FnMut(&str) -> Option<String>,
+    refusal: &str,
+) -> Result<String> {
+    let mut filled = String::new();
+    format_markup(text, |literal, field| {
+        filled.push_str(literal);
         let value = match field {
-            None => Some(""),
-            Some(field) if field.spec.is_empty() && field.conversion.is_none() => {
-                match field.name {
-                    "version" => Some(version),
-                    "tag" => Some(tag),
-                    _ => None,
-                }
-            }
+            None => Some(String::new()),
+            Some(field) if field.spec.is_empty() && field.conversion.is_none() => value(field.name),
             Some(_) => None,
         };
-        let Some(value) = value else {
-            return Err("asset templates only support {version} and {tag}".into());
-        };
-        name.push_str(value);
+        filled.push_str(&value.ok_or_else(|| refusal.to_owned())?);
         Ok(())
     })
     .map_err(ConfigError::new)?;
-    Ok(name)
+    Ok(filled)
 }
 
 /// An exact release asset file name.

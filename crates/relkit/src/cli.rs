@@ -185,6 +185,9 @@ struct Release {
     version: String,
     #[arg(long)]
     bump: Option<BumpArgument>,
+    /// Next only: preview label such as rc; advances rc.N
+    #[arg(long, default_value = "")]
+    prerelease: String,
     /// Owning repository
     #[arg(long, default_value = ".")]
     root: PathBuf,
@@ -214,7 +217,12 @@ struct Release {
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum ReleaseAction {
     Next,
+    Prepare,
+    Plan,
+    Run,
+    Resume,
     Status,
+    Verify,
     Unlock,
     Abandon,
 }
@@ -430,6 +438,11 @@ fn run_notes(arguments: &Notes, json: bool) -> u8 {
 fn run_release(arguments: &Release, json: bool) -> Ended {
     let action = match arguments.action {
         ReleaseAction::Next => release::Action::Next,
+        ReleaseAction::Prepare => release::Action::Prepare,
+        ReleaseAction::Plan => release::Action::Plan,
+        ReleaseAction::Run => release::Action::Run,
+        ReleaseAction::Resume => release::Action::Resume,
+        ReleaseAction::Verify => release::Action::Verify,
         ReleaseAction::Status => release::Action::Status,
         ReleaseAction::Unlock => release::Action::Unlock,
         ReleaseAction::Abandon => release::Action::Abandon,
@@ -444,6 +457,7 @@ fn run_release(arguments: &Release, json: bool) -> Ended {
             BumpArgument::Minor => release::Bump::Minor,
             BumpArgument::Major => release::Bump::Major,
         }),
+        prerelease: &arguments.prerelease,
         publish: arguments.publish,
         plan_hash: &arguments.plan_hash,
         no_download: arguments.no_download,

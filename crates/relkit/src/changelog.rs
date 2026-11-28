@@ -368,7 +368,7 @@ fn closing_ticks(bytes: &[u8], from: usize, limit: usize, length: usize) -> Opti
 }
 
 /// The version a level-two heading names: `^ {0,3}##[ \t]+(?:\[([^\]]+)\]|([^\s]+))`.
-fn heading_label(line: &str) -> Option<&str> {
+pub(crate) fn heading_label(line: &str) -> Option<&str> {
     let after = line.get(indent(line.as_bytes(), 0)..)?.strip_prefix("##")?;
     let label = after.trim_start_matches([' ', '\t']);
     if label.len() == after.len() {

@@ -206,13 +206,15 @@ pub fn truthy(value: &Value) -> bool {
     }
 }
 
-/// The stable publications this checkout can stand on: each tag held here exactly as
-/// the destination holds it, and reachable from `sha`.
+/// The publications this checkout can stand on: each tag held here exactly as the
+/// destination holds it, and reachable from `sha`. A preview counts only on the line of
+/// `prerelease_core`, the core of a preview being planned.
 fn validated(
     repo: &Repo,
     refs: &BTreeMap<String, String>,
     sha: &str,
     records: &[(Version, Published)],
+    prerelease_core: Option<[u64; 3]>,
 ) -> Result<Vec<(Version, Value)>> {
     let local = repo.local_tags()?;
     let commits = repo.tag_commits()?;
@@ -220,8 +222,8 @@ fn validated(
     let mut candidates = Vec::new();
     let mut seen = HashSet::new();
     for (number, release) in records {
-        // A preview is never a stable boundary, and this implementation plans no preview.
-        if number.is_prerelease() {
+        // A preview is never a stable boundary.
+        if number.is_prerelease() && Some(number.core) != prerelease_core {
             continue;
         }
         let tag = &release.tag_name;
@@ -291,6 +293,104 @@ fn first(first_version: Option<&str>) -> Result<Version> {
         })
 }
 
+/// The publication `version`, planned at `sha`, follows: the latest one this checkout
+/// stands on, which it must advance, or none, when `version` starts the declared first
+/// release line.
+pub fn predecessor(
+    repo: &Repo,
+    publisher: &Publisher,
+    refs: &BTreeMap<String, String>,
+    version: &str,
+    sha: &str,
+    first_version: Option<&str>,
+) -> Result<Option<Value>> {
+    let current = Version::parse(version).map_err(refused)?;
+    let prerelease_core = current.is_prerelease().then_some(current.core);
+    let records = records(repo, publisher)?;
+    let previous = latest(&validated(repo, refs, sha, &records, prerelease_core)?)?;
+    match &previous {
+        Some(previous) => {
+            let tag = previous["tag"].as_str().unwrap_or_default();
+            let published =
+                Version::parse(tag.strip_prefix('v').unwrap_or(tag)).map_err(refused)?;
+            if current.precedence(&published).is_le() {
+                return Err(refused(format!(
+                    "version must advance published release {tag}"
+                )));
+            }
+        }
+        None => {
+            let initial = first(first_version)?;
+            if current.core != initial.core
+                || (initial.is_prerelease() && current.precedence(&initial).is_lt())
+            {
+                return Err(refused(
+                    "no published release: declare changelog.first_version for this initial \
+                     release line",
+                ));
+            }
+        }
+    }
+    Ok(previous)
+}
+
+/// Refuse notes that drop a linked change of an earlier, unpublished entry between the
+/// previous publication and `version`: the entry of a final release carries the changes
+/// of its release candidates. `text` is the whole committed changelog.
+pub fn check_carried_changes(
+    repo: &Repo,
+    text: &str,
+    notes: &str,
+    version: &str,
+    previous: Option<&Value>,
+) -> Result<()> {
+    let parse = |value: &str| Version::parse(value).map_err(refused);
+    let current = parse(version)?;
+    let previous_tag = previous.and_then(|previous| previous["tag"].as_str());
+    let floor = previous_tag
+        .map(|tag| parse(tag.strip_prefix('v').unwrap_or(tag)))
+        .transpose()?;
+    let commit = |label: &str| repo.git(&["rev-parse", &format!("{label}^{{commit}}")]);
+    let mut included = HashSet::new();
+    for (label, _) in
+        crate::changelog::commit_links(&crate::changelog::visible_lines(notes).join("\n"))
+    {
+        included.insert(commit(label)?);
+    }
+    let previous_sha = previous.and_then(|previous| previous["sha"].as_str());
+    let mut skipped = false;
+    for line in crate::changelog::visible_lines(text) {
+        if let Some(label) = crate::changelog::heading_label(&line) {
+            skipped = match Version::parse(crate::changelog::normalize(label)) {
+                Ok(number) => {
+                    floor
+                        .as_ref()
+                        .is_none_or(|floor| floor.precedence(&number).is_lt())
+                        && number.precedence(&current).is_lt()
+                }
+                Err(_) => false,
+            };
+        }
+        if !skipped {
+            continue;
+        }
+        for (label, _) in crate::changelog::commit_links(&line) {
+            let linked = commit(label)?;
+            let earlier = match previous_sha {
+                Some(previous) => repo.ancestor(&linked, previous)?,
+                None => false,
+            };
+            if !included.contains(&linked) && !earlier {
+                return Err(refused(format!(
+                    "changelog omits change {label} from an earlier candidate; carry it into \
+                     {version}"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The next version after the latest stable publication, raised by `bump`, or the
 /// declared first version when nothing is published yet; with whether its tag is taken.
 pub fn next_version(
@@ -328,7 +428,7 @@ pub fn next_version(
         None => first(first_version)?.core,
     };
     let head = repo.git(&["rev-parse", "HEAD"])?;
-    let previous = latest(&validated(repo, &refs, &head, &records)?)?;
+    let previous = latest(&validated(repo, &refs, &head, &records, None)?)?;
     let version = Version {
         core,
         prerelease: Vec::new(),
