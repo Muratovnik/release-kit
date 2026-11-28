@@ -453,6 +453,21 @@ impl Tree {
     }
 }
 
+impl Drop for Tree {
+    /// Remove the scratch tree, trying again for a while: on Windows an executable just
+    /// published or just ended can stay open a moment longer (a scanner reading it, a
+    /// process handle not yet closed), and the scratch directory's own removal tries once.
+    fn drop(&mut self) {
+        let base = &self.scratch.base;
+        for _ in 0..50 {
+            if std::fs::remove_dir_all(base).is_ok() || !base.exists() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
 /// A wrapper started with its streams captured.
 pub struct Running {
     child: Child,
