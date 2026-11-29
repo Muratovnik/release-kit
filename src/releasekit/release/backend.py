@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
 import subprocess
+import threading
 from pathlib import Path
 from urllib.parse import quote
 
@@ -42,6 +44,54 @@ def without_url_credentials(output: bytes) -> bytes:
     password and stays as it is: unlike `_without_credentials`, which reads one URL Git
     returned, this scans free text, where such an address is ordinary output."""
     return _URL_USER_INFORMATION.sub(rb"\1***@", output)
+
+
+class MaskedLog(io.TextIOBase):
+    """A text stream appending to the release log at `path`, each line it is given
+    written as it ends, without the user information of a URL in it.
+
+    What a thread writes is held until it ends a line, so a URL split across two writes
+    is still masked and a line is never cut by another thread's. The stream has no
+    descriptor: a child process that should write into it, such as an audit engine,
+    reaches it through a pipe whose lines are written here, never around the masking.
+    Text decoded with `surrogateescape` is logged as the bytes it came from."""
+
+    def __init__(self, path: Path):
+        super().__init__()
+        self._file = storage.checked(path).open("ab")
+        self._lock = threading.Lock()
+        self._pending: dict[int, str] = {}
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, text: str) -> int:
+        thread = threading.get_ident()
+        with self._lock:
+            if self.closed:
+                raise ValueError("write to a closed release log")
+            lines, newline, rest = (self._pending.pop(thread, "") + text).rpartition("\n")
+            if newline:
+                self._append(lines + newline)
+            if rest:
+                self._pending[thread] = rest
+        return len(text)
+
+    def _append(self, text: str) -> None:
+        self._file.write(without_url_credentials(text.encode("utf-8", "surrogateescape")))
+        self._file.flush()
+
+    def close(self) -> None:
+        with self._lock:
+            if self.closed:
+                return
+            try:
+                for rest in self._pending.values():
+                    self._append(rest)
+                self._pending.clear()
+            finally:
+                self._file.close()
+                super().close()
 
 
 class Runner:

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import contextlib
 import os
 import shlex
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from glob import glob
@@ -12,6 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from releasekit import engines
+from releasekit.release.backend import MaskedLog
 
 
 class EngineCommandTests(unittest.TestCase):
@@ -41,6 +44,53 @@ class EngineCommandTests(unittest.TestCase):
             trigger.touch()
             time.sleep(0.5)
             self.assertFalse(late.exists(), "the engine child survived the reported timeout")
+
+    def test_an_engine_writes_into_the_release_log_as_it_runs_without_url_credentials(self):
+        # The token is split so this source holds no credential a secret scanner reports.
+        link = "https://someone:" + "case-token" + "@example.invalid/x"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            log, trigger = root / "run.log", root / "trigger"
+            child = (
+                "import pathlib, sys, time\n"
+                f"print('checking {link}', flush=True)\n"
+                f"print('a warning about {link}', file=sys.stderr, flush=True)\n"
+                "deadline = time.monotonic() + 10\n"
+                f"while not pathlib.Path({str(trigger)!r}).exists() and time.monotonic() < deadline:\n"
+                " time.sleep(0.01)\n"
+                "print('done', flush=True)\n"
+            )
+            seen_while_running = []
+            stream = MaskedLog(log)
+            with (
+                stream,
+                contextlib.redirect_stdout(stream),
+                contextlib.redirect_stderr(stream),
+            ):
+                worker = threading.Thread(
+                    target=lambda: engines._run([sys.executable, "-S", "-c", child], root=root)
+                )
+                worker.start()
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    text = log.read_text(encoding="utf-8")
+                    if "a warning" in text and "checking" in text:
+                        seen_while_running.append(text)
+                        break
+                    time.sleep(0.01)
+                trigger.touch()
+                worker.join(timeout=20)
+            self.assertFalse(worker.is_alive())
+            self.assertTrue(
+                seen_while_running, "the engine's lines reached the log only at its end"
+            )
+            self.assertNotIn("done", seen_while_running[0])
+            text = log.read_text(encoding="utf-8")
+            self.assertIn("checking https://***@example.invalid/x\n", text)
+            self.assertIn("a warning about https://***@example.invalid/x\n", text)
+            self.assertIn("done\n", text)
+            self.assertNotIn("case-token", text)
+            self.assertNotIn("someone:", text)
 
     def test_unconfirmed_engine_cleanup_preserves_the_entire_owned_workspace(self):
         with tempfile.TemporaryDirectory() as temporary:

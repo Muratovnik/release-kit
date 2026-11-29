@@ -11,6 +11,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import ExitStack, contextmanager
@@ -30,6 +31,8 @@ BETTERLEAKS_DEFAULT_POLICY = "[extend]\nuseDefault = true\n"
 LYCHEE_FINDINGS_EXIT = 2
 LYCHEE_ARGUMENT_BYTES = 16 * 1024
 ENGINE_TIMEOUT_SECONDS = 600
+# How long an engine's output is still read after the engine ended.
+FORWARD_GRACE_SECONDS = 5.0
 HISTORY_LOG_OPTS = (
     "HEAD --branches --remotes --tags "
     "--glob=refs/pull/* --glob=refs/merge-requests/* --glob=refs/changes/* "
@@ -48,18 +51,84 @@ def _run(
     if timeout <= 0:
         raise RuntimeError("publication engine timed out")
     try:
-        result = processes.run(
-            list(command),
-            cwd=root,
-            check=False,
-            env=environment,
-            timeout=timeout,
-            stdout=sys.stdout,
-            stderr=sys.stderr,
-        )
+        with _output_to(sys.stdout, sys.stderr) as (stdout, stderr):
+            result = processes.run(
+                list(command),
+                cwd=root,
+                check=False,
+                env=environment,
+                timeout=timeout,
+                stdout=stdout,
+                stderr=stderr,
+            )
     except subprocess.TimeoutExpired as error:
         raise RuntimeError("publication engine timed out") from error
     return result.returncode
+
+
+def _has_descriptor(stream) -> bool:
+    try:
+        stream.fileno()
+    except (AttributeError, OSError, ValueError):
+        return False
+    return True
+
+
+@contextmanager
+def _output_to(stdout, stderr) -> Iterator[tuple[object, object]]:
+    """Where an engine writes its standard output and error: each of `stdout` and
+    `stderr` itself when it has a descriptor the engine can write to, otherwise a pipe
+    whose lines are written to that stream as they arrive, so a long run shows its
+    progress there. The release log is such a stream: it masks the credentials of URLs,
+    and an engine handed a descriptor would write around it."""
+    with ExitStack() as stack:
+
+        def target(stream):
+            return stream if _has_descriptor(stream) else stack.enter_context(_forwarded(stream))
+
+        output = target(stdout)
+        yield output, output if stderr is stdout else target(stderr)
+
+
+@contextmanager
+def _forwarded(stream) -> Iterator[int]:
+    """A pipe's writing end, each line written into it written to `stream` as it ends.
+
+    The lines are decoded with `surrogateescape`, so a stream that encodes them the same
+    way keeps the engine's bytes. A write the stream refuses does not stop the reading,
+    which would block the engine; it is raised once the engine has ended.
+    """
+    reading, writing = os.pipe()
+    refused: list[BaseException] = []
+
+    def pump() -> None:
+        with open(reading, "rb") as lines:
+            for line in lines:
+                if refused:
+                    continue
+                try:
+                    stream.write(line.decode("utf-8", "surrogateescape"))
+                    stream.flush()
+                except BaseException as error:  # noqa: BLE001 -- raised by the caller
+                    refused.append(error)
+
+    reader = threading.Thread(target=pump, name="relkit-engine-output", daemon=True)
+    try:
+        reader.start()
+    except BaseException:
+        os.close(reading)
+        os.close(writing)
+        raise
+    try:
+        yield writing
+    finally:
+        os.close(writing)
+        # The engine and its descendants have ended, so the pipe ends with them; a
+        # descendant whose end could not be confirmed may hold it open, and is not
+        # waited for longer than the engine's own termination grace.
+        reader.join(timeout=FORWARD_GRACE_SECONDS)
+    if refused:
+        raise refused[0]
 
 
 def _run_owned(

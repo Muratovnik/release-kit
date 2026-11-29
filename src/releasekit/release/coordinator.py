@@ -34,6 +34,7 @@ from . import changelog, failure, lockfile, settings, stagelog, versions
 from .backend import (
     CommandError,
     GitHub,
+    MaskedLog,
     Pending,
     ReleaseError,
     Runner,
@@ -979,8 +980,10 @@ def _commands(
 def _audit(runner: Runner, release: settings.Settings, *, history: bool, no_download: bool) -> None:
     assert runner.log is not None
     audit_result = Result()
+    # The audit's lines and its engines' output go to the log as they come, each URL in
+    # them without the credential it may carry, as every line the log keeps.
     with (
-        storage.checked(runner.log).open("a", encoding="utf-8") as stream,
+        MaskedLog(runner.log) as stream,
         contextlib.redirect_stdout(stream),
         contextlib.redirect_stderr(stream),
         progress.step(f"{'history' if history else 'worktree'} audit"),
