@@ -2,14 +2,17 @@ description = """
 After the main worktree moved to the native build, a linked worktree at the commit before
 the move is still on the zipapp layout, and its relkit.toml changes. The native guard
 judges that tree. The commit warns that the push will need `relkit update
---refresh-guard` in a worktree on the pin layout, and `protect check` there fails with
-the drift, naming the same command, which re-reads every live worktree. Neither names
-the command of the pin layout as if it ran in this tree, where `relkit update
---refresh-guard` and `relkit protect install` refuse. The named refresh, run in the moved
-worktree, exits 0 and re-pins the change: both trees then pass `protect check`. The Rust
-implementation runs the commands itself (RELKIT_DELEGATE=0)."""
+--refresh-guard` in a worktree on the pin layout, and `protect check` and a real push
+through the native hook fail there with the drift, naming the same command, which
+re-reads every live worktree. None names the command of the pin layout as if it ran in
+this tree, where `relkit update --refresh-guard` and `relkit protect install` refuse. The
+named refresh, run in the moved worktree, exits 0 and re-pins the change: both trees then
+pass `protect check`, and the push from the tree before the move passes with the owner
+policy enforced, from a PATH on which no Python can be found. The Rust implementation
+runs the commands itself (RELKIT_DELEGATE=0)."""
 
 [fixture]
+remote = true
 mirror = true
 zipapp = true
 without_python = true
@@ -131,6 +134,22 @@ json = """
 }
 """
 
+[[steps]]
+program = "git"
+args = ["-C", "${scratch}/release", "push", "origin", "release"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+[steps.expect]
+exit = 1
+stderr = [
+  "owner pre-push guard has drifted: ${root}/.git/hooks/relkit-guard/guard.toml",
+  "  relkit.toml: current ",
+  "then run `relkit update --refresh-guard` in a worktree on the pin layout, which re-pins them too.",
+]
+stderr_absent = ["relkit protect install", "python .github/relkit.pyz", "relkit wrapper:"]
+
 # The named command, in the moved worktree.
 [[steps]]
 args = ["update", "--refresh-guard", "--yes"]
@@ -173,3 +192,16 @@ exit = 0
 json = """
 {"status": "ok", "data": {"guard": "valid", "commit_guard": "valid"}, "errors": [], "warnings": []}
 """
+
+[[steps]]
+program = "git"
+args = ["-C", "${scratch}/release", "push", "origin", "release"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+[steps.expect]
+exit = 0
+stdout = ["(owner policy enforced)"]
+stderr = ["release -> release"]
+stderr_absent = ["relkit wrapper:", "drifted", "failed"]
