@@ -156,6 +156,22 @@ scans remove that scratch; operational failures preserve available diagnostic fi
 Timeouts stop owned engine descendants. If their cleanup cannot be confirmed,
 audit refuses with `engine_cleanup_unconfirmed` and retains the entire workspace.
 
+relkit tells its own temporary files from others by what it recorded when it wrote
+them, not by reading them back. For each file it writes there (the snapshot of the
+tree or index the engines read, an engine's configuration and input lists) it records
+the file's identity and write metadata and marks the file read-only: on Windows the
+volume, file index, attributes, size, last-write and creation times and link count;
+elsewhere the device, inode, mode, size, modification and status-change times and
+link count. Cleanup removes only a file whose record still matches. Any other file,
+and anything added, replaced or linked in, stays, and relkit prints
+`relkit: retained unowned or changed temporary files: <directory>`. The verdict and
+exit code do not depend on cleanup. On Windows this proof is weaker than a digest: a
+process the audit runs could clear the read-only mark, rewrite a file with the same
+number of bytes and restore its last-write time and the mark, and cleanup would then
+remove that file. Elsewhere the status-change time, which a process cannot set,
+reveals such a rewrite. The effect stays inside the run's own temporary directory:
+the only file that can be removed is one relkit itself wrote there.
+
 History scope requires a clean **tracked** tree and complete local history. It
 checks current `HEAD`, local/remote branches, tags, Git notes and fetched GitHub
 pull, GitLab merge-request and Gerrit change refs. Ref names, annotated tag messages
