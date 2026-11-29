@@ -9,3 +9,9 @@ edition = "2024"
 rust-version = "1.100"
 license = "MIT"
 publish = false
+
+# The profile dist builds the release archives with: the release profile, with thin
+# link-time optimisation.
+[profile.dist]
+inherits = "release"
+lto = "thin"

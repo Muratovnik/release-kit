@@ -1,14 +1,23 @@
 [package]
 name = "relkit"
 description = "The relkit publication gate"
-version = "0.0.0"
+# The version relkit reports. A pre-release of 1.0.0 until the release that publishes
+# the native relkit: no published release of release-kit has it, since those are the
+# Python implementation's 0.x releases, and semantic versioning orders it after every
+# one of them. `[release] version_pattern` in relkit.toml matches only X.Y.Z, so a
+# release cannot be planned from the pre-release.
+version = "1.0.0-pilot"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+repository = "https://github.com/Muratovnik/release-kit"
+readme = "../../README.md"
 
-# The version relkit reports is not this package's: build.rs declares the pre-release
-# every build reports until the native relkit is released under its own version.
+# dist (dist-workspace.toml) builds the release archives of this package alone, though
+# the workspace publishes nothing to a registry.
+[package.metadata.dist]
+dist = true
 
 [lib]
 name = "relkit"

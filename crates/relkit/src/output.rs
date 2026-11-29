@@ -20,8 +20,8 @@ use serde_json::{Map, Number, Value};
 /// The envelope's schema; consumers check it before reading anything else.
 pub const SCHEMA_VERSION: u32 = 1;
 
-/// The release-kit version this build reports.
-pub const VERSION: &str = env!("RELKIT_VERSION");
+/// The release-kit version this build reports: the package's own.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The status word of the envelope for an exit code.
 pub fn status(exit_code: u8) -> &'static str {
