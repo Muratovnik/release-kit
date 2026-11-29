@@ -257,11 +257,14 @@ name = "conformance"
 version = "0.0.0"
 dependencies = [
  "dunce",
+ "flate2",
  "libtest-mimic",
  "serde",
  "serde_json",
+ "tar",
  "tempfile",
  "toml",
+ "zip",
 ]
 
 [[package]]

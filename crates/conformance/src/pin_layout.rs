@@ -22,6 +22,11 @@ pub const VERSION: &str = "0.0.0-conformance";
 pub const SH_WRAPPER_SOURCE: &str = "../relkit/src/wrappers/relkit.sh";
 pub const PS1_WRAPPER_SOURCE: &str = "../relkit/src/wrappers/relkit.ps1";
 
+/// The same two wrappers, built into the program, for one that runs where this crate's
+/// sources are not: the candidate smoke runs from a downloaded build of itself.
+pub const SH_WRAPPER_BYTES: &[u8] = include_bytes!("../../relkit/src/wrappers/relkit.sh");
+pub const PS1_WRAPPER_BYTES: &[u8] = include_bytes!("../../relkit/src/wrappers/relkit.ps1");
+
 /// The bytes of the native implementation's wrapper at `source`, one of the two above.
 pub fn wrapper(source: &str) -> Result<Vec<u8>, String> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(source);
@@ -32,15 +37,24 @@ pub fn wrapper(source: &str) -> Result<Vec<u8>, String> {
 /// The pin naming `packed` for this host, with a canonical address that does not
 /// resolve: a case reaches the mirror through `RELKIT_DOWNLOAD_URL`.
 pub fn pin_text(packed: &Packed) -> String {
-    format!(
+    pin_text_for(VERSION, std::slice::from_ref(packed))
+}
+
+/// The pin of `version` naming each archive of `packed`, with the same unresolvable
+/// canonical address.
+pub fn pin_text_for(version: &str, packed: &[Packed]) -> String {
+    let mut text = format!(
         "# relkit pin: written by `relkit update`; review a change like code.\n\
          # .github/relkit and .github/relkit.ps1 read it.\n\
          format 1\n\
-         version {VERSION}\n\
-         url https://example.invalid/release-kit/releases/download/v{VERSION}\n\
-         {}\n",
-        packed.asset_line()
-    )
+         version {version}\n\
+         url https://example.invalid/release-kit/releases/download/v{version}\n"
+    );
+    for archive in packed {
+        text.push_str(&archive.asset_line());
+        text.push('\n');
+    }
+    text
 }
 
 /// Write the layout below `root`, the sh wrapper with mode 0755 where files have one.

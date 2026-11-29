@@ -17,6 +17,10 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 tempfile = "3.27.0"
 toml = "1.2.3"
+# The candidate smoke reads the release's archives, with the versions relkit uses.
+zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
+flate2 = "1.1.11"
+tar = "0.4.46"
 
 [dev-dependencies]
 libtest-mimic = "0.8.2"

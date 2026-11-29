@@ -58,6 +58,7 @@
 //!
 //! What an implementation is known not to meet is listed in a ledger; see [`ledger`].
 
+pub mod candidate;
 pub mod case;
 pub mod checks;
 pub mod fixture;
