@@ -477,3 +477,52 @@ fn sha256_sum_pins_only_the_known_targets_beside_other_relkit_files() {
         .is_err()
     );
 }
+
+#[test]
+fn a_refresh_in_a_tree_on_the_zipapp_layout_names_the_installation_for_a_damaged_native_guard() {
+    let repository = Repository::new();
+    repository.write(pin::ZIPAPP_PATH, "zipapp");
+    let hooks = repository.root.join(".git").join("hooks");
+    let guard = hooks.join(guard::native::DIRECTORY);
+    let tree = format!(
+        "{} is on the zipapp layout (.github/relkit.pyz and no .github/relkit.pin), and the \
+         installed guard is the native one",
+        repository.root.display()
+    );
+    let install = "run `relkit protect install` in a worktree on the pin layout";
+
+    // Neither guard: the zipapp's refresh, as before.
+    assert!(
+        refresh_on_zipapp(&repository.root)
+            .contains("`python .github/relkit.pyz update --refresh-guard`")
+    );
+
+    // The record without the pre-push hook: the native guard is installed, its hook gone.
+    std::fs::create_dir_all(&guard).expect("guard directory");
+    std::fs::write(
+        guard.join(guard::native::RECORD),
+        format!(
+            "format = 1\ntemplate = 1\nwrapper = \"{}\"\npin = \"{}\"\n\n[accepted]\n",
+            digest('a'),
+            digest('b')
+        ),
+    )
+    .expect("record");
+    assert_eq!(
+        refresh_on_zipapp(&repository.root),
+        format!(
+            "{tree}; the native guard has no pre-push hook at {}; {install}",
+            hooks.join("pre-push").display()
+        )
+    );
+
+    // The native hook beside a record whose copies are missing.
+    std::fs::write(hooks.join("pre-push"), guard::native::PRE_PUSH).expect("hook");
+    assert_eq!(
+        refresh_on_zipapp(&repository.root),
+        format!(
+            "{tree}; the native guard runs {}, which is missing; {install}",
+            guard.join(guard::native::WRAPPER).display()
+        )
+    );
+}

@@ -308,7 +308,11 @@ missing or damaged piece of that guard, the record, a copy or a hook, is named s
 every live worktree and, when the record was missing, keeps the moved trees' zipapps in
 `[legacy]` from the move's record. A commit hook beside the native pre-push hook that is
 not the native one is judged as the zipapp commit guard and named with the same command,
-which writes the native one over it. The reference, run from that tree, reports the guard
+which writes the native one over it. A deleted pre-push hook beside a record that still
+parses leaves the native guard installed: the native guard judges the tree, and
+`protect check` and the push guard fail as before, naming the same command. A record
+that does not parse says nothing of which guard wrote it, so without the hook the zipapp
+check judges the tree as before. The reference, run from that tree, reports the guard
 as drifted and refuses the push
 (`audit-owner-native-guard-judges-a-zipapp-tree-by-its-legacy-digests`,
 `push-owner-native-guard-refuses-a-changed-zipapp-by-name`,
@@ -321,7 +325,9 @@ as drifted and refuses the push
 `protect-check-in-a-branch-from-before-the-move-with-the-zipapp-commit-guard-without-its-copy-names-the-installation-on-the-pin-layout`,
 `protect-check-in-a-branch-from-before-the-move-without-the-commit-hook-names-the-installation-on-the-pin-layout`,
 `protect-check-in-a-branch-from-before-the-move-without-the-guard-copy-names-the-installation-on-the-pin-layout`,
-`protect-check-in-a-branch-from-before-the-move-without-the-guard-record-names-the-installation-on-the-pin-layout`).
+`protect-check-in-a-branch-from-before-the-move-without-the-guard-record-names-the-installation-on-the-pin-layout`,
+`protect-check-in-a-branch-from-before-the-move-without-the-pre-push-hook-names-the-installation-on-the-pin-layout`,
+`push-owner-native-guard-without-its-pre-push-hook-in-a-branch-from-before-the-move-names-the-installation-on-the-pin-layout`).
 
 **Why.** A branch made before the move stays pushable without Python, and one
 implementation judges every branch by the same rules.
@@ -399,14 +405,37 @@ install`. Where the hooks are the native guard already, as for a branch from bef
 move checked out after the repository moved, it names instead `relkit update`, which
 moves that tree to the pin, and `relkit update --refresh-guard` in a worktree on the pin
 layout, which re-reads every live worktree: the reference's command would replace the
-native guard of every worktree with hooks that start Python. It refuses so in a linked
+native guard of every worktree with hooks that start Python. When a piece of that native
+guard is missing or damaged, its pre-push hook, its record or a copy, it names instead
+what is wrong and `relkit protect install` in a worktree on the pin layout, which writes
+every piece again; the native guard counts as installed when its pre-push hook is gone
+but its record still parses. It refuses so in a linked
 worktree too, whose hooks lie in the main worktree's Git directory, where a linked
 worktree on the pin layout plans the native guard. The reference writes its guard, whose
 hooks run Python (`protect-install-refuses-a-tree-on-the-zipapp-layout`,
 `protect-install-in-a-linked-worktree-refuses-or-plans-by-its-layout`,
-`protect-install-in-a-branch-from-before-the-move-names-the-native-commands`).
+`protect-install-in-a-branch-from-before-the-move-names-the-native-commands`,
+`protect-install-in-a-branch-from-before-the-move-without-the-pre-push-hook-names-the-installation-on-the-pin-layout`;
+a missing record by the Rust unit tests in `crates/relkit/src/guard/native/tests.rs`).
 
 **Why.** The Rust implementation writes no hook that starts Python.
+
+## <a id="dx-guard-6"></a>dx-guard-6. An own commit-msg hook that is not executable
+
+**What differs.** When the repository's own commit-msg hook, one release-kit did not
+write that runs `audit --commit`, is not executable, the commit guard warning names
+`chmod +x <hook>`, with the path quoted for a POSIX shell where it needs quotes, and says
+that `relkit protect install` leaves that hook as it is, in every layout and under either
+guard. The reference names `relkit protect install`, which skips a commit-msg hook it did
+not write, so the warning stays. The verdict and the exit code are the same. No case can
+set that file mode on Windows, so the Rust unit tests in
+`crates/relkit/src/guard/native/tests.rs` hold it on Unix: under the native guard on the
+pin layout and on the zipapp layout, and under the zipapp guard.
+
+**Why.** A warning that names a command which does not fix it is followed and then
+ignored; the owner's hook needs only its mode.
+
+Made under the maintainer's direction of 2026-11-26 to improve the tool for its purpose.
 
 ## <a id="dx-delegate-1"></a>dx-delegate-1. The installed relkit and the pin layout
 
@@ -488,7 +517,9 @@ names both the zipapp's `python .github/relkit.pyz update --refresh-guard` and t
 Where the hooks are the native guard already, as for a branch from before the move, it
 names `relkit update --refresh-guard` in a worktree on the pin layout, which re-reads
 every live worktree, in place of the zipapp's command, which would write the zipapp guard
-over the native one of every worktree.
+over the native one of every worktree; when a piece of that native guard is missing or
+damaged, its pre-push hook, its record or a copy, it names what is wrong and `relkit
+protect install` in a worktree on the pin layout, which writes every piece again.
 
 The cases `update-version-pins-the-next-release-and-rewrites-the-guard-both-hooks-run`,
 `update-current-says-the-release-is-pinned-and-re-pins-nothing`,
@@ -507,8 +538,9 @@ The cases `update-version-pins-the-next-release-and-rewrites-the-guard-both-hook
 `update-refresh-guard-on-the-zipapp-layout-names-both-commands` and
 `update-refresh-guard-in-a-branch-from-before-the-move-names-the-native-commands` hold
 it; the
-plan's bytes and digest, the re-pinned sets and the restore are held by the Rust unit
-tests in `crates/relkit/src/update/tests.rs`. The case
+plan's bytes and digest, the re-pinned sets, the restore and the refusal of
+`--refresh-guard` under a damaged native guard are held by the Rust unit tests in
+`crates/relkit/src/update/tests.rs`. The case
 `update-json-without-yes-or-dry-run-needs-confirmation` is met by both.
 
 **Why.** The pin and the wrappers are ordinary tracked files, so Git already keeps
@@ -538,7 +570,12 @@ the record is pending, `relkit update` refuses and names the restore order in
 `docs/updates.md`, which is a sequence of steps, not a command; while it says `moved`
 and lists the pre-push hook among what the move wrote, but that hook is not the native
 guard's, as a restore leaves it, it refuses and names the order's last step, which
-renames the record's directory `relkit-pyz-layout.restored-<UTC time>`. A move in a
+renames the record's directory `relkit-pyz-layout.restored-<UTC time>`. A restore removes
+the native guard with its record once the earlier hooks are back, so where that hook is
+missing and the native guard's record still parses, the hook was deleted from the native
+guard: `relkit update` refuses with exit 2 as before, in every worktree, but names
+`relkit protect install`, in a tree on the zipapp layout in a worktree on the pin layout,
+which writes the hook again, and then `relkit update`. A move in a
 repository without a guard writes no hook, and a later `relkit update` runs.
 
 The cases `update-move-moves-a-zipapp-tree-to-the-pin-and-records-what-it-replaced`,
@@ -546,7 +583,8 @@ The cases `update-move-moves-a-zipapp-tree-to-the-pin-and-records-what-it-replac
 `update-move-restore-puts-the-zipapp-tree-and-its-hooks-back-from-the-record`,
 `update-move-restore-under-an-outside-hooks-path-leaves-the-dispatcher-alone`,
 `update-move-interrupted-leaves-a-pending-record-that-names-the-restore`,
-`update-move-without-a-guard-lets-the-next-update-run` and
+`update-move-without-a-guard-lets-the-next-update-run`,
+`update-move-of-a-branch-from-before-the-move-without-the-pre-push-hook-names-the-installation-on-the-pin-layout` and
 `update-move-refuses-hooks-of-the-project-that-run-the-zipapp` hold it; the
 record's bytes in both states, the entry of a later move, the hook bytes it keeps and the
 lists are held by the Rust unit tests in `crates/relkit/src/update/moving/tests.rs`.
@@ -554,8 +592,6 @@ lists are held by the Rust unit tests in `crates/relkit/src/update/moving/tests.
 **Why.** The native build replaces the zipapp, and a tree on the zipapp layout needs one
 reviewed step to reach the pin layout. Git keeps the tree's earlier files, but not the
 hooks, so the record keeps what only it can restore.
-
-Approved by the maintainer on 2026-11-29.
 
 ## <a id="dx-update-3"></a>dx-update-3. A move refuses a tree its guard does not accept
 

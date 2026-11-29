@@ -737,3 +737,132 @@ fn a_damaged_guard_of_a_tree_on_the_zipapp_layout_names_the_installation_on_the_
         ))
     );
 }
+
+#[test]
+fn a_deleted_pre_push_hook_beside_the_record_is_named_with_the_installation_on_the_pin_layout() {
+    let install = "run `relkit protect install` in a worktree on the pin layout";
+    let repository = Repository::on_the_zipapp_layout();
+    let hook = repository.hooks().join("pre-push");
+    std::fs::remove_file(&hook).expect("remove the pre-push hook");
+
+    // The record still parses, so the native guard judges the tree: the same failure,
+    // with the installation that works from this tree's repository.
+    let checked = repository.check();
+    assert_eq!(
+        checked.failure,
+        Some(format!(
+            "owner pre-push guard is not installed at {}; {install}",
+            hook.display()
+        ))
+    );
+    assert_eq!(checked.commit_warning, None);
+    let damage = format!("has no pre-push hook at {}; {install}", hook.display());
+    assert_eq!(
+        super::super::native_damage(&repository.root, Layout::Zipapp),
+        Some(damage.clone())
+    );
+    let refusal = super::super::install::plan(&repository.root, &Cancel::new())
+        .expect_err("refused on the zipapp layout");
+    assert!(
+        refusal.ends_with(&format!(
+            ", and the installed guard is the native one; the native guard {damage}"
+        )),
+        "{refusal}"
+    );
+    assert!(!refusal.contains("python"), "{refusal}");
+
+    // A record that does not parse says nothing of which guard wrote it: the zipapp check
+    // judges the tree, as before.
+    let record = repository.guard().join(RECORD);
+    let text = std::fs::read(&record).expect("record");
+    std::fs::write(&record, "format = 1\n[accepted\n").expect("invalid record");
+    assert_eq!(
+        repository.problem(),
+        Some(format!(
+            "owner pre-push guard is not installed at {}; run `relkit protect install`",
+            hook.display()
+        ))
+    );
+    assert_eq!(
+        super::super::native_damage(&repository.root, Layout::Zipapp),
+        None
+    );
+    std::fs::write(&record, &text).expect("record");
+
+    // Under the native hook, a damaged record is named by the installation's refusal too.
+    repository.hook("pre-push", PRE_PUSH);
+    assert_eq!(
+        super::super::native_damage(&repository.root, Layout::Zipapp),
+        None
+    );
+    std::fs::remove_file(&record).expect("remove the record");
+    let refusal = super::super::install::plan(&repository.root, &Cancel::new())
+        .expect_err("refused on the zipapp layout");
+    assert!(
+        refusal.ends_with(&format!(
+            ", and the installed guard is the native one; the native guard has no record at {}; \
+             {install}",
+            record.display()
+        )),
+        "{refusal}"
+    );
+
+    // On the pin layout the installation in the tree itself writes the hook again.
+    let on_the_pin = Repository::new();
+    let hook = on_the_pin.hooks().join("pre-push");
+    std::fs::remove_file(&hook).expect("remove the pre-push hook");
+    assert_eq!(
+        on_the_pin.problem(),
+        Some(format!(
+            "owner pre-push guard is not installed at {}; run `relkit protect install`",
+            hook.display()
+        ))
+    );
+}
+
+#[test]
+fn a_path_is_one_shell_word() {
+    let word = super::super::shell_word;
+    assert_eq!(
+        word("/home/someone/repo/.git/hooks/commit-msg"),
+        "/home/someone/repo/.git/hooks/commit-msg"
+    );
+    assert_eq!(word("/home/some one/it's"), r"'/home/some one/it'\''s'");
+    assert_eq!(word(""), "''");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_own_commit_hook_that_is_not_executable_is_named_with_chmod() {
+    use std::os::unix::fs::PermissionsExt;
+    let own = "#!/bin/sh\nrelkit audit --commit --owner --message \"$1\"\n";
+    let not_executable = |repository: &Repository| {
+        let path = repository.hooks().join("commit-msg");
+        repository.hook("commit-msg", own);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("mode");
+        let said = repository.check().commit_warning;
+        assert_eq!(
+            said,
+            Some(format!(
+                "owner commit guard is not executable: {path}; it is the repository's own \
+                 commit-msg hook, which `relkit protect install` leaves as it is, so make it \
+                 executable with `chmod +x {path}`",
+                path = path.display()
+            ))
+        );
+    };
+    // Judged by the native guard, on the pin layout and on the zipapp layout.
+    not_executable(&Repository::new());
+    let repository = Repository::on_the_zipapp_layout();
+    not_executable(&repository);
+    // Judged by the zipapp guard.
+    let pins = [
+        ("relkit.toml", repository.digest("relkit.toml")),
+        (pin::ZIPAPP_PATH, hex_digest(ZIPAPP)),
+        (".betterleaks.toml", String::new()),
+    ]
+    .map(|(path, digest)| (path.to_owned(), digest))
+    .to_vec();
+    repository.hook("pre-push", &hook_content(&pins));
+    not_executable(&repository);
+}

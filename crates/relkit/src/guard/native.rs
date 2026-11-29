@@ -21,8 +21,8 @@ use std::path::Path;
 use super::record::{self, Input, Record, Section, State};
 use super::{
     COMMIT_DISPATCHER_MARKER, COMMIT_MARKER, COMPATIBLE_DISPATCHER_MARKER, Located,
-    commit_hook_content, dispatcher_problem, executable, hex_digest, same_path, universal_newlines,
-    zipapp_template,
+    commit_hook_content, commit_not_executable, dispatcher_problem, executable, hex_digest,
+    same_path, universal_newlines, zipapp_template,
 };
 use crate::config::{self, CONFIG_NAME, Config};
 use crate::pin::{self, Layout};
@@ -89,10 +89,46 @@ pub fn is_pre_push(path: &Path) -> bool {
     std::fs::read(path).is_ok_and(|bytes| bytes == PRE_PUSH.as_bytes())
 }
 
+/// Whether the native guard is the one installed in the repository whose hooks `located`
+/// names, `hook` being what reading its pre-push hook answered: the hook is the native
+/// guard's, or it is missing while the guard's record is there and parses, as when the hook
+/// alone was deleted. A record that does not parse, or that cannot be read, says nothing
+/// of which guard wrote it, and a pre-push hook that is there is the guard it is: neither
+/// counts.
+pub(super) fn installed(located: &Located, hook: &std::io::Result<Vec<u8>>) -> bool {
+    match hook {
+        Ok(bytes) => bytes == PRE_PUSH.as_bytes(),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            std::fs::read(located.hooks.join(DIRECTORY).join(RECORD))
+                .is_ok_and(|bytes| record::parse(&bytes).is_ok())
+        }
+        Err(_) => false,
+    }
+}
+
+/// What is missing or damaged of the native guard installed in the repository whose hooks
+/// `located` names ([`installed`]), worded to follow "the native guard", with the command
+/// that writes it again for a tree on `layout` ([`reinstall`]); `None` when it is whole.
+/// `hook` is what reading the pre-push hook answered.
+pub(super) fn damage(
+    located: &Located,
+    layout: Layout,
+    hook: &std::io::Result<Vec<u8>>,
+) -> Option<String> {
+    if hook.is_err() {
+        return Some(format!(
+            "has no pre-push hook at {}; run {}",
+            located.pre_push.display(),
+            reinstall(layout)
+        ));
+    }
+    reviewed(&located.hooks.join(DIRECTORY), layout).err()
+}
+
 /// Why the native pre-push guard does not protect publication from the tree at `root`
 /// on `layout`, or `None`. `hook` is what reading the repository's pre-push hook
 /// answered: the parent module sends here a tree on the pin layout whatever its hook,
-/// and any tree whose hook is the native one.
+/// and any tree under the native guard ([`installed`]).
 pub(super) fn pre_push_problem(
     root: &Path,
     config: Result<&Config, &str>,
@@ -105,8 +141,9 @@ pub(super) fn pre_push_problem(
         Ok(bytes) => bytes,
         Err(error) if error.kind() == ErrorKind::NotFound => {
             return Some(format!(
-                "owner pre-push guard is not installed at {}; run `relkit protect install`",
-                path.display()
+                "owner pre-push guard is not installed at {}; run {}",
+                path.display(),
+                reinstall(layout)
             ));
         }
         Err(error) => {
@@ -265,12 +302,12 @@ pub fn commit_warnings(root: &Path, touched: &[String]) -> Vec<(String, String)>
 }
 
 /// The record of the native guard that judges the tree at `root` on `layout`, or `None`
-/// when the native guard does not judge it or its record cannot be read. As `verify`
-/// tells which guard judges, a tree off the pin layout is the native guard's only under
-/// its hook.
+/// when the native guard does not judge it or its record cannot be read. A tree off the
+/// pin layout is the native guard's here only under its hook: without that hook no push
+/// runs the guard the warning speaks for.
 fn native_record(root: &Path, layout: Layout) -> Option<Record> {
     let located = Located::find(root).ok()?;
-    if layout != Layout::Pin && !located.native_pre_push() {
+    if layout != Layout::Pin && !is_pre_push(&located.pre_push) {
         return None;
     }
     let bytes = std::fs::read(located.hooks.join(DIRECTORY).join(RECORD)).ok()?;
@@ -354,10 +391,10 @@ pub(super) fn commit_problem(
         ));
     }
     if !executable(path) {
-        return Some(format!(
-            "owner commit guard is not executable: {}; run {}",
-            path.display(),
-            reinstall(layout)
+        return Some(commit_not_executable(
+            path,
+            !text.contains(COMMIT_MARKER),
+            reinstall(layout),
         ));
     }
     if same_path(&located.effective_commit_msg, path) {

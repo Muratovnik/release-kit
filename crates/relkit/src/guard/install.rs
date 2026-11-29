@@ -160,7 +160,9 @@ pub enum Warmed {
 
 /// The refusal in a tree on the zipapp layout. Under the native guard, a branch from
 /// before the move, the zipapp's own installation would replace the native guard of every
-/// worktree, so only the commands that keep it are named.
+/// worktree, so only the commands that keep it are named: for a missing or damaged piece
+/// of that guard, the installation from a worktree on the pin layout, which writes every
+/// piece again and records this tree too.
 fn zipapp_refusal(root: &Path, located: &Located) -> String {
     let tree = format!(
         "{} is on the zipapp layout ({} and no {})",
@@ -168,7 +170,12 @@ fn zipapp_refusal(root: &Path, located: &Located) -> String {
         pin::ZIPAPP_PATH,
         pin::PIN_PATH
     );
-    if located.native_pre_push() {
+    if let Some(damage) = located.native_damage(Layout::Zipapp) {
+        return format!(
+            "{tree}, and the installed guard is the native one; the native guard {damage}"
+        );
+    }
+    if located.native_installed() {
         return format!(
             "{tree}, and the installed guard is the native one; move this tree to the native \
              build with `relkit update`, or re-pin the guard with {}, which re-pins this tree \

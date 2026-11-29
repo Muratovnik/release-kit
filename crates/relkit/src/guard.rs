@@ -130,9 +130,12 @@ pub fn verify(root: &Path, config: Result<&Config, &str>) -> Verdict {
     let native_hook = |read: &std::io::Result<Vec<u8>>, body: &str| {
         layout == Layout::Pin || read.as_ref().is_ok_and(|bytes| bytes == body.as_bytes())
     };
-    let native_pre_push = native_hook(&pre_push, native::PRE_PUSH);
-    // Under the native pre-push hook, the native guard's installation rewrites the
-    // commit hook, whichever guard judges that hook.
+    // The native guard judges the pre-push hook under its own hook, and under its record
+    // when that hook is gone, so a deleted hook is named with the installation that writes
+    // it again ([`native::installed`]).
+    let native_pre_push = layout == Layout::Pin || native::installed(&located, &pre_push);
+    // Under the native guard, its installation rewrites the commit hook, whichever guard
+    // judges that hook.
     let install = if native_pre_push {
         native::reinstall(layout)
     } else {
@@ -164,17 +167,33 @@ pub(crate) struct Located {
     effective_commit_msg: PathBuf,
 }
 
-/// Whether the repository of the tree at `root` has the native guard's pre-push hook: then
-/// the native guard is the one installed, and it judges a tree on the zipapp layout too
-/// ([`verify`]). A hook that cannot be read is not the native guard's.
-pub fn native_hook(root: &Path) -> bool {
-    Located::find(root).is_ok_and(|located| located.native_pre_push())
+/// Whether the native guard is the one installed in the repository of the tree at `root`
+/// ([`native::installed`]): then it judges a tree on the zipapp layout too ([`verify`]).
+pub fn native_installed(root: &Path) -> bool {
+    Located::find(root).is_ok_and(|located| located.native_installed())
+}
+
+/// What is missing or damaged of the native guard installed in the repository of the tree
+/// at `root`, worded to follow "the native guard", with the installation that writes it
+/// again for a tree on `layout`; `None` when the native guard is not the one installed or
+/// is whole ([`native::damage`]).
+pub fn native_damage(root: &Path, layout: Layout) -> Option<String> {
+    Located::find(root).ok()?.native_damage(layout)
 }
 
 impl Located {
-    /// Whether the repository's pre-push hook is the native guard's, byte for byte.
-    fn native_pre_push(&self) -> bool {
-        native::is_pre_push(&self.pre_push)
+    /// Whether the native guard is the one installed ([`native::installed`]).
+    fn native_installed(&self) -> bool {
+        native::installed(self, &std::fs::read(&self.pre_push))
+    }
+
+    /// [`native_damage`] for these hooks.
+    fn native_damage(&self, layout: Layout) -> Option<String> {
+        let hook = std::fs::read(&self.pre_push);
+        if !native::installed(self, &hook) {
+            return None;
+        }
+        native::damage(self, layout, &hook)
     }
 
     fn find(root: &Path) -> Result<Located, String> {
@@ -364,9 +383,10 @@ fn zipapp_commit_problem(
         ));
     }
     if !executable(path) {
-        return Some(format!(
-            "owner commit guard is not executable: {}; run {install}",
-            path.display()
+        return Some(commit_not_executable(
+            path,
+            !text.contains(COMMIT_MARKER),
+            install,
         ));
     }
     if same_path(effective, path) {
@@ -378,6 +398,40 @@ fn zipapp_commit_problem(
             path.display()
         )
     })
+}
+
+/// Why the commit-msg hook at `path`, which is not executable, does not check commits.
+/// The guard's own hook is written again by `install`. The repository's own hook (`own`),
+/// which runs `audit --commit`, the installation leaves as it is, so the text names the
+/// command that makes it executable.
+fn commit_not_executable(path: &Path, own: bool, install: &str) -> String {
+    if own {
+        return format!(
+            "owner commit guard is not executable: {path}; it is the repository's own \
+             commit-msg hook, which `relkit protect install` leaves as it is, so make it \
+             executable with `chmod +x {word}`",
+            path = path.display(),
+            word = shell_word(&path.display().to_string())
+        );
+    }
+    format!(
+        "owner commit guard is not executable: {}; run {install}",
+        path.display()
+    )
+}
+
+/// `text` as one word of a POSIX shell command: as it is when it holds only characters no
+/// shell reads specially, otherwise in single quotes.
+fn shell_word(text: &str) -> String {
+    let plain = !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/._-+:@%,=".contains(c));
+    if plain {
+        text.to_owned()
+    } else {
+        format!("'{}'", text.replace('\'', "'\\''"))
+    }
 }
 
 /// The repository files the guard pins before it runs repository-controlled code: the

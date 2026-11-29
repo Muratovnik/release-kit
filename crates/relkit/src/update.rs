@@ -737,7 +737,8 @@ impl Before {
 /// The refusal of `--refresh-guard` in a tree on the zipapp layout, which names both
 /// commands that do apply there. Under the native guard, a branch from before the move,
 /// the zipapp's own refresh would write the zipapp guard over the native one of every
-/// worktree, so the refresh from a tree on the pin layout takes its place.
+/// worktree, so the refresh from a tree on the pin layout takes its place, and for a
+/// missing or damaged piece of that guard the installation from such a tree.
 fn refresh_on_zipapp(root: &Path) -> String {
     let tree = format!(
         "{} is on the zipapp layout ({} and no {})",
@@ -745,7 +746,12 @@ fn refresh_on_zipapp(root: &Path) -> String {
         pin::ZIPAPP_PATH,
         pin::PIN_PATH
     );
-    if guard::native_hook(root) {
+    if let Some(damage) = guard::native_damage(root, Layout::Zipapp) {
+        return format!(
+            "{tree}, and the installed guard is the native one; the native guard {damage}"
+        );
+    }
+    if guard::native_installed(root) {
         return format!(
             "{tree}, and the installed guard is the native one; re-pin it with {}, which \
              re-pins this tree too, or move this tree to the native build with `relkit update` \
@@ -792,7 +798,7 @@ fn move_drift(root: &Path, plan: &install::Plan, written: &[(String, String)]) -
         // Without its record the native guard accepts nothing, and the zipapp's refresh
         // would write the zipapp guard over the native one of every worktree: the guard
         // check names the command that rewrites it from a tree on the pin layout.
-        Some(problem) if guard::native_hook(root) => Err(refused(format!(
+        Some(problem) if guard::native_installed(root) => Err(refused(format!(
             "the native guard does not accept this tree, so the move would re-pin what it has \
              not reviewed: {problem}; then move this tree"
         ))),
@@ -899,6 +905,17 @@ fn preconditions(tree: &Tree) -> Result<(), Stop> {
             .filter_map(Value::as_str)
             .any(|written| guard::same_path(Path::new(written), &pre_push));
         if !native && wrote {
+            // A restore removes the native guard with its record once the earlier hooks are
+            // back. A record that is still there beside a missing pre-push hook is a hook
+            // deleted from the native guard, which its installation writes again.
+            if let Some(damage) = guard::native_damage(tree.root, pin::layout(tree.root)?) {
+                return Err(refused(format!(
+                    "{} says a tree was moved to the native build, and the native guard is \
+                     still installed, but the native guard {damage}, then run `relkit update` \
+                     again",
+                    record.display()
+                )));
+            }
             let directory = record.parent().unwrap_or(&tree.common);
             return Err(refused(format!(
                 "{} says a tree was moved to the native build, but {} is not the native \
