@@ -103,8 +103,10 @@ pub struct Verdict {
 /// policy whose inputs the pre-push guard pins, or why it did not load.
 ///
 /// Each hook is judged by what it is and by the tree's layout: the native guard judges a
-/// tree on the pin layout, whatever its hooks, and any tree under a native hook, a tree
-/// on the zipapp layout among them; the zipapp guard judges the rest. The check asks Git
+/// tree on the pin layout, whatever its hooks; in a tree on the zipapp layout it judges
+/// the pre-push hook while it is the guard installed ([`native::installed`]), on neither
+/// layout only its own pre-push hook or a missing one beside its record, and on both the
+/// commit hook that is its own. The zipapp guard judges the rest. The check asks Git
 /// once, for the hook paths, and reads everything else in this process.
 pub fn verify(root: &Path, config: Result<&Config, &str>) -> Verdict {
     let layout = match pin::layout(root) {
@@ -131,9 +133,15 @@ pub fn verify(root: &Path, config: Result<&Config, &str>) -> Verdict {
         layout == Layout::Pin || read.as_ref().is_ok_and(|bytes| bytes == body.as_bytes())
     };
     // The native guard judges the pre-push hook under its own hook, and under its record
-    // when that hook is gone, so a deleted hook is named with the installation that writes
-    // it again ([`native::installed`]).
-    let native_pre_push = layout == Layout::Pin || native::installed(&located, &pre_push);
+    // when that hook is gone or, in a tree on the zipapp layout, is neither guard's, so a
+    // deleted or replaced hook is named with the installation that writes it again
+    // ([`native::installed`]). In a tree on neither layout a hook that is there and is not
+    // the native one stays the zipapp guard's, as in the reference.
+    let native_pre_push = match (layout, &pre_push) {
+        (Layout::Pin, _) => true,
+        (Layout::Neither, Ok(bytes)) => bytes == native::PRE_PUSH.as_bytes(),
+        _ => native::installed(&located, &pre_push),
+    };
     // Under the native guard, its installation rewrites the commit hook, whichever guard
     // judges that hook.
     let install = if native_pre_push {

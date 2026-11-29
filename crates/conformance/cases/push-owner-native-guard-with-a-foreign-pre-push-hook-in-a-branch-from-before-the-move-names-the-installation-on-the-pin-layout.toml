@@ -1,0 +1,157 @@
+description = """
+After the main worktree moved to the native build, the hooks are the native guard, and a
+linked worktree at the commit before the move is still on the zipapp layout, where
+`relkit protect install` refuses (`protect-install-in-a-branch-from-before-the-move-names-the-native-commands`).
+With the native pre-push hook replaced by a script release-kit did not write and the
+guard's record and copies still there, the record shows which guard is installed.
+The push guard run from that tree fails as before, naming `relkit protect install`
+in a worktree on the pin layout once the script is moved aside, not the installation in
+that tree. With the script moved aside, the named command, run in the moved worktree,
+writes the hook again: both trees pass `protect check`, and a real push from that tree
+runs the guard and passes.
+The Rust implementation runs the commands itself
+(RELKIT_DELEGATE=0)."""
+
+[fixture]
+remote = true
+mirror = true
+zipapp = true
+without_python = true
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+# A linked worktree's audit keeps its service files in the ignored local cache.
+".gitignore" = ".cache/\n"
+
+[fixture.git_dir."hooks/pre-push"]
+guard = "pre-push"
+executable = true
+
+[fixture.git_dir."hooks/commit-msg"]
+guard = "commit-msg"
+executable = true
+
+[fixture.git_dir."hooks/relkit-commit-guard.pyz"]
+copy = ".github/relkit.pyz"
+
+# The receipt names no inputs, so the reference's update refuses it before it asks GitHub
+# for the release, which no case serves.
+[fixture.git_dir."relkit-update.json"]
+text = '{"schema": 1, "state": "installed"}'
+
+[[steps]]
+args = ["update", "--release", "v${relkit_version}", "--yes"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 0
+stdout = ["relkit update: moved ${root} to the native build"]
+
+[[steps]]
+program = "git"
+args = ["commit", "--quiet", "--message", "build: move to the native relkit"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["worktree", "add", "--quiet", "-b", "release", "${scratch}/release", "HEAD~1"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "relkit-case-command"
+args = ["write", "${root}/.git/hooks/pre-push", "#!/bin/sh\necho another check\nexit 0\n"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["audit", "--push", "--remote", "origin", "--owner", "--no-download", "--root", "${scratch}/release", "--json"]
+stdin = "refs/heads/release ${rev:release} refs/heads/release 0000000000000000000000000000000000000000\n"
+[steps.env]
+RELKIT_DELEGATE = "0"
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 1
+stderr = [
+  "  owner pre-push guard has drifted: ${root}/.git/hooks/pre-push; pre-push hook ${root}/.git/hooks/pre-push is neither the native release-kit guard nor an intact zipapp guard template, and the native guard's record is beside it; release-kit did not write it, so the installation refuses to replace it: move it aside or fold its checks into a compatible dispatcher, then run `relkit protect install` in a worktree on the pin layout",
+]
+stderr_absent = ["python .github/relkit.pyz", "not an intact supported", "; run `relkit protect install`\n"]
+json = """
+{
+  "command": ["audit"],
+  "status": "failed",
+  "errors": [{"code": "check_failed"}]
+}
+"""
+
+[[steps]]
+program = "relkit-case-command"
+args = ["rename", "${root}/.git/hooks/pre-push", "${scratch}/pre-push.aside"]
+[steps.expect]
+exit = 0
+
+# The named command, in the moved worktree.
+[[steps]]
+args = ["protect", "install", "--json"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 0
+
+[steps.expect.files]
+".git/hooks/pre-push" = { contains = ["# native guard 1:"] }
+
+[[steps]]
+args = ["protect", "check", "--root", "${scratch}/release", "--json"]
+[steps.env]
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 0
+json = """
+{"status": "ok", "data": {"guard": "valid", "commit_guard": "valid"}, "errors": [], "warnings": []}
+"""
+
+[[steps]]
+args = ["protect", "check", "--json"]
+[steps.env]
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 0
+json = """
+{"status": "ok", "data": {"guard": "valid", "commit_guard": "valid"}, "errors": [], "warnings": []}
+"""
+
+[[steps]]
+program = "git"
+args = ["-C", "${scratch}/release", "push", "origin", "release"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+[steps.expect]
+exit = 0
+stdout = ["(owner policy enforced)"]
+stderr = ["release -> release"]
+stderr_absent = ["relkit wrapper:", "drifted", "failed"]

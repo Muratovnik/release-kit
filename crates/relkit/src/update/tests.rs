@@ -516,6 +516,19 @@ fn a_refresh_in_a_tree_on_the_zipapp_layout_names_the_installation_for_a_damaged
         )
     );
 
+    // Another script in the hook's place, beside the record.
+    std::fs::write(hooks.join("pre-push"), "#!/bin/sh\nexit 0\n").expect("hook");
+    assert_eq!(
+        refresh_on_zipapp(&repository.root),
+        format!(
+            "{tree}; the native guard has another pre-push hook at {}, neither its own nor an \
+             intact zipapp guard template; release-kit did not write it, so the installation \
+             refuses to replace it: move it aside or fold its checks into a compatible \
+             dispatcher, then {install}",
+            hooks.join("pre-push").display()
+        )
+    );
+
     // The native hook beside a record whose copies are missing.
     std::fs::write(hooks.join("pre-push"), guard::native::PRE_PUSH).expect("hook");
     assert_eq!(
@@ -524,5 +537,68 @@ fn a_refresh_in_a_tree_on_the_zipapp_layout_names_the_installation_for_a_damaged
             "{tree}; the native guard runs {}, which is missing; {install}",
             guard.join(guard::native::WRAPPER).display()
         )
+    );
+}
+
+#[test]
+fn a_moved_record_beside_a_hook_of_neither_guard_names_the_installation_not_the_restore() {
+    let repository = Repository::new();
+    repository.write(pin::ZIPAPP_PATH, "zipapp");
+    let common = repository.root.join(".git");
+    let hooks = common.join("hooks");
+    let pre_push = hooks.join("pre-push");
+    let record = path_in(&common, MOVE_RECORD);
+    std::fs::create_dir_all(record.parent().expect("record directory")).expect("directory");
+    std::fs::write(
+        &record,
+        serde_json::json!({"state": "moved", "written": [pre_push.display().to_string()]})
+            .to_string(),
+    )
+    .expect("move record");
+    let guard = hooks.join(guard::native::DIRECTORY);
+    std::fs::create_dir_all(&guard).expect("guard directory");
+    std::fs::write(
+        guard.join(guard::native::RECORD),
+        format!(
+            "format = 1\ntemplate = 1\nwrapper = \"{}\"\npin = \"{}\"\n\n[accepted]\n",
+            digest('a'),
+            digest('b')
+        ),
+    )
+    .expect("guard record");
+    let cancel = Cancel::new();
+    let tree = Tree {
+        root: &repository.root,
+        common: common.clone(),
+        cancel: &cancel,
+    };
+    let refusal = |tree: &Tree| match preconditions(tree) {
+        Err(Stop::Refused(message)) => message,
+        other => panic!("not refused: {other:?}"),
+    };
+
+    // Another script in the hook's place: the native guard is still installed.
+    std::fs::write(&pre_push, "#!/bin/sh\nexit 0\n").expect("hook");
+    assert_eq!(
+        refusal(&tree),
+        format!(
+            "{} says a tree was moved to the native build, and the native guard is still \
+             installed, but the native guard has another pre-push hook at {}, neither its own \
+             nor an intact zipapp guard template; release-kit did not write it, so the \
+             installation refuses to replace it: move it aside or fold its checks into a \
+             compatible dispatcher, then run `relkit protect install` in a worktree on the pin \
+             layout, then run `relkit update` again",
+            record.display(),
+            pre_push.display()
+        )
+    );
+
+    // An intact zipapp guard template is the zipapp guard, as a restore leaves it.
+    let pins = vec![("relkit.toml".to_owned(), String::new())];
+    std::fs::write(&pre_push, guard::hook_content(&pins)).expect("hook");
+    let said = refusal(&tree);
+    assert!(
+        said.contains("as a restore of the move leaves it; once the restore is checked, rename"),
+        "{said}"
     );
 }

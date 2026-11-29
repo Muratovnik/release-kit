@@ -906,8 +906,9 @@ fn preconditions(tree: &Tree) -> Result<(), Stop> {
             .any(|written| guard::same_path(Path::new(written), &pre_push));
         if !native && wrote {
             // A restore removes the native guard with its record once the earlier hooks are
-            // back. A record that is still there beside a missing pre-push hook is a hook
-            // deleted from the native guard, which its installation writes again.
+            // back. A record that is still there beside a pre-push hook that is missing, or
+            // is neither guard's, is a hook deleted or replaced in the native guard, which
+            // its installation writes again.
             if let Some(damage) = guard::native_damage(tree.root, pin::layout(tree.root)?) {
                 return Err(refused(format!(
                     "{} says a tree was moved to the native build, and the native guard is \

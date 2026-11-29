@@ -20,7 +20,7 @@ use std::path::Path;
 
 use super::record::{self, Input, Record, Section, State};
 use super::{
-    COMMIT_DISPATCHER_MARKER, COMMIT_MARKER, COMPATIBLE_DISPATCHER_MARKER, Located,
+    COMMIT_DISPATCHER_MARKER, COMMIT_MARKER, COMPATIBLE_DISPATCHER_MARKER, Located, MARKER,
     commit_hook_content, commit_not_executable, dispatcher_problem, executable, hex_digest,
     same_path, universal_newlines, zipapp_template,
 };
@@ -91,17 +91,20 @@ pub fn is_pre_push(path: &Path) -> bool {
 
 /// Whether the native guard is the one installed in the repository whose hooks `located`
 /// names, `hook` being what reading its pre-push hook answered: the hook is the native
-/// guard's, or it is missing while the guard's record is there and parses, as when the hook
-/// alone was deleted. A record that does not parse, or that cannot be read, says nothing
-/// of which guard wrote it, and a pre-push hook that is there is the guard it is: neither
-/// counts.
+/// guard's, or the guard's record is there and parses while the hook is missing, as when
+/// the hook alone was deleted, or is neither guard's, as when another script replaced it.
+/// A record that does not parse, or that cannot be read, says nothing of which guard wrote
+/// it, and an intact zipapp guard template is the zipapp guard whatever record lies beside
+/// it: neither counts.
 pub(super) fn installed(located: &Located, hook: &std::io::Result<Vec<u8>>) -> bool {
+    let recorded = || {
+        std::fs::read(located.hooks.join(DIRECTORY).join(RECORD))
+            .is_ok_and(|bytes| record::parse(&bytes).is_ok())
+    };
     match hook {
-        Ok(bytes) => bytes == PRE_PUSH.as_bytes(),
-        Err(error) if error.kind() == ErrorKind::NotFound => {
-            std::fs::read(located.hooks.join(DIRECTORY).join(RECORD))
-                .is_ok_and(|bytes| record::parse(&bytes).is_ok())
-        }
+        Ok(bytes) if bytes == PRE_PUSH.as_bytes() => true,
+        Ok(bytes) => !zipapp_template(bytes) && recorded(),
+        Err(error) if error.kind() == ErrorKind::NotFound => recorded(),
         Err(_) => false,
     }
 }
@@ -115,14 +118,35 @@ pub(super) fn damage(
     layout: Layout,
     hook: &std::io::Result<Vec<u8>>,
 ) -> Option<String> {
-    if hook.is_err() {
-        return Some(format!(
+    match hook {
+        Err(_) => Some(format!(
             "has no pre-push hook at {}; run {}",
             located.pre_push.display(),
             reinstall(layout)
-        ));
+        )),
+        Ok(bytes) if bytes != PRE_PUSH.as_bytes() => Some(format!(
+            "has another pre-push hook at {}, neither its own nor an intact zipapp guard \
+             template; {}",
+            located.pre_push.display(),
+            replace_hook(bytes, layout)
+        )),
+        Ok(_) => reviewed(&located.hooks.join(DIRECTORY), layout).err(),
     }
-    reviewed(&located.hooks.join(DIRECTORY), layout).err()
+}
+
+/// What to do with `bytes`, a pre-push hook in the place of the native guard's that is
+/// not its own, for a tree on `layout`: the installation writes the native hook over one
+/// release-kit wrote, and refuses to replace one it did not, which has to be moved aside
+/// first ([`super::install::foreign`]).
+fn replace_hook(bytes: &[u8], layout: Layout) -> String {
+    if super::install::foreign(bytes, MARKER, PRE_PUSH) {
+        return format!(
+            "release-kit did not write it, so the installation refuses to replace it: move it \
+             aside or fold its checks into a compatible dispatcher, then run {}",
+            reinstall(layout)
+        );
+    }
+    format!("review it, then run {}", reinstall(layout))
 }
 
 /// Why the native pre-push guard does not protect publication from the tree at `root`
@@ -154,7 +178,17 @@ pub(super) fn pre_push_problem(
         }
     };
     if bytes != PRE_PUSH.as_bytes() {
-        // Only a tree on the pin layout comes here with another hook.
+        // A tree on the pin layout comes here with any other hook, a tree on the zipapp
+        // layout only with a hook that is neither guard's, beside the native guard's record.
+        if layout != Layout::Pin {
+            return Some(format!(
+                "owner pre-push guard has drifted: {path}; pre-push hook {path} is neither the \
+                 native release-kit guard nor an intact zipapp guard template, and the native \
+                 guard's record is beside it; {}",
+                replace_hook(bytes, layout),
+                path = path.display()
+            ));
+        }
         if zipapp_template(bytes) {
             return Some(format!(
                 "owner pre-push guard has drifted: {}; the hook is the zipapp guard, which runs \

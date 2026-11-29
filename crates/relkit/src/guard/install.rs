@@ -273,12 +273,21 @@ pub fn plan_with_pin(
     pin: Option<&[u8]>,
     project: &Path,
 ) -> Result<Plan, String> {
+    let layout = pin::layout(root).map_err(|fault| fault.to_string())?;
+    // Under the native guard a tree on the zipapp layout is refused before its hooks are
+    // judged, so that a pre-push hook the installation would not replace is named with the
+    // installation from a worktree on the pin layout, not with a retry in this tree.
+    if layout == Layout::Zipapp && pin.is_none() {
+        let located = Located::find(root)?;
+        if located.native_installed() {
+            return Err(zipapp_refusal(root, &located));
+        }
+    }
     let located = check_located(root, project)?;
     let guard = located.hooks.join(native::DIRECTORY);
     let commit_copy = guard.join(native::WRAPPER);
     let effective = &located.effective_pre_push;
     let dispatcher = !same_path(effective, &located.pre_push);
-    let layout = pin::layout(root).map_err(|fault| fault.to_string())?;
     match layout {
         Layout::Pin => {}
         Layout::Zipapp if pin.is_some() => {}
@@ -876,7 +885,7 @@ fn guard_json(
 
 /// Whether `existing`, a hook at the path of one the installation writes, belongs to
 /// someone else: it lacks `marker` and is not `content`, as the reference judges it.
-fn foreign(existing: &[u8], marker: &str, content: &str) -> bool {
+pub(super) fn foreign(existing: &[u8], marker: &str, content: &str) -> bool {
     let text = String::from_utf8_lossy(existing);
     !text.contains(marker) && text.replace("\r\n", "\n") != content
 }

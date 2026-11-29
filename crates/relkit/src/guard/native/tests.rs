@@ -821,6 +821,141 @@ fn a_deleted_pre_push_hook_beside_the_record_is_named_with_the_installation_on_t
 }
 
 #[test]
+fn a_hook_of_neither_guard_beside_the_record_is_named_with_the_installation_on_the_pin_layout() {
+    let install = "run `relkit protect install` in a worktree on the pin layout";
+    let repository = Repository::on_the_zipapp_layout();
+    let hook = repository.hooks().join("pre-push");
+    let path = hook.display();
+    let drifted = format!(
+        "owner pre-push guard has drifted: {path}; pre-push hook {path} is neither the native \
+         release-kit guard nor an intact zipapp guard template, and the native guard's record \
+         is beside it; "
+    );
+    let unmanaged = format!(
+        "release-kit did not write it, so the installation refuses to replace it: move it \
+         aside or fold its checks into a compatible dispatcher, then {install}"
+    );
+    let refusal = || {
+        super::super::install::plan(&repository.root, &Cancel::new())
+            .expect_err("refused on the zipapp layout")
+    };
+
+    // A script release-kit did not write: the native guard judges the tree, and the
+    // installation in this tree names the one that replaces the hook once it is moved
+    // aside, instead of a retry here.
+    repository.hook("pre-push", "#!/bin/sh\nexit 0\n");
+    let checked = repository.check();
+    assert_eq!(checked.failure, Some(format!("{drifted}{unmanaged}")));
+    assert_eq!(checked.commit_warning, None);
+    let damage = format!(
+        "has another pre-push hook at {path}, neither its own nor an intact zipapp guard \
+         template; {unmanaged}"
+    );
+    assert_eq!(
+        super::super::native_damage(&repository.root, Layout::Zipapp),
+        Some(damage.clone())
+    );
+    let refused = refusal();
+    assert!(
+        refused.ends_with(&format!(
+            ", and the installed guard is the native one; the native guard {damage}"
+        )),
+        "{refused}"
+    );
+
+    // A hook release-kit wrote, damaged: the installation writes the native one over it.
+    repository.hook("pre-push", &format!("#!/bin/sh\n{MARKER}\nexit 0\n"));
+    let review = format!("review it, then {install}");
+    assert_eq!(repository.problem(), Some(format!("{drifted}{review}")));
+    let refused = refusal();
+    assert!(
+        refused.ends_with(&format!(
+            "; the native guard has another pre-push hook at {path}, neither its own nor an \
+             intact zipapp guard template; {review}"
+        )),
+        "{refused}"
+    );
+    assert!(!refused.contains("python"), "{refused}");
+
+    // A record that does not parse says nothing of which guard wrote it: the zipapp check
+    // judges the tree, as before.
+    let record = repository.guard().join(RECORD);
+    std::fs::write(&record, "format = 1\n[accepted\n").expect("invalid record");
+    assert_eq!(
+        repository.problem(),
+        Some(format!(
+            "owner pre-push guard has drifted: {path}; pre-push hook {path} is not an intact \
+             supported release-kit guard template; review it, then run `relkit protect \
+             install`; manual owner review is required"
+        ))
+    );
+    assert_eq!(
+        super::super::native_damage(&repository.root, Layout::Zipapp),
+        None
+    );
+
+    // On the pin layout the text is the one for any other hook there.
+    let on_the_pin = Repository::new();
+    on_the_pin.hook("pre-push", "#!/bin/sh\nexit 0\n");
+    let hook = on_the_pin.hooks().join("pre-push");
+    assert_eq!(
+        on_the_pin.problem(),
+        Some(format!(
+            "owner pre-push guard has drifted: {path}; pre-push hook {path} is not the native \
+             release-kit guard a tree on the pin layout needs; review it, then run `relkit \
+             protect install`",
+            path = hook.display()
+        ))
+    );
+}
+
+#[test]
+fn an_intact_zipapp_template_beside_the_record_is_judged_by_the_zipapp_check() {
+    let repository = Repository::on_the_zipapp_layout();
+    let hook = repository.hooks().join("pre-push");
+    // The template pins a policy the tree no longer has: intact, whatever it pins.
+    let pins = [
+        ("relkit.toml", "0".repeat(64)),
+        (pin::ZIPAPP_PATH, hex_digest(ZIPAPP)),
+        (".betterleaks.toml", String::new()),
+    ]
+    .map(|(path, digest)| (path.to_owned(), digest))
+    .to_vec();
+    repository.hook("pre-push", &hook_content(&pins));
+    assert!(
+        record::parse(&std::fs::read(repository.guard().join(RECORD)).expect("record")).is_ok()
+    );
+
+    let problem = repository.problem().expect("drifted template");
+    assert!(
+        problem.starts_with(&format!(
+            "owner pre-push guard has drifted: {}\n  ",
+            hook.display()
+        )),
+        "{problem}"
+    );
+    assert!(
+        problem
+            .ends_with("then run `relkit update --refresh-guard` (or `relkit protect install`)."),
+        "{problem}"
+    );
+    assert!(!super::super::native_installed(&repository.root));
+    assert_eq!(
+        super::super::native_damage(&repository.root, Layout::Zipapp),
+        None
+    );
+    let refused = super::super::install::plan(&repository.root, &Cancel::new())
+        .expect_err("refused on the zipapp layout");
+    assert!(
+        refused.ends_with(&format!(
+            "install the zipapp guard with `python {} protect install`",
+            pin::ZIPAPP_PATH
+        )),
+        "{refused}"
+    );
+}
+
+#[test]
 fn a_path_is_one_shell_word() {
     let word = super::super::shell_word;
     assert_eq!(
