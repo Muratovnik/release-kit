@@ -2045,5 +2045,9 @@ fn short(digest: &str) -> String {
 }
 
 mod moving;
+
+/// The zipapp each moved tree had, which the guard keeps for the branches from before.
+pub(crate) use moving::moved_zipapps;
+
 #[cfg(test)]
 mod tests;

@@ -9,9 +9,10 @@ wrappers (the sh wrapper with mode 100755), removes .github/relkit.pyz with `git
 checks the candidate, and writes the native guard last: the record then says `moved` and
 holds the tree's files as HEAD had them, the earlier hooks' bytes beside it and, for the
 zipapp guard's copy, which Git holds as the tree's zipapp, only its blob; the copy is
-removed. A real commit and a real push run through the new hooks with no Python on the
-PATH, and the native guard accepts the tree. The Rust implementation runs the commands
-itself (RELKIT_DELEGATE=0)."""
+removed. The guard keeps the zipapp the zipapp guard accepted in `[legacy]`, for the
+branches from before the move. A real commit and a real push run through the new hooks
+with no Python on the PATH, and the native guard accepts the tree. The Rust
+implementation runs the commands itself (RELKIT_DELEGATE=0)."""
 
 [fixture]
 remote = true
@@ -173,14 +174,14 @@ files_absent = [
 ".github/relkit.pin" = "100644"
 ".gitattributes" = "100644"
 
-[steps.expect.files_text_absent]
-".git/hooks/relkit-guard/guard.toml" = ["[legacy]", "relkit.pyz"]
-
 [steps.expect.files]
 ".git/relkit-pyz-layout/hooks/pre-push" = { contains = ["# managed by release-kit: owner publication guard v1", "relkit_python"] }
 ".git/relkit-pyz-layout/hooks/commit-msg" = { contains = ["# managed by release-kit: owner commit guard v1", "relkit-commit-guard.pyz"] }
 ".git/hooks/pre-push" = { contains = ["# native guard 1: the reviewed relkit in relkit-guard/ judges this push"] }
-".git/hooks/relkit-guard/guard.toml" = { contains = ["\".github/relkit.pin\" = [\"${sha256:.github/relkit.pin}\"]\n"] }
+".git/hooks/relkit-guard/guard.toml" = { contains = [
+  "\".github/relkit.pin\" = [\"${sha256:.github/relkit.pin}\"]\n",
+  "\n[legacy]\n\".github/relkit.pyz\" = [\"",
+] }
 ".git/relkit-pyz-layout/record.json" = { json = """
 {
   "format": 1,

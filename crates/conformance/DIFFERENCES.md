@@ -292,10 +292,15 @@ pinned native build. The reference is frozen and does not learn the new layout.
 `.github/relkit.pyz` and no pin (a branch from before the move), the native guard judges
 the push and the commit itself. It checks the tree's `relkit.toml`, Betterleaks
 configuration, release workflow and `.github/relkit.pyz` against the digests the guard
-accepted, the zipapp against the record's `[legacy]` sets. The reference, run from that
-tree, reports the guard as drifted and refuses the push
+accepted, the zipapp against the record's `[legacy]` sets. A move keeps in `[legacy]`
+the digest of the zipapp the guard it replaces accepted, the moved tree's
+`.github/relkit.pyz` as its index had it, beside what the live worktrees carry; a later
+refresh, update or installation keeps it from the move's record while the record it
+replaces accepts it. A branch from before the move then pushes with no refresh. The
+reference, run from that tree, reports the guard as drifted and refuses the push
 (`audit-owner-native-guard-judges-a-zipapp-tree-by-its-legacy-digests`,
-`push-owner-native-guard-refuses-a-changed-zipapp-by-name`).
+`push-owner-native-guard-refuses-a-changed-zipapp-by-name`,
+`push-owner-native-guard-passes-a-branch-from-before-the-move`).
 
 **Why.** A branch made before the move stays pushable without Python, and one
 implementation judges every branch by the same rules.

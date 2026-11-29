@@ -4,8 +4,10 @@
 //! For each guarded input the record holds a set: every digest a live worktree carried
 //! when the owner reviewed it, or `absent` for an optional input such a worktree did not
 //! have. `[accepted]` holds the inputs of both layouts; `[legacy]` holds the zipapp of
-//! the trees still on the zipapp layout, which take the pin and the wrappers' place.
-//! A set per input accepts a combination of reviewed files no single tree had; exact
+//! the trees still on the zipapp layout, which take the pin and the wrappers' place,
+//! and the zipapp a tree moved to the native build had, which a branch from before the
+//! move still carries (`guard::install` adds it from the move's record). A set per
+//! input accepts a combination of reviewed files no single tree had; exact
 //! combinations would ask for a review of every new one.
 //!
 //! [`Sets`] builds the sets from the live worktrees of a repository and lists what a new

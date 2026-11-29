@@ -233,8 +233,8 @@ fn check_located(root: &Path, project: &Path) -> Result<Located, String> {
 /// update` is about to write: the record takes that pin's digest for the tree, and the
 /// guard's copy may take that pin. `None` reads the pin the tree holds. A tree on the
 /// zipapp layout is planned so only with a `pin`, as `relkit update` moves it: as on the
-/// pin layout, its zipapp no longer in the record. The hooks stay inside `project`, as
-/// [`check_hooks`] says.
+/// pin layout, with its zipapp kept in `[legacy]` for the branches from before the move
+/// ([`keep_moved_zipapps`]). The hooks stay inside `project`, as [`check_hooks`] says.
 pub fn plan_with_pin(
     root: &Path,
     cancel: &Cancel,
@@ -276,9 +276,9 @@ pub fn plan_with_pin(
 
     let built = record::build(root, cancel)?;
     let mut sets = built.sets;
-    if layout == Layout::Zipapp {
-        sets.forget(Section::Legacy, pin::ZIPAPP_PATH, root);
-    }
+    let previous =
+        read_optional(&guard.join(native::RECORD))?.and_then(|bytes| record::parse(&bytes).ok());
+    keep_moved_zipapps(&mut sets, root, &located, layout, previous.as_ref())?;
     let mut files = Vec::new();
     // The tree's wrappers become this relkit's, so the record takes their new digests.
     for wrapper in wrappers::ALL {
@@ -315,8 +315,6 @@ pub fn plan_with_pin(
     let inputs = current_inputs(root, &config, pin)?;
 
     let installed_record = native::reviewed(&guard).ok();
-    let previous =
-        read_optional(&guard.join(native::RECORD))?.and_then(|bytes| record::parse(&bytes).ok());
     let chosen = choose_pin(root, &guard, installed_record.is_some(), &sets, pin)?;
     let record = sets.record(
         &hex_digest(wrappers::SH.as_bytes()),
@@ -426,6 +424,42 @@ pub fn plan_with_pin(
         json,
         sha256,
     })
+}
+
+/// Keep in `[legacy]` the zipapp of every tree moved to the native build, so a branch from
+/// before the move stays pushable without Python: the zipapp of `root` when this plan is
+/// its move, and the zipapp each tree the move's record lists had, as far as the guard the
+/// move replaced accepted it. A zipapp guard accepted the tree it is replaced in, which the
+/// move checks first; a native guard accepted what its record `previous` holds in
+/// `[legacy]`. A zipapp no guard accepted leaves the set, as one no live worktree carries.
+fn keep_moved_zipapps(
+    sets: &mut record::Sets,
+    root: &Path,
+    located: &Located,
+    layout: Layout,
+    previous: Option<&Record>,
+) -> Result<(), String> {
+    let guard = located.hooks.join(native::DIRECTORY);
+    let native_replaced = guard.join(native::RECORD).is_file();
+    let accepted = |digest: &str| {
+        !native_replaced
+            || previous
+                .and_then(|record| record.set(Section::Legacy, pin::ZIPAPP_PATH))
+                .is_some_and(|set| set.iter().any(|known| known == digest))
+    };
+    let common = located.hooks.parent().unwrap_or(&located.hooks);
+    let mut moved = crate::update::moved_zipapps(common)?;
+    if layout == Layout::Zipapp {
+        let own = read_optional(&repository_path(root, pin::ZIPAPP_PATH))?;
+        sets.forget(Section::Legacy, pin::ZIPAPP_PATH, root);
+        moved.extend(own.map(|bytes| (hex_digest(&bytes), root.to_path_buf())));
+    }
+    for (digest, worktree) in moved {
+        if accepted(&digest) {
+            sets.add(Section::Legacy, pin::ZIPAPP_PATH, &digest, &worktree);
+        }
+    }
+    Ok(())
 }
 
 impl Plan {

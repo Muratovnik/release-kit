@@ -106,14 +106,12 @@ json = """
 staged = []
 files_absent = ["${scratch}/release/.github/relkit.pyz"]
 
-[steps.expect.files_text_absent]
-".git/hooks/relkit-guard/guard.toml" = ["[legacy]"]
-
 [steps.expect.files]
 ".github/relkit.pin" = { contains = ["version ${relkit_version}\n"] }
 ".git/hooks/relkit-guard/guard.toml" = { contains = [
   "${sha256:.github/relkit.pin}",
   "${sha256:../release/.github/relkit.pin}",
+  "\n[legacy]\n\".github/relkit.pyz\" = [\"",
 ] }
 ".git/relkit-pyz-layout/hooks/pre-push" = { contains = ["# managed by release-kit: owner publication guard v1"] }
 ".git/relkit-pyz-layout/record.json" = { json = """

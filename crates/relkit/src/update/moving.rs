@@ -236,6 +236,41 @@ pub fn finished(record: &Value, worktree: &str, outside: Option<(&[String], &[St
     record
 }
 
+/// The SHA-256 digest of the zipapp each tree the record in `common` lists had before
+/// its move, with that tree, in the record's order: what a branch from before the move
+/// still carries. No record lists none; a record that cannot be read refuses.
+pub fn moved_zipapps(common: &Path) -> Result<Vec<(String, PathBuf)>, String> {
+    let path = common.join(DIRECTORY).join(RECORD);
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(format!("{} cannot be read: {error}", path.display())),
+    };
+    let record: Value = serde_json::from_slice(&bytes).map_err(|_| {
+        format!(
+            "{} is not a JSON record; inspect it before the guard is written",
+            path.display()
+        )
+    })?;
+    let mut found = Vec::new();
+    for tree in record["trees"].as_array().into_iter().flatten() {
+        let Some(worktree) = tree["worktree"].as_str() else {
+            continue;
+        };
+        for file in tree["files"].as_array().into_iter().flatten() {
+            if file["path"] == pin::ZIPAPP_PATH
+                && file["present"] == true
+                && let Some(digest) = file["sha256"]
+                    .as_str()
+                    .filter(|digest| guard::record::is_digest(digest))
+            {
+                found.push((digest.to_owned(), PathBuf::from(worktree)));
+            }
+        }
+    }
+    Ok(found)
+}
+
 /// The bytes of `record` as the file holds them: indented JSON and a newline.
 pub fn text(record: &Value) -> Vec<u8> {
     let mut bytes = serde_json::to_vec_pretty(record).expect("a JSON value serialises");
