@@ -23,10 +23,12 @@ use crate::pin;
 /// walk does not see. Any of them set, even empty, asks Git.
 pub const VARIABLES: [&str; 3] = ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"];
 
-/// What a repository's configuration may say to move its working tree, case aside:
-/// `core.worktree` itself, `extensions.worktreeConfig`, which brings in
-/// `config.worktree`, and an `include` or `includeIf`, which may bring in either.
-const WORDS: [&[u8]; 2] = [b"worktree", b"include"];
+/// The key that moves a repository's working tree, `core.worktree`, as a configuration
+/// file sets it: the name, case aside, then `=` after any whitespace.
+const WORKTREE: &[u8] = b"worktree";
+/// What may bring in a configuration the walk does not read, case aside: an `include`
+/// or `includeIf` anywhere in the text.
+const INCLUDE: &[u8] = b"include";
 
 /// Whether a pin may decide an invocation that names `start` as its repository, so that
 /// Git has to be asked for the top. `variable` reads the environment.
@@ -178,10 +180,28 @@ fn mentions(path: &Path, names: fn(&[u8]) -> bool) -> Option<bool> {
     }
 }
 
-/// Whether a configuration's `text` holds one of [`WORDS`], case aside.
+/// Whether a configuration's `text` may name a working tree elsewhere: it sets
+/// [`WORKTREE`] or holds [`INCLUDE`].
+///
+/// `extensions.worktreeConfig` is not matched, so that a repository setting it is still
+/// decided without Git: it moves nothing itself, and the `config.worktree` it brings in
+/// is read on its own. Text that only looks like the key, such as a value holding
+/// `worktree=`, matches too and costs one Git call.
 pub fn names_another_tree(text: &[u8]) -> bool {
     let text = text.to_ascii_lowercase();
-    WORDS
-        .iter()
-        .any(|word| text.windows(word.len()).any(|window| window == *word))
+    ends(&text, INCLUDE).next().is_some()
+        || ends(&text, WORKTREE).any(|end| {
+            text[end..]
+                .iter()
+                .find(|byte| !byte.is_ascii_whitespace())
+                .is_some_and(|byte| *byte == b'=')
+        })
+}
+
+/// Where each occurrence of `word` in `text` ends.
+fn ends<'a>(text: &'a [u8], word: &'a [u8]) -> impl Iterator<Item = usize> + 'a {
+    text.windows(word.len())
+        .enumerate()
+        .filter(move |(_, window)| *window == word)
+        .map(move |(start, _)| start + word.len())
 }

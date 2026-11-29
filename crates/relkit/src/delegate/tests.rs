@@ -476,6 +476,16 @@ fn an_include_asks_git(walk: Walker) {
     }
 }
 
+fn a_worktree_config_extension_starts_no_git(walk: Walker) {
+    let (_directory, base) = walk_base();
+    git(&base, &["init", "--quiet"]);
+    git(&base, &["config", "core.repositoryformatversion", "1"]);
+    git(&base, &["config", "extensions.worktreeConfig", "true"]);
+    let (decision, lookups) = decided_with(walk, &base, &[]);
+    assert_eq!(decision, Ok(Decision::Itself(Itself::Unpinned)));
+    assert_eq!(lookups, Vec::<PathBuf>::new());
+}
+
 fn a_repository_git_passes_keeps_the_pin_the_next_one_names(walk: Walker) {
     let (_directory, base) = walk_base();
     let (a, b) = worktree_elsewhere(&base);
@@ -521,6 +531,11 @@ fn git_is_asked_when_a_configuration_includes_another() {
 }
 
 #[test]
+fn a_worktree_config_extension_is_decided_without_git() {
+    a_worktree_config_extension_starts_no_git(walk::may_be_pinned);
+}
+
+#[test]
 fn a_dot_git_git_does_not_take_keeps_the_pin_the_repository_above_names() {
     a_repository_git_passes_keeps_the_pin_the_next_one_names(walk::may_be_pinned);
 }
@@ -559,7 +574,16 @@ fn each_walk_case_fails_for_the_defect_it_names() {
             || nearest_repository(start)
                 .is_some_and(|level| walk::level_may_be_pinned(&level, walk::names_another_tree))
     };
-    let cases: [Case; 6] = [
+    // `worktree` anywhere, as in `worktreeConfig`, rather than as a key.
+    let substring: Walker = |start, variable| {
+        walk::walk(start, variable, |text| {
+            let text = text.to_ascii_lowercase();
+            [&b"worktree"[..], b"include"]
+                .iter()
+                .any(|word| text.windows(word.len()).any(|window| window == *word))
+        })
+    };
+    let cases: [Case; 7] = [
         ("no pin", a_tree_without_a_pin_starts_no_git, before),
         (
             "linked",
@@ -574,6 +598,11 @@ fn each_walk_case_fails_for_the_defect_it_names() {
         ),
         ("include", an_include_asks_git, worktree_only),
         (
+            "worktreeConfig",
+            a_worktree_config_extension_starts_no_git,
+            substring,
+        ),
+        (
             "passed .git",
             a_repository_git_passes_keeps_the_pin_the_next_one_names,
             nearest_only,
@@ -586,17 +615,23 @@ fn each_walk_case_fails_for_the_defect_it_names() {
 }
 
 #[test]
-fn a_configuration_names_another_tree_by_either_word_in_any_case() {
+fn a_configuration_names_another_tree_by_the_worktree_key_or_an_include() {
     for text in [
         "[core]\n\tworktree = ../b\n",
-        "[core]\n\tWorkTree = ../b\n",
-        "[extensions]\n\tworktreeConfig = true\n",
+        "[core]\n\tWorkTree=../b\n",
+        "[core]\n\tworktree \t= ../b\n",
+        "[core] worktree = ../b\n",
         "[include]\n\tpath = x\n",
         "[includeIf \"gitdir:x/\"]\n\tpath = y\n",
     ] {
         assert!(walk::names_another_tree(text.as_bytes()), "{text:?}");
     }
-    for text in ["", "[core]\n\tbare = false\n\tlogallrefupdates = true\n"] {
+    for text in [
+        "",
+        "[core]\n\tbare = false\n\tlogallrefupdates = true\n",
+        "[extensions]\n\tworktreeConfig = true\n",
+        "[extensions]\n\tWorktreeConfig=true\n",
+    ] {
         assert!(!walk::names_another_tree(text.as_bytes()), "{text:?}");
     }
 }
