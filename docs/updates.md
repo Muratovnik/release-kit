@@ -156,10 +156,12 @@ The native relkit moves a tree on this layout to the native build instead, once:
 `relkit update` in it writes and stages `.github/relkit.pin` and its wrappers, removes
 `.github/relkit.pyz` with `git rm` and writes the native guard. It refuses while the
 zipapp guard does not accept the tree; review the change and re-pin it with
-`python .github/relkit.pyz update --refresh-guard` first. The move lists, and leaves as
-they are, the receipt and backups of earlier zipapp updates with their total size, the
-tracked files that still mention `relkit.pyz` and the hooks release-kit did not write
-that call the zipapp. `--rollback` does not undo a move; see
+`python .github/relkit.pyz update --refresh-guard` first. It also refuses while a hook
+release-kit does not manage calls the zipapp, such as a pre-commit hook of the project's
+own that runs `python "$root/.github/relkit.pyz" audit`, and names each one: make it run
+`.github/relkit` instead, or remove it. The move lists, and leaves as they are, the
+receipt and backups of earlier zipapp updates with their total size and the tracked files
+that still mention `relkit.pyz`. `--rollback` does not undo a move; see
 [Restoring a tree moved to the native build](#restoring-a-tree-moved-to-the-native-build).
 
 Restore the most recent transaction, including guard-only refresh, with:
@@ -210,11 +212,15 @@ lists, then the hooks:
 3. Check the result. Each restored file's SHA-256 equals the one the record holds, and
    `python .github/relkit.pyz protect check` passes. Commit the restored tree: the commit
    and the next push run through the restored zipapp hooks, which need Python.
-4. Remove `relkit-pyz-layout/` from the Git common directory. `relkit update` can then
-   move the tree again.
+4. Rename `relkit-pyz-layout/` in the Git common directory to
+   `relkit-pyz-layout.restored-<UTC time>`, such as
+   `relkit-pyz-layout.restored-20261129T120000Z`. Until then `relkit update` refuses: the
+   record says `moved`, but the hooks are no longer the native guard's. Once it is
+   renamed, `relkit update` can move the tree again, and the renamed record keeps what it
+   held; remove it when no one needs it.
 
-Keep the record until the check in step 3 passes: it is the only copy of the earlier
-hooks.
+Rename the record only after the check in step 3 passes: it is the only copy of the
+earlier hooks.
 
 ## Backup retention
 
