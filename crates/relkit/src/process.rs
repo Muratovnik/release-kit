@@ -433,7 +433,7 @@ mod platform {
         }
     }
 
-    fn job_of(child: &dyn ChildWrapper) -> Option<JobObjectHandle> {
+    pub fn job_of(child: &dyn ChildWrapper) -> Option<JobObjectHandle> {
         let mut current = child;
         loop {
             if let Some(job) = (current as &dyn Any).downcast_ref::<JobObjectChild>() {
@@ -614,6 +614,8 @@ mod tests {
 
     const ROLE: &str = "RELKIT_PROCESS_TEST_ROLE";
     const HELPER: &str = "process::tests::helper_role";
+    /// What a helper prints once it runs, on a line the test harness has begun.
+    const ANNOUNCED: &str = "helper-is-running";
     /// How soon an ended tree must be gone. A process that survives keeps running for the
     /// 60 seconds its helper sleeps, so half of that still tells the two apart. The extra
     /// margin covers a machine busy with other test runs, where 10 seconds was once
@@ -660,6 +662,12 @@ mod tests {
                 // The grandchild inherits the output pipes: only ending the whole tree
                 // closes them before it would exit by itself.
                 let _grandchild = helper("sleep").spawn().expect("grandchild");
+                thread::sleep(Duration::from_secs(60));
+                std::process::exit(0);
+            }
+            "announce-with-grandchild" => {
+                let _grandchild = helper("sleep").spawn().expect("grandchild");
+                println!("{ANNOUNCED}");
                 thread::sleep(Duration::from_secs(60));
                 std::process::exit(0);
             }
@@ -762,6 +770,69 @@ mod tests {
             "{:?}",
             started.elapsed()
         );
+    }
+
+    /// Start `role` contained, with its standard output piped back, and a channel that
+    /// gets `true` when the helper announces itself and `false` when its output closes.
+    #[cfg(windows)]
+    fn started(role: &str) -> (Box<dyn ChildWrapper>, mpsc::Receiver<bool>) {
+        use std::io::BufRead;
+        let mut command = helper(role);
+        command.stdout(Stdio::piped()).stderr(Stdio::null());
+        let mut child = start(command).expect("started");
+        let stdout = child.stdout().take().expect("stdout");
+        let (sender, receiver) = mpsc::channel();
+        thread::spawn(move || {
+            for line in io::BufReader::new(stdout).lines() {
+                if line.is_ok_and(|line| line.contains(ANNOUNCED)) {
+                    let _ = sender.send(true);
+                }
+            }
+            let _ = sender.send(false);
+        });
+        (child, receiver)
+    }
+
+    /// The child is in its job and runs: a child left suspended never announces itself,
+    /// and ending the job ends the grandchild that holds the output open.
+    #[cfg(windows)]
+    #[test]
+    fn a_started_child_runs_inside_its_job_with_what_it_starts() {
+        use std::os::windows::io::{AsHandle, AsRawHandle};
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::System::JobObjects::IsProcessInJob;
+        use windows::core::BOOL;
+        let (mut child, lines) = started("announce-with-grandchild");
+        let job = platform::job_of(child.as_ref()).expect("job");
+        let mut member = BOOL(0);
+        // SAFETY: both handles are open while `child` and `job` are; `member` is writable.
+        unsafe {
+            IsProcessInJob(
+                HANDLE(leader(&mut child).as_raw_handle()),
+                Some(HANDLE(job.as_handle().as_raw_handle())),
+                &mut member,
+            )
+        }
+        .expect("job membership");
+        assert!(member.as_bool(), "the child is outside its job");
+        assert_eq!(
+            lines.recv_timeout(TREE_ENDED_WITHIN),
+            Ok(true),
+            "the child never ran"
+        );
+        platform::stop(&mut child, true).expect("stopped");
+        assert_eq!(lines.recv_timeout(TREE_ENDED_WITHIN), Ok(false));
+    }
+
+    /// A child dropped without being stopped, as on a panic inside a run, takes its whole
+    /// tree with it: the grandchild holding the output open is gone too.
+    #[cfg(windows)]
+    #[test]
+    fn dropping_a_started_child_ends_its_whole_tree() {
+        let (child, lines) = started("announce-with-grandchild");
+        assert_eq!(lines.recv_timeout(TREE_ENDED_WITHIN), Ok(true));
+        drop(child);
+        assert_eq!(lines.recv_timeout(TREE_ENDED_WITHIN), Ok(false));
     }
 
     #[cfg(unix)]
