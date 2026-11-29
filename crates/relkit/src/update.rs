@@ -664,7 +664,11 @@ fn update(
             pending.path().display()
         ));
     }
-    say("review the staged change with `git diff --cached`, then commit it");
+    if files.is_empty() {
+        say("no file of the tree changed, so there is nothing to commit");
+    } else {
+        say("review the staged change with `git diff --cached`, then commit it");
+    }
     Ok(0)
 }
 

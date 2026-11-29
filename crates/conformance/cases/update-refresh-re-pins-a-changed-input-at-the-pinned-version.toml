@@ -4,8 +4,9 @@ The tree first pins the relkit under test by an update of the version, so the pi
 build is that relkit and is in the cache. Then relkit.toml changes: the refresh re-pins
 relkit.toml in the guard and says "re-pinned" for it alone, runs the pinned build as the
 candidate, asks the mirror for nothing, and leaves the pin, the wrappers and the index
-as they were. A real push through the refreshed guard then passes. The Rust
-implementation runs the commands itself (RELKIT_DELEGATE=0)."""
+as they were, saying there is nothing to commit. A real push through the refreshed
+guard then passes. The Rust implementation runs the commands itself
+(RELKIT_DELEGATE=0)."""
 
 [fixture]
 remote = true
@@ -104,10 +105,12 @@ stderr = [
   "relkit update:   re-pinned in the guard: relkit.toml: ",
   "relkit update: relkit ${relkit_version} stays pinned; its candidate passed --version and the audit",
   "relkit update: rewrote the guard: both hooks run ${root}/.git/hooks/relkit-guard/relkit with relkit ${relkit_version}",
+  "relkit update: no file of the tree changed, so there is nothing to commit",
 ]
 stderr_absent = [
   "re-pinned in the guard: .github/relkit",
   "relkit wrapper:",
+  "git diff --cached",
 ]
 json = """
 {
