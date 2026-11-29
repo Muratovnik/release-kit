@@ -1,0 +1,110 @@
+description = """
+release plan reads the version from a Cargo package manifest in a subdirectory, the
+pattern ^version = "(X.Y.Z)"$ matched line by line: with a final newline and with CRLF
+line endings, each the one match the plan needs. A dependency's inline version is not
+at the start of its line and is not read. A pre-release such as 1.0.0-pilot does not
+match, so the plan of v1.0.0 refuses until the package declares 1.0.0 itself."""
+
+[fixture]
+# The identity the steps commit with.
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"crates/example/Cargo.toml" = """
+[package]
+name = "example"
+description = "An example tool"
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository = "https://example.invalid/example"
+
+[package.metadata.dist]
+dist = true
+
+[dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+"""
+"CHANGELOG.md" = """
+## [1.0.0] (2026-09-02)
+
+### Highlights
+
+- First useful release.
+"""
+"relkit.toml" = '''
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[release]
+version_file = "crates/example/Cargo.toml"
+version_pattern = '^version = "([0-9]+\.[0-9]+\.[0-9]+)"$'
+assets = []
+checks = [["relkit-case-command", "expect-file", "crates/example/Cargo.toml"]]
+smoke = [["relkit-case-command", "expect-file", "crates/example/Cargo.toml"]]
+smoke_platforms = ["linux", "darwin", "win32"]
+'''
+
+[[steps]]
+args = ["release", "plan", "v1.0.0", "--json"]
+[steps.expect]
+exit = 0
+json = """{"data": {"plan": {"version": "1.0.0", "sha": "${rev:HEAD}"}}}"""
+files_absent = [".git/relkit"]
+
+[[steps]]
+program = "relkit-case-command"
+args = ["write", "crates/example/Cargo.toml", "[package]\r\nname = \"example\"\r\ndescription = \"An example tool\"\r\nversion = \"1.0.0\"\r\nedition.workspace = true\r\nrust-version.workspace = true\r\nlicense.workspace = true\r\nrepository = \"https://example.invalid/example\"\r\n\r\n[package.metadata.dist]\r\ndist = true\r\n\r\n[dependencies]\r\nclap = { version = \"4.6.10\", features = [\"derive\"] }\r\n"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["commit", "-q", "-a", "-m", "chore: end the manifest's lines with CRLF"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["release", "plan", "v1.0.0", "--json"]
+[steps.expect]
+exit = 0
+json = """{"data": {"plan": {"version": "1.0.0", "sha": "${rev:HEAD}"}}}"""
+
+[[steps]]
+program = "relkit-case-command"
+args = ["write", "crates/example/Cargo.toml", """
+[package]
+name = "example"
+description = "An example tool"
+version = "1.0.0-pilot"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository = "https://example.invalid/example"
+
+[package.metadata.dist]
+dist = true
+
+[dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+"""]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["commit", "-q", "-a", "-m", "chore: declare the pre-release"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["release", "plan", "v1.0.0"]
+[steps.expect]
+exit = 2
+stderr = ["version_file must contain exactly one matching requested version"]
+files_absent = [".git/relkit"]
