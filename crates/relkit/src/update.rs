@@ -845,9 +845,7 @@ fn locate<'a>(root: &'a Path, cancel: &'a Cancel) -> Result<Tree<'a>, Stop> {
 /// implementation, a move that has not finished, a tracked tree with changes.
 fn preconditions(tree: &Tree) -> Result<(), Stop> {
     let receipt = tree.common.join(PYTHON_RECEIPT);
-    if let Some(state) = recorded_state(&receipt)?
-        && state == "pending"
-    {
+    if recorded(&receipt)?.is_some_and(|receipt| state(&receipt) == "pending") {
         return Err(refused(format!(
             "an update by the Python implementation did not finish: {} is pending; recover \
              it with the release-kit that started it (`python {} update --rollback`) before \
@@ -857,8 +855,10 @@ fn preconditions(tree: &Tree) -> Result<(), Stop> {
         )));
     }
     let record = path_in(&tree.common, MOVE_RECORD);
-    if let Some(state) = recorded_state(&record)?
-        && state == "pending"
+    let moved = recorded(&record)?;
+    if moved
+        .as_ref()
+        .is_some_and(|moved| state(moved) == "pending")
     {
         return Err(refused(format!(
             "a move to the native build did not finish: {} is pending; restore the tree and \
@@ -867,15 +867,20 @@ fn preconditions(tree: &Tree) -> Result<(), Stop> {
             record.display()
         )));
     }
-    // A moved record beside hooks that are not the native guard's is what a restore
-    // leaves before its last step: the record no longer describes the repository.
-    if let Some(state) = recorded_state(&record)?
-        && state == "moved"
-    {
+    // A moved record whose pre-push hook, which the move wrote, is not the native guard's
+    // is what a restore leaves before its last step: the record no longer describes the
+    // repository. A move in a repository without a guard wrote no hook.
+    if let Some(moved) = moved.as_ref().filter(|moved| state(moved) == "moved") {
         let pre_push = tree.common.join("hooks").join("pre-push");
         let native =
             std::fs::read(&pre_push).is_ok_and(|bytes| bytes == guard::native::PRE_PUSH.as_bytes());
-        if !native {
+        let wrote = moved["written"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .any(|written| guard::same_path(Path::new(written), &pre_push));
+        if !native && wrote {
             let directory = record.parent().unwrap_or(&tree.common);
             return Err(refused(format!(
                 "{} says a tree was moved to the native build, but {} is not the native \
@@ -912,8 +917,8 @@ fn preconditions(tree: &Tree) -> Result<(), Stop> {
     Ok(())
 }
 
-/// The `state` a JSON record at `path` holds, `None` when there is no record.
-fn recorded_state(path: &Path) -> Result<Option<String>, Stop> {
+/// The JSON record at `path`, `None` when there is none.
+fn recorded(path: &Path) -> Result<Option<Value>, Stop> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
@@ -926,13 +931,15 @@ fn recorded_state(path: &Path) -> Result<Option<String>, Stop> {
             path.display()
         ))
     })?;
-    Ok(Some(
-        value
-            .get("state")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned(),
-    ))
+    Ok(Some(value))
+}
+
+/// The `state` of a record [`recorded`] read, empty when it has none.
+fn state(record: &Value) -> &str {
+    record
+        .get("state")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
 }
 
 /// The paths `git status --porcelain=v1 -z` lists.

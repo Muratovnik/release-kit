@@ -61,6 +61,7 @@
 "update-move-restore-puts-the-zipapp-tree-and-its-hooks-back-from-the-record" = "DIFFERENCES.md#dx-update-2"
 "update-move-restore-under-an-outside-hooks-path-leaves-the-dispatcher-alone" = "DIFFERENCES.md#dx-update-2"
 "update-move-interrupted-leaves-a-pending-record-that-names-the-restore" = "DIFFERENCES.md#dx-update-2"
+"update-move-without-a-guard-lets-the-next-update-run" = "DIFFERENCES.md#dx-update-2"
 "update-move-refuses-a-tree-the-zipapp-guard-does-not-accept" = "DIFFERENCES.md#dx-update-3"
 "update-move-refuses-hooks-of-the-project-that-run-the-zipapp" = "DIFFERENCES.md#dx-update-2"
 "update-refresh-re-pins-a-changed-input-at-the-pinned-version" = "DIFFERENCES.md#dx-update-1"

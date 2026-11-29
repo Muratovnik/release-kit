@@ -496,15 +496,17 @@ tracked files that mention `relkit.pyz`. A hook release-kit does not manage that
 the zipapp refuses the move before anything is downloaded, naming each such hook. While
 the record is pending, `relkit update` refuses and names the restore order in
 `docs/updates.md`, which is a sequence of steps, not a command; while it says `moved`
-beside a pre-push hook that is not the native guard's, as a restore leaves it, it
-refuses and names the order's last step, which renames the record's directory
-`relkit-pyz-layout.restored-<UTC time>`.
+and lists the pre-push hook among what the move wrote, but that hook is not the native
+guard's, as a restore leaves it, it refuses and names the order's last step, which
+renames the record's directory `relkit-pyz-layout.restored-<UTC time>`. A move in a
+repository without a guard writes no hook, and a later `relkit update` runs.
 
 The cases `update-move-moves-a-zipapp-tree-to-the-pin-and-records-what-it-replaced`,
 `update-move-in-a-linked-worktree-adds-its-tree-to-the-record`,
 `update-move-restore-puts-the-zipapp-tree-and-its-hooks-back-from-the-record`,
 `update-move-restore-under-an-outside-hooks-path-leaves-the-dispatcher-alone`,
-`update-move-interrupted-leaves-a-pending-record-that-names-the-restore` and
+`update-move-interrupted-leaves-a-pending-record-that-names-the-restore`,
+`update-move-without-a-guard-lets-the-next-update-run` and
 `update-move-refuses-hooks-of-the-project-that-run-the-zipapp` hold it; the
 record's bytes in both states, the entry of a later move, the hook bytes it keeps and the
 lists are held by the Rust unit tests in `crates/relkit/src/update/moving/tests.rs`.

@@ -1,0 +1,60 @@
+description = """
+In a repository without a guard, the move writes no hook, so the record it leaves,
+`moved` and with nothing written outside the tree, says nothing about the hooks. A later
+`relkit update` is not refused as if a restore had left the record behind: its plan runs.
+The Rust implementation runs the commands itself (RELKIT_DELEGATE=0)."""
+
+[fixture]
+mirror = true
+zipapp = true
+without_python = true
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+# The receipt names no inputs, so the reference's update refuses it before it asks GitHub
+# for the release, which no case serves.
+[fixture.git_dir."relkit-update.json"]
+text = '{"schema": 1, "state": "installed"}'
+
+[[steps]]
+args = ["update", "--release", "v${relkit_version}", "--yes"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 0
+stdout = [
+  "relkit update: moved ${root} to the native build",
+  "relkit update: no guard is installed, so none was written",
+]
+files_absent = [".git/hooks/pre-push", ".git/hooks/relkit-guard"]
+
+[steps.expect.files]
+".git/relkit-pyz-layout/record.json" = { json = '{"state": "moved", "written": [], "removed": []}' }
+
+[[steps]]
+program = "git"
+args = ["commit", "--quiet", "--message", "build: move to the native relkit"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["update", "--release", "v${relkit_version}", "--dry-run"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 0
+stdout = ["relkit update: relkit ${relkit_version} is already pinned; no guard is installed"]
+stderr_absent = ["says a tree was moved"]

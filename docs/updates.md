@@ -219,8 +219,9 @@ lists, then the hooks:
    and the next push run through the restored zipapp hooks, which need Python.
 4. Rename `relkit-pyz-layout/` in the Git common directory to
    `relkit-pyz-layout.restored-<UTC time>`, such as
-   `relkit-pyz-layout.restored-20261129T120000Z`. Until then `relkit update` refuses: the
-   record says `moved`, but the hooks are no longer the native guard's. Once it is
+   `relkit-pyz-layout.restored-20261129T120000Z`. Until then `relkit update` refuses
+   when the move wrote the guard: the record says `moved`, but the hooks are no longer
+   the native guard's. Once it is
    renamed, `relkit update` can move the tree again, and the renamed record keeps what it
    held; remove it when no one needs it.
 

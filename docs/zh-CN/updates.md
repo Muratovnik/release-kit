@@ -175,7 +175,7 @@ SHA-256。对整个仓库，记录以绝对路径保存钩子目录 `hooks_path`
    `python .github/relkit.pyz protect check` 通过。提交恢复后的树：这次提交和下一次 push
    都会经过恢复后的 zipapp 钩子，它们需要 Python。
 4. 把 Git 公共目录中的 `relkit-pyz-layout/` 重命名为 `relkit-pyz-layout.restored-<UTC 时间>`，例如
-   `relkit-pyz-layout.restored-20261129T120000Z`。在此之前，`relkit update` 会拒绝执行：记录写着
+   `relkit-pyz-layout.restored-20261129T120000Z`。在此之前，如果迁移写入了防护，`relkit update` 会拒绝执行：记录写着
    `moved`，但钩子已不再是原生防护的钩子。重命名之后，`relkit update` 可以再次迁移这棵树，而重命名后的
    记录仍保留其中的内容；不再需要时删除它即可。
 
