@@ -789,6 +789,13 @@ fn move_drift(root: &Path, plan: &install::Plan, written: &[(String, String)]) -
     }
     match guard_problem(root) {
         None => Ok(()),
+        // Without its record the native guard accepts nothing, and the zipapp's refresh
+        // would write the zipapp guard over the native one of every worktree: the guard
+        // check names the command that rewrites it from a tree on the pin layout.
+        Some(problem) if guard::native_hook(root) => Err(refused(format!(
+            "the native guard does not accept this tree, so the move would re-pin what it has \
+             not reviewed: {problem}; then move this tree"
+        ))),
         Some(problem) => Err(refused(format!(
             "the zipapp guard does not accept this tree, so the move would re-pin what it has \
              not reviewed: {problem}; review it and re-pin it with `python {} update \
@@ -884,8 +891,7 @@ fn preconditions(tree: &Tree) -> Result<(), Stop> {
     // repository. A move in a repository without a guard wrote no hook.
     if let Some(moved) = moved.as_ref().filter(|moved| state(moved) == "moved") {
         let pre_push = tree.common.join("hooks").join("pre-push");
-        let native =
-            std::fs::read(&pre_push).is_ok_and(|bytes| bytes == guard::native::PRE_PUSH.as_bytes());
+        let native = guard::native::is_pre_push(&pre_push);
         let wrote = moved["written"]
             .as_array()
             .into_iter()

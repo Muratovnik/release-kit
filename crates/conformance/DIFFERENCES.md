@@ -302,12 +302,26 @@ refresh, update or installation keeps it from the move's record while the record
 replaces accepts it. A branch from before the move then pushes with no refresh. When an
 input of such a tree is outside its reviewed set, the drift names `relkit update
 --refresh-guard` in a worktree on the pin layout, which re-reads every live worktree and
-re-pins it, since in this tree that refresh and `relkit protect install` refuse. The
-reference, run from that tree, reports the guard as drifted and refuses the push
+re-pins it, since in this tree that refresh and `relkit protect install` refuse. A
+missing or damaged piece of that guard, the record, a copy or a hook, is named so too:
+`relkit protect install` in a worktree on the pin layout writes the guard again from
+every live worktree and, when the record was missing, keeps the moved trees' zipapps in
+`[legacy]` from the move's record. A commit hook beside the native pre-push hook that is
+not the native one is judged as the zipapp commit guard and named with the same command,
+which writes the native one over it. The reference, run from that tree, reports the guard
+as drifted and refuses the push
 (`audit-owner-native-guard-judges-a-zipapp-tree-by-its-legacy-digests`,
 `push-owner-native-guard-refuses-a-changed-zipapp-by-name`,
 `push-owner-native-guard-passes-a-branch-from-before-the-move`,
-`push-owner-native-guard-drift-in-a-branch-from-before-the-move-names-a-refresh-on-the-pin-layout`).
+`push-owner-native-guard-drift-in-a-branch-from-before-the-move-names-a-refresh-on-the-pin-layout`,
+`protect-check-in-a-branch-from-before-the-move-with-a-changed-guard-copy-names-the-installation-on-the-pin-layout`,
+`protect-check-in-a-branch-from-before-the-move-with-a-drifted-commit-hook-names-the-installation-on-the-pin-layout`,
+`protect-check-in-a-branch-from-before-the-move-with-a-zipapp-commit-guard-copy-too-old-names-the-installation-on-the-pin-layout`,
+`protect-check-in-a-branch-from-before-the-move-with-an-invalid-guard-record-names-the-installation-on-the-pin-layout`,
+`protect-check-in-a-branch-from-before-the-move-with-the-zipapp-commit-guard-without-its-copy-names-the-installation-on-the-pin-layout`,
+`protect-check-in-a-branch-from-before-the-move-without-the-commit-hook-names-the-installation-on-the-pin-layout`,
+`protect-check-in-a-branch-from-before-the-move-without-the-guard-copy-names-the-installation-on-the-pin-layout`,
+`protect-check-in-a-branch-from-before-the-move-without-the-guard-record-names-the-installation-on-the-pin-layout`).
 
 **Why.** A branch made before the move stays pushable without Python, and one
 implementation judges every branch by the same rules.
@@ -550,15 +564,17 @@ installed guard does not accept the tree: under the zipapp guard, when its
 `protect check` would fail, naming the change and the zipapp's
 `python .github/relkit.pyz update --refresh-guard`; under a native guard a moved tree
 already installed, when a guarded input other than the files the move writes has changed,
-naming `relkit update --refresh-guard` from a tree on the pin layout
-(`update-move-refuses-a-tree-the-zipapp-guard-does-not-accept`).
+naming `relkit update --refresh-guard` from a tree on the pin layout; under the native
+guard without its record, naming what the guard check says, with `relkit protect
+install` in a worktree on the pin layout, in place of the zipapp's refresh, which would
+write the zipapp guard over the native one of every worktree
+(`update-move-refuses-a-tree-the-zipapp-guard-does-not-accept`,
+`update-move-of-a-branch-from-before-the-move-without-the-guard-record-names-the-installation-on-the-pin-layout`).
 
 **Why.** The move writes the native guard from the tree as it is, so without this check
 it would re-pin an input nobody reviewed, which an update of the version refuses too.
 
 Made under the maintainer's direction of 2026-11-26 to improve the tool for its purpose.
-
-Approved by the maintainer on 2026-11-29.
 
 ## <a id="dx-actions-1"></a>dx-actions-1. A draft the tag's workflow leaves
 

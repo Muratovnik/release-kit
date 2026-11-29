@@ -590,3 +590,150 @@ fn a_commit_that_deletes_the_file_of_the_layout_is_told_to_restore_it() {
         vec![(pin::ZIPAPP_PATH.to_owned(), restore(pin::ZIPAPP_PATH))]
     );
 }
+
+#[test]
+fn a_damaged_guard_of_a_tree_on_the_zipapp_layout_names_the_installation_on_the_pin_layout() {
+    let install = "run `relkit protect install` in a worktree on the pin layout";
+    let repository = Repository::on_the_zipapp_layout();
+    let (hooks, guard) = (repository.hooks(), repository.guard());
+    let record = guard.join(RECORD);
+    let text = std::fs::read(&record).expect("record");
+
+    std::fs::remove_file(&record).expect("remove the record");
+    let checked = repository.check();
+    assert_eq!(
+        checked.failure.as_deref(),
+        Some(
+            format!(
+                "owner pre-push guard has no record at {}; {install}",
+                record.display()
+            )
+            .as_str()
+        )
+    );
+    assert_eq!(
+        checked.commit_warning.as_deref(),
+        Some(
+            format!(
+                "owner commit guard has no record at {}; {install}",
+                record.display()
+            )
+            .as_str()
+        )
+    );
+
+    std::fs::write(&record, "format = 1\n[accepted\n").expect("invalid record");
+    let problem = repository.problem().expect("invalid record");
+    assert!(
+        problem.starts_with(&format!(
+            "owner pre-push guard record {} is invalid: ",
+            record.display()
+        )),
+        "{problem}"
+    );
+    assert!(problem.ends_with(&format!("; {install}")), "{problem}");
+    std::fs::write(&record, &text).expect("record");
+
+    let copy = guard.join(WRAPPER);
+    let wrapper = std::fs::read(&copy).expect("copy");
+    std::fs::remove_file(&copy).expect("remove the copy");
+    assert_eq!(
+        repository.problem(),
+        Some(format!(
+            "owner pre-push guard runs {}, which is missing; {install}",
+            copy.display()
+        ))
+    );
+    std::fs::write(&copy, b"#!/bin/sh\nexit 0\n").expect("changed copy");
+    let problem = repository.problem().expect("changed copy");
+    assert!(
+        problem.starts_with("owner pre-push guard copy has drifted: "),
+        "{problem}"
+    );
+    assert!(
+        problem.ends_with(&format!("; review it, then {install}")),
+        "{problem}"
+    );
+    std::fs::write(&copy, wrapper).expect("copy");
+
+    // Beside the native pre-push hook the commit hook that is not the native one is
+    // judged as the zipapp commit guard, and the native installation rewrites it.
+    let commit = hooks.join("commit-msg");
+    std::fs::remove_file(&commit).expect("remove the commit hook");
+    assert_eq!(
+        repository.check().commit_warning,
+        Some(format!(
+            "owner commit guard is not installed at {}; {install}",
+            commit.display()
+        ))
+    );
+    repository.hook("commit-msg", &COMMIT_MSG.replace("--owner", "--owner "));
+    assert_eq!(
+        repository.check().commit_warning,
+        Some(format!(
+            "owner commit guard has drifted: {}; {install}",
+            commit.display()
+        ))
+    );
+    repository.hook("commit-msg", ZIPAPP_COMMIT_MSG);
+    assert_eq!(
+        repository.check().commit_warning,
+        Some(format!(
+            "owner commit guard runs {}, which is missing; {install}",
+            hooks.join(super::super::COMMIT_COPY).display()
+        ))
+    );
+    repository.hook("commit-msg", COMMIT_MSG);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for (name, which) in [("pre-push", "pre-push"), ("commit-msg", "commit")] {
+            let path = hooks.join(name);
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("mode");
+            let checked = repository.check();
+            let said = if name == "pre-push" {
+                checked.failure
+            } else {
+                checked.commit_warning
+            };
+            assert_eq!(
+                said,
+                Some(format!(
+                    "owner {which} guard is not executable: {}; {install}",
+                    path.display()
+                ))
+            );
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        }
+    }
+
+    // Outside that setting the texts name the installation in the tree itself: on the
+    // pin layout, and under the zipapp guard.
+    let on_the_pin = Repository::new();
+    let record = on_the_pin.guard().join(RECORD);
+    std::fs::remove_file(&record).expect("remove the record");
+    assert_eq!(
+        on_the_pin.problem(),
+        Some(format!(
+            "owner pre-push guard has no record at {}; run `relkit protect install`",
+            record.display()
+        ))
+    );
+    let pins = [
+        ("relkit.toml", repository.digest("relkit.toml")),
+        (pin::ZIPAPP_PATH, hex_digest(ZIPAPP)),
+        (".betterleaks.toml", String::new()),
+    ]
+    .map(|(path, digest)| (path.to_owned(), digest))
+    .to_vec();
+    repository.hook("pre-push", &hook_content(&pins));
+    std::fs::remove_file(&commit).expect("remove the commit hook");
+    assert_eq!(
+        repository.check().commit_warning,
+        Some(format!(
+            "owner commit guard is not installed at {}; run `relkit protect install`",
+            commit.display()
+        ))
+    );
+}

@@ -339,7 +339,7 @@ pub fn plan_with_pin(
     }
     let inputs = current_inputs(root, &config, pin)?;
 
-    let installed_record = native::reviewed(&guard).ok();
+    let installed_record = native::reviewed(&guard, layout).ok();
     let chosen = choose_pin(root, &guard, installed_record.is_some(), &sets, pin)?;
     let record = sets.record(
         &hex_digest(wrappers::SH.as_bytes()),

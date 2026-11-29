@@ -1,0 +1,125 @@
+description = """
+After the main worktree moved to the native build, the hooks are the native guard, and a
+linked worktree at the commit before the move is still on the zipapp layout, where
+`relkit protect install` refuses (`protect-install-in-a-branch-from-before-the-move-names-the-native-commands`).
+Without the copy of the wrapper both hooks run, `protect check` there fails naming
+`relkit protect install` in a worktree on the pin layout, which writes the copy again; both
+trees then pass `protect check`.
+The Rust implementation runs the commands itself
+(RELKIT_DELEGATE=0)."""
+
+[fixture]
+mirror = true
+zipapp = true
+without_python = true
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+# A linked worktree's audit keeps its service files in the ignored local cache.
+".gitignore" = ".cache/\n"
+
+[fixture.git_dir."hooks/pre-push"]
+guard = "pre-push"
+executable = true
+
+[fixture.git_dir."hooks/commit-msg"]
+guard = "commit-msg"
+executable = true
+
+[fixture.git_dir."hooks/relkit-commit-guard.pyz"]
+copy = ".github/relkit.pyz"
+
+# The receipt names no inputs, so the reference's update refuses it before it asks GitHub
+# for the release, which no case serves.
+[fixture.git_dir."relkit-update.json"]
+text = '{"schema": 1, "state": "installed"}'
+
+[[steps]]
+args = ["update", "--release", "v${relkit_version}", "--yes"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 0
+stdout = ["relkit update: moved ${root} to the native build"]
+
+[[steps]]
+program = "git"
+args = ["commit", "--quiet", "--message", "build: move to the native relkit"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["worktree", "add", "--quiet", "-b", "release", "${scratch}/release", "HEAD~1"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "relkit-case-command"
+args = ["remove", "${root}/.git/hooks/relkit-guard/relkit"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["protect", "check", "--root", "${scratch}/release", "--json"]
+[steps.env]
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 1
+stderr = [
+  "relkit protect: owner pre-push guard runs ${root}/.git/hooks/relkit-guard/relkit, which is missing; run `relkit protect install` in a worktree on the pin layout",
+]
+stderr_absent = ["python .github/relkit.pyz", "; run `relkit protect install`\n"]
+json = """
+{
+  "command": ["protect", "check"],
+  "status": "failed",
+  "data": {"guard": "invalid"},
+  "errors": [{"code": "check_failed"}]
+}
+"""
+
+# The named command, in the moved worktree.
+[[steps]]
+args = ["protect", "install", "--json"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["protect", "check", "--root", "${scratch}/release", "--json"]
+[steps.env]
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 0
+json = """
+{"status": "ok", "data": {"guard": "valid", "commit_guard": "valid"}, "errors": [], "warnings": []}
+"""
+
+[[steps]]
+args = ["protect", "check", "--json"]
+[steps.env]
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 0
+json = """
+{"status": "ok", "data": {"guard": "valid", "commit_guard": "valid"}, "errors": [], "warnings": []}
+"""

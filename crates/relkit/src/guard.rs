@@ -130,8 +130,16 @@ pub fn verify(root: &Path, config: Result<&Config, &str>) -> Verdict {
     let native_hook = |read: &std::io::Result<Vec<u8>>, body: &str| {
         layout == Layout::Pin || read.as_ref().is_ok_and(|bytes| bytes == body.as_bytes())
     };
+    let native_pre_push = native_hook(&pre_push, native::PRE_PUSH);
+    // Under the native pre-push hook, the native guard's installation rewrites the
+    // commit hook, whichever guard judges that hook.
+    let install = if native_pre_push {
+        native::reinstall(layout)
+    } else {
+        "`relkit protect install`"
+    };
     Verdict {
-        pre_push: if native_hook(&pre_push, native::PRE_PUSH) {
+        pre_push: if native_pre_push {
             native::pre_push_problem(root, config, &located, layout, &pre_push)
         } else {
             zipapp_problem(root, config, &located, pre_push.ok())
@@ -139,7 +147,7 @@ pub fn verify(root: &Path, config: Result<&Config, &str>) -> Verdict {
         commit: if native_hook(&commit_msg, native::COMMIT_MSG) {
             native::commit_problem(&located, layout, &commit_msg)
         } else {
-            zipapp_commit_problem(&located, commit_msg)
+            zipapp_commit_problem(&located, commit_msg, install)
         },
     }
 }
@@ -166,7 +174,7 @@ pub fn native_hook(root: &Path) -> bool {
 impl Located {
     /// Whether the repository's pre-push hook is the native guard's, byte for byte.
     fn native_pre_push(&self) -> bool {
-        std::fs::read(&self.pre_push).is_ok_and(|bytes| bytes == native::PRE_PUSH.as_bytes())
+        native::is_pre_push(&self.pre_push)
     }
 
     fn find(root: &Path) -> Result<Located, String> {
@@ -302,14 +310,20 @@ fn zipapp_problem(
 /// Why the zipapp commit guard does not check commits against the owner policy, or
 /// `None`. An adopter's own commit-msg hook that runs `audit --commit` is accepted:
 /// chaining the check into an existing hook is the documented alternative to the
-/// managed guard. `hook` is what reading the repository's commit-msg hook answered.
-fn zipapp_commit_problem(located: &Located, hook: std::io::Result<Vec<u8>>) -> Option<String> {
+/// managed guard. `hook` is what reading the repository's commit-msg hook answered, and
+/// `install` the command that rewrites the hook: under the native pre-push hook, the
+/// native guard's installation.
+fn zipapp_commit_problem(
+    located: &Located,
+    hook: std::io::Result<Vec<u8>>,
+    install: &str,
+) -> Option<String> {
     let (effective, path) = (&located.effective_commit_msg, &located.commit_msg);
     let text = match hook {
         Ok(bytes) => universal_newlines(&String::from_utf8_lossy(&bytes)),
         Err(error) if error.kind() == ErrorKind::NotFound => {
             return Some(format!(
-                "owner commit guard is not installed at {}; run `relkit protect install`",
+                "owner commit guard is not installed at {}; run {install}",
                 path.display()
             ));
         }
@@ -323,14 +337,14 @@ fn zipapp_commit_problem(located: &Located, hook: std::io::Result<Vec<u8>>) -> O
     if text.contains(COMMIT_MARKER) {
         if text != commit_hook_content() {
             return Some(format!(
-                "owner commit guard has drifted: {}; run `relkit protect install`",
+                "owner commit guard has drifted: {}; run {install}",
                 path.display()
             ));
         }
         let copy = path.with_file_name(COMMIT_COPY);
         let Ok(payload) = std::fs::read(&copy) else {
             return Some(format!(
-                "owner commit guard runs {}, which is missing; run `relkit protect install`",
+                "owner commit guard runs {}, which is missing; run {install}",
                 copy.display()
             ));
         };
@@ -339,7 +353,7 @@ fn zipapp_commit_problem(located: &Located, hook: std::io::Result<Vec<u8>>) -> O
         {
             return Some(format!(
                 "owner commit guard runs release-kit {version}, which has no `audit --commit`; \
-                 run `relkit protect install`"
+                 run {install}"
             ));
         }
     } else if !text.contains("audit --commit") {
@@ -351,7 +365,7 @@ fn zipapp_commit_problem(located: &Located, hook: std::io::Result<Vec<u8>>) -> O
     }
     if !executable(path) {
         return Some(format!(
-            "owner commit guard is not executable: {}; run `relkit protect install`",
+            "owner commit guard is not executable: {}; run {install}",
             path.display()
         ));
     }

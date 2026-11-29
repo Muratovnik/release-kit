@@ -68,6 +68,27 @@ fn refresh(layout: Layout) -> &'static str {
     }
 }
 
+/// The command that rewrites a missing or damaged piece of the native guard (a hook, a
+/// copy, the record) for a tree on the zipapp layout, where `relkit protect install`
+/// refuses. Run in a tree on the pin layout, it writes every piece, records every live
+/// worktree, that tree among them, and keeps the moved trees' zipapps in `[legacy]`.
+pub const INSTALL_ON_PIN: &str = "`relkit protect install` in a worktree on the pin layout";
+
+/// The command a tree on `layout` that the native guard judges rewrites a missing or
+/// damaged piece of that guard with.
+pub(super) fn reinstall(layout: Layout) -> &'static str {
+    match layout {
+        Layout::Zipapp => INSTALL_ON_PIN,
+        Layout::Pin | Layout::Neither => "`relkit protect install`",
+    }
+}
+
+/// Whether the hook at `path` is the native guard's pre-push hook, byte for byte. A hook
+/// that cannot be read is not.
+pub fn is_pre_push(path: &Path) -> bool {
+    std::fs::read(path).is_ok_and(|bytes| bytes == PRE_PUSH.as_bytes())
+}
+
 /// Why the native pre-push guard does not protect publication from the tree at `root`
 /// on `layout`, or `None`. `hook` is what reading the repository's pre-push hook
 /// answered: the parent module sends here a tree on the pin layout whatever its hook,
@@ -123,8 +144,9 @@ pub(super) fn pre_push_problem(
     }
     if !executable(path) {
         return Some(format!(
-            "owner pre-push guard is not executable: {}; run `relkit protect install`",
-            path.display()
+            "owner pre-push guard is not executable: {}; run {}",
+            path.display(),
+            reinstall(layout)
         ));
     }
     if !same_path(&located.effective_pre_push, path)
@@ -137,7 +159,7 @@ pub(super) fn pre_push_problem(
         return Some(problem);
     }
     let guard = located.hooks.join(DIRECTORY);
-    let record = match reviewed(&guard) {
+    let record = match reviewed(&guard, layout) {
         Ok(record) => record,
         Err(error) => return Some(format!("owner pre-push guard {error}")),
     };
@@ -321,7 +343,7 @@ pub(super) fn commit_problem(
                 path.display()
             ));
         }
-        if let Err(error) = reviewed(&located.hooks.join(DIRECTORY)) {
+        if let Err(error) = reviewed(&located.hooks.join(DIRECTORY), layout) {
             return Some(format!("owner commit guard {error}"));
         }
     } else if !text.contains("audit --commit") {
@@ -333,8 +355,9 @@ pub(super) fn commit_problem(
     }
     if !executable(path) {
         return Some(format!(
-            "owner commit guard is not executable: {}; run `relkit protect install`",
-            path.display()
+            "owner commit guard is not executable: {}; run {}",
+            path.display(),
+            reinstall(layout)
         ));
     }
     if same_path(&located.effective_commit_msg, path) {
@@ -354,14 +377,16 @@ pub(super) fn commit_problem(
 }
 
 /// The record in `guard`, once both copies are the ones it names; otherwise what is
-/// wrong, worded to follow "owner pre-push guard" or "owner commit guard".
-pub fn reviewed(guard: &Path) -> Result<Record, String> {
+/// wrong, worded to follow "owner pre-push guard" or "owner commit guard", with the
+/// command that rewrites the guard for a tree on `layout` ([`reinstall`]).
+pub fn reviewed(guard: &Path, layout: Layout) -> Result<Record, String> {
+    let install = reinstall(layout);
     let path = guard.join(RECORD);
     let text = match std::fs::read(&path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == ErrorKind::NotFound => {
             return Err(format!(
-                "has no record at {}; run `relkit protect install`",
+                "has no record at {}; run {install}",
                 path.display()
             ));
         }
@@ -374,7 +399,7 @@ pub fn reviewed(guard: &Path) -> Result<Record, String> {
     };
     let record = record::parse(&text).map_err(|error| {
         format!(
-            "record {} is invalid: {error}; run `relkit protect install`",
+            "record {} is invalid: {error}; run {install}",
             path.display()
         )
     })?;
@@ -384,7 +409,7 @@ pub fn reviewed(guard: &Path) -> Result<Record, String> {
             Ok(bytes) => hex_digest(&bytes),
             Err(error) if error.kind() == ErrorKind::NotFound => {
                 return Err(format!(
-                    "runs {}, which is missing; run `relkit protect install`",
+                    "runs {}, which is missing; run {install}",
                     copy.display()
                 ));
             }
@@ -398,7 +423,7 @@ pub fn reviewed(guard: &Path) -> Result<Record, String> {
         if observed != *digest {
             return Err(format!(
                 "copy has drifted: {} has SHA-256 {observed}, and the record names {digest}; \
-                 review it, then run `relkit protect install`",
+                 review it, then run {install}",
                 copy.display()
             ));
         }

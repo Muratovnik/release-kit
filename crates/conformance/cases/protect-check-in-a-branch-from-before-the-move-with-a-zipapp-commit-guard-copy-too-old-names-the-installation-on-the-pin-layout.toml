@@ -1,0 +1,153 @@
+description = """
+After the main worktree moved to the native build, the hooks are the native guard, and a
+linked worktree at the commit before the move is still on the zipapp layout, where
+`relkit protect install` refuses (`protect-install-in-a-branch-from-before-the-move-names-the-native-commands`).
+With the zipapp's commit guard back beside the native pre-push hook and its copy a
+release-kit 0.33.0 zipapp, which has no `audit --commit`, `protect check` there warns
+naming `relkit protect install` in a worktree on the pin layout, which writes the native
+commit hook over it; both trees then pass `protect check`.
+The Rust implementation runs the commands itself
+(RELKIT_DELEGATE=0)."""
+
+[fixture]
+mirror = true
+zipapp = true
+without_python = true
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+# A linked worktree's audit keeps its service files in the ignored local cache.
+".gitignore" = ".cache/\n"
+
+[fixture.git_dir."hooks/pre-push"]
+guard = "pre-push"
+executable = true
+
+[fixture.git_dir."hooks/commit-msg"]
+guard = "commit-msg"
+executable = true
+
+# The zipapp commit guard, kept beside the hooks so a step can put it back.
+[fixture.git_dir."zipapp-commit-msg"]
+guard = "commit-msg"
+
+# __main__.py (the release-kit entry point), releasekit/__init__.py declaring
+# __version__ = "0.33.0" and an empty releasekit/cli.py, stored, as in
+# audit-owner-commit-guard-copy-too-old-is-a-warning. The move sets the commit guard's
+# projection copy aside, so a step puts this one in its place after the move.
+[fixture.git_dir."old-commit-guard.pyz"]
+hex = """
+504b03041400000000000000215cd6b8a4af39000000390000000b0000005f5f6d61696e5f5f2e7079
+66726f6d2072656c656173656b69742e636c6920696d706f7274206d61696e0a72616973652053797374
+656d45786974286d61696e2829290a504b03041400000000000000215c1119555a170000001700000016
+00000072656c656173656b69742f5f5f696e69745f5f2e70795f5f76657273696f6e5f5f203d2022302e
+33332e30220a504b03041400000000000000215c0000000000000000000000001100000072656c656173
+656b69742f636c692e7079504b010214001400000000000000215cd6b8a4af39000000390000000b0000
+0000000000000000008001000000005f5f6d61696e5f5f2e7079504b010214001400000000000000215c
+1119555a170000001700000016000000000000000000000080016200000072656c656173656b69742f5f
+5f696e69745f5f2e7079504b010214001400000000000000215c00000000000000000000000011000000
+00000000000000008001ad00000072656c656173656b69742f636c692e7079504b0506000000000300030
+0bc000000dc0000000000
+"""
+
+# The receipt names no inputs, so the reference's update refuses it before it asks GitHub
+# for the release, which no case serves.
+[fixture.git_dir."relkit-update.json"]
+text = '{"schema": 1, "state": "installed"}'
+
+[[steps]]
+args = ["update", "--release", "v${relkit_version}", "--yes"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 0
+stdout = ["relkit update: moved ${root} to the native build"]
+
+[[steps]]
+program = "git"
+args = ["commit", "--quiet", "--message", "build: move to the native relkit"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["worktree", "add", "--quiet", "-b", "release", "${scratch}/release", "HEAD~1"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "relkit-case-command"
+args = ["copy", "${root}/.git/zipapp-commit-msg", "${root}/.git/hooks/commit-msg"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "relkit-case-command"
+args = ["copy", "${root}/.git/old-commit-guard.pyz", "${root}/.git/hooks/relkit-commit-guard.pyz"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["protect", "check", "--root", "${scratch}/release", "--json"]
+[steps.env]
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 0
+stderr_absent = ["python .github/relkit.pyz"]
+json = """
+{
+  "command": ["protect", "check"],
+  "status": "ok",
+  "data": {"guard": "valid", "commit_guard": "invalid"},
+  "errors": [],
+  "warnings": [{
+    "code": "commit_guard",
+    "message": "owner commit guard runs release-kit 0.33.0, which has no `audit --commit`; run `relkit protect install` in a worktree on the pin layout"
+  }]
+}
+"""
+
+# The named command, in the moved worktree.
+[[steps]]
+args = ["protect", "install", "--json"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["protect", "check", "--root", "${scratch}/release", "--json"]
+[steps.env]
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 0
+json = """
+{"status": "ok", "data": {"guard": "valid", "commit_guard": "valid"}, "errors": [], "warnings": []}
+"""
+
+[[steps]]
+args = ["protect", "check", "--json"]
+[steps.env]
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 0
+json = """
+{"status": "ok", "data": {"guard": "valid", "commit_guard": "valid"}, "errors": [], "warnings": []}
+"""
