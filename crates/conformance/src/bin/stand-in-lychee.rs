@@ -4,9 +4,11 @@
 //! the command under test expects. An offline run over listed inputs (`--offline` with
 //! `--files-from FILE` or inputs after `--`) finds no broken link: it prints how many
 //! inputs it was given on standard output, as Lychee prints its summary there, and
-//! exits 0. Any other invocation, an online run included, is not modelled and exits 1,
-//! Lychee's code for an operational error, so it is never read as a link finding
-//! (exit 2).
+//! exits 0. `STAND_IN_LYCHEE_BROKEN`, when set, is a link the run reports as broken
+//! instead: it names it on standard output, as Lychee names a failed link, and exits 2,
+//! Lychee's code for a link finding. Any other invocation, an online run included, is
+//! not modelled and exits 1, Lychee's code for an operational error, so it is never read
+//! as a link finding.
 
 use std::process::ExitCode;
 
@@ -52,6 +54,14 @@ fn main() -> ExitCode {
             "stand-in lychee: only an offline run over listed inputs is modelled: {arguments:?}"
         );
         return ExitCode::from(1);
+    }
+    if let Some(link) = std::env::var("STAND_IN_LYCHEE_BROKEN")
+        .ok()
+        .filter(|link| !link.is_empty())
+    {
+        println!("[ERROR] {link} | stand-in lychee: broken link");
+        println!("stand-in lychee: {inputs} input(s), 1 broken link");
+        return ExitCode::from(2);
     }
     println!("stand-in lychee: {inputs} input(s), no broken link");
     ExitCode::SUCCESS
