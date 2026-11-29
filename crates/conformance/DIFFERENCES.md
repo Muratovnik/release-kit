@@ -287,6 +287,8 @@ real pushes and commits through its hooks.
 **Why.** The hooks then start no Python, and the tool that guards the repository is the
 pinned native build. The reference is frozen and does not learn the new layout.
 
+Approved by the maintainer on 2026-11-29.
+
 ## <a id="dx-guard-2"></a>dx-guard-2. A tree on the zipapp layout in a repository with the native guard
 
 **What differs.** When the hooks are the native guard and the checked-out tree still has
@@ -306,6 +308,8 @@ reference, run from that tree, reports the guard as drifted and refuses the push
 **Why.** A branch made before the move stays pushable without Python, and one
 implementation judges every branch by the same rules.
 
+Approved by the maintainer on 2026-11-29.
+
 ## <a id="dx-guard-3"></a>dx-guard-3. A guarded input that cannot be examined
 
 **What differs.** Only a file that does not exist counts as an absent optional guarded
@@ -323,6 +327,8 @@ shows the native guard naming the input and the error.
 **Why.** Absence is a fact the guard records. An input the guard cannot read is not
 that fact, and a push should not pass on it.
 
+Approved by the maintainer on 2026-11-29.
+
 ## <a id="dx-release-1"></a>dx-release-1. Release actions that write in a tree on the zipapp layout
 
 **What differs.** In a tree on the zipapp layout, one with `.github/relkit.pyz` and
@@ -339,6 +345,8 @@ action: `unlock` removes a stale lock, `abandon` takes the lock and records the 
 zipapp left unfinished, its lock and its receipts, never meet the Rust coordinator. A
 tree moves to the native pin with `relkit update`, after which both actions are carried
 out.
+
+Approved by the maintainer on 2026-11-29.
 
 ## <a id="dx-guard-4"></a>dx-guard-4. A warning when a commit changes a guarded input
 
@@ -365,6 +373,8 @@ code (`commit-owner-change-to-a-guarded-input-warns-by-name`,
 **Why.** The owner learns at the commit, not at the push, that the change needs a
 review, and the commit is not blocked.
 
+Approved by the maintainer on 2026-11-29.
+
 ## <a id="dx-guard-5"></a>dx-guard-5. `protect install` in a tree on the zipapp layout
 
 **What differs.** In a tree with `.github/relkit.pyz` and no pin, `relkit protect
@@ -377,6 +387,8 @@ reference writes its guard, whose hooks run Python
 `protect-install-in-a-linked-worktree-refuses-or-plans-by-its-layout`).
 
 **Why.** The Rust implementation writes no hook that starts Python.
+
+Approved by the maintainer on 2026-11-29.
 
 ## <a id="dx-delegate-1"></a>dx-delegate-1. The installed relkit and the pin layout
 
@@ -417,6 +429,8 @@ the Rust unit tests in `crates/relkit/src/delegate/tests.rs`. The case
 judged by that build wherever relkit is run from, and the exact behaviour of a pinned
 zipapp stays available as `python .github/relkit.pyz`.
 
+Approved by the maintainer on 2026-11-29.
+
 ## <a id="dx-python-1"></a>dx-python-1. The `{python}` placeholder
 
 **What differs.** In the commands of `[release]` (`checks`, `build`, `smoke`),
@@ -437,6 +451,8 @@ checks should not depend on the interpreter of the release tool: the one on `PAT
 the one a developer runs the same commands with.
 
 Made under the maintainer's direction of 2026-11-26 to improve the tool for its purpose.
+
+Approved by the maintainer on 2026-11-29.
 
 ## <a id="dx-update-1"></a>dx-update-1. `relkit update` maintains the pin
 
@@ -473,6 +489,8 @@ tests in `crates/relkit/src/update/tests.rs`. The case
 
 **Why.** The pin and the wrappers are ordinary tracked files, so Git already keeps
 every earlier state, and a reviewed diff of the index replaces the backup transaction.
+
+Approved by the maintainer on 2026-11-29.
 
 ## <a id="dx-update-2"></a>dx-update-2. `relkit update` moves a zipapp tree to the pin
 
@@ -515,6 +533,8 @@ lists are held by the Rust unit tests in `crates/relkit/src/update/moving/tests.
 reviewed step to reach the pin layout. Git keeps the tree's earlier files, but not the
 hooks, so the record keeps what only it can restore.
 
+Approved by the maintainer on 2026-11-29.
+
 ## <a id="dx-update-3"></a>dx-update-3. A move refuses a tree its guard does not accept
 
 **What differs.** A move refuses with exit 2, after it plans and before it writes, when the
@@ -529,6 +549,8 @@ naming `relkit update --refresh-guard` from a tree on the pin layout
 it would re-pin an input nobody reviewed, which an update of the version refuses too.
 
 Made under the maintainer's direction of 2026-11-26 to improve the tool for its purpose.
+
+Approved by the maintainer on 2026-11-29.
 
 ## <a id="dx-actions-1"></a>dx-actions-1. A draft the tag's workflow leaves
 
@@ -558,3 +580,5 @@ publication refuses such a body in both.
 **Why.** The workflow can then leave the decision to publish with the maintainer's
 local run: the files and notes published are the ones checked against the reviewed
 candidate, and a workflow that still publishes on its own keeps working.
+
+Approved by the maintainer on 2026-11-29.
