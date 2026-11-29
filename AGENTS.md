@@ -85,7 +85,8 @@ Verification commands), so the Rust implementation has to meet it too.
 
 ## Verification commands
 
-For CLI development use the canonical base runner, not a shortened list of commands:
+Whoever integrates CLI work (`integration` under Checks) runs the canonical base
+runner, not a shortened list of commands:
 
 ```text
 python tools/check.py
@@ -191,6 +192,23 @@ goes in a `Highlights` section, which the profile exempts from the commit-link r
 Adopters choosing `legacy` or `strict` keep curated prose, and for them the guidance
 stays: keep notes user-facing, preserve historical entries and move detail to linked
 references.
+
+## Checks
+
+Run the level of your role, not the largest you can start. A worker on one task
+stops at `handoff`; whoever integrates the work runs `integration` once, on the
+integrated head; the release session runs `release`.
+
+| Level | Command | Covers |
+|---|---|---|
+| `edit` | `python -m unittest discover -s tests -p "test_<module>.py"` with `PYTHONPATH=src`; `cargo test -p conformance --test cases -- <word>` with `RELKIT_UNDER_TEST` set | the test module or conformance cases you changed |
+| `handoff` | the `edit` tests of what changed, `python -m ruff check` and `python -m ruff format --check` of the changed Python files, and `python tools/check.py --rust` when Rust changed | what the task changed; for a change that touches no Python, the Rust gates alone |
+| `integration` | `python tools/check.py`, or `python tools/check.py --rust` when the integrated work touches no Python | every gate of the base runner |
+| `release` | `python tools/check_distribution.py` and the publication audit | the distribution checks under Verification commands |
+
+Documents are `docs/` and the root `*.md` files except `README*.md` and
+`CHANGELOG.md`, which tests read. A change to these alone runs the publication
+audit above and no tests.
 
 ## Git
 
