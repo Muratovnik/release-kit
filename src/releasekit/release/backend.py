@@ -28,6 +28,22 @@ class CommandError(ReleaseError):
         super().__init__(message or f"{program} exited {result.returncode}; see the release log")
 
 
+# A scheme, `://`, then an authority up to whitespace, `/`, `?`, `#`, a quote, a bracket,
+# `,` or `;`, its user information everything before its last `@`: the rule of the
+# Rust implementation's release log.
+_URL_USER_INFORMATION = re.compile(
+    rb"([A-Za-z][A-Za-z0-9+.-]*://)[^\t\n\x0c\r \"'`<>()\[\]{},;/?#]*@"
+)
+
+
+def _without_url_credentials(output: bytes) -> bytes:
+    """`output` with the user information of each URL in it, which can carry a token,
+    replaced by `***`. An address such as `git@host:path` has no scheme, carries no
+    password and stays as it is: unlike `_without_credentials`, which reads one URL Git
+    returned, this scans free text, where such an address is ordinary output."""
+    return _URL_USER_INFORMATION.sub(rb"\1***@", output)
+
+
 class Runner:
     def __init__(self, root: Path):
         self.root = root
@@ -87,12 +103,13 @@ class Runner:
             if handle:
                 handle.close()
         if self.log:
-            # Never record argv (which may include secrets) or the environment.
+            # Never record argv (which may include secrets) or the environment, and
+            # never a credential a URL in the output carries.
             with storage.checked(self.log).open("ab") as stream:
                 stream.write(f"\n[{args[0]} exit={result.returncode}]\n".encode())
                 for value in (result.stdout, result.stderr):
                     if value and not binary:
-                        stream.write(value)
+                        stream.write(_without_url_credentials(value))
         if result.returncode:
             raise CommandError(args[0], result)
         value = result.stdout or b""
