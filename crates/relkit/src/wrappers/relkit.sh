@@ -112,7 +112,31 @@ field() {
   esac
 }
 
-while IFS= read -r line; do
+# The pin is read whole, then split at LF. bash reads a regular file in blocks, while a
+# command substitution forks, which in Git Bash costs more than the whole wrapper.
+# dash reads a redirected file one byte per read(2), and on a /mnt/c checkout under
+# WSL each of those is a round trip, so any other shell reads it with one cat; the `.`
+# keeps the line ends the substitution would cut. Both give the same text, so a shell
+# that takes the other way is only slower.
+newline='
+'
+if [ -n "${BASH_VERSION:-}" ]; then
+  text=
+  while IFS= read -r line; do
+    text=$text$line$newline
+  done <"$pin"
+  text=$text$line
+else
+  text=$(cat -- "$pin" && echo .) || fail "cannot read $pin"
+  text=${text%.}
+fi
+while :; do
+  case $text in
+    *"$newline"*) ;;
+    *) break ;;
+  esac
+  line=${text%%"$newline"*}
+  text=${text#*"$newline"}
   number=$((number + 1))
   case $line in
     *[![:blank:]\ -~]*)
@@ -123,8 +147,8 @@ while IFS= read -r line; do
   # shellcheck disable=SC2086 # split into fields on purpose
   field $line
   set +f
-done <"$pin"
-[ -z "$line" ] || fail "$pin: the last line does not end with LF"
+done
+[ -z "$text" ] || fail "$pin: the last line does not end with LF"
 
 [ -n "$format" ] || fail "$pin is not a pin of format 1"
 [ -n "$version" ] || fail "$pin names no version"
