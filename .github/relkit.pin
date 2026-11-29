@@ -1,0 +1,7 @@
+# relkit pin: written by `relkit update`; review a change like code.
+# .github/relkit and .github/relkit.ps1 read it.
+format 1
+version 1.0.0-pilot
+url https://github.com/Muratovnik/release-kit/releases/download/v1.0.0-pilot
+asset x86_64-pc-windows-msvc relkit-x86_64-pc-windows-msvc.zip 10623743 6fc61d51da9f97407909cbeb36b7e15381f3ec3d4d48658dbccacb6447cd1d9d
+asset x86_64-unknown-linux-gnu relkit-x86_64-unknown-linux-gnu.tar.gz 12807142 36f7543ea0130d74c47b0171287a7219a4b14b93c50ad29c878df17ee9f432b0
