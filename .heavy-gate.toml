@@ -44,8 +44,23 @@ handoff = 'python -m unittest discover -s tests -p "test_<module>.py" (PYTHONPAT
 # `tools/check.py` runs `cargo clippy`, `cargo test`, the `cargo build` of relkit and the
 # second conformance run against it through the gate with `--jobs={k}`, which caps the
 # compiler's parallel jobs; the suite's cases run one per test thread.
+#
+# A run's cores do not grow with K: `--jobs` caps only the compiler, and the tests run
+# one per test thread whatever K is, so the gate keeps the kind's cores per run
+# (`per_worker = false`). Kept per worker, a whole run measured at K = 1 with some 20
+# cores asked for 20 cores for every further worker, was granted K = 1 again and went
+# alone past the CPU limit.
+#
+# The kind holds the whole runs of `tools/check.py` and a worker's targeted runs, so it
+# has no level. Their profiles stay apart by size: `tools/check.py` names no size, and
+# its runs keep the unknown size's profile, while the hook gives a command it turns
+# away the number of its packages and test filters as `--size`
+# (`cargo test -p relkit --lib -- guard::` is size 2). The values of `--test`, `--bin`,
+# `-j`, `--target-dir` and clippy's `-D` are not counted, so a whole run typed by hand,
+# such as `cargo test --workspace --test cases`, names no size either.
 [[kind]]
 name = "cargo"
 commands = ["cargo build", "cargo clippy", "cargo test"]
-workers = { min = 1, want = 8, max = 16 }
+workers = { min = 1, want = 8, max = 16, per_worker = false }
 suggest = "--jobs={k}"
+size = { from = "arguments", valued = ["--test", "--bin", "-j", "--target-dir", "-D"] }
