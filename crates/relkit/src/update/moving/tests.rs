@@ -458,7 +458,6 @@ fn the_lists_name_the_python_update_with_its_total_size_and_the_hooks_that_call_
     let lists = Lists {
         python: found,
         mentions: vec!["README.md".to_owned()],
-        hooks: vec![],
     };
     assert_eq!(lists.json()["python_update"]["size"], 25);
     assert_eq!(lists.json()["python_update"]["backups"][1]["size"], 15);

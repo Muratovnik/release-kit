@@ -276,7 +276,10 @@ fn update(
     let before = match pin::layout(root)? {
         Layout::Pin => Before::pinned(root)?,
         Layout::Zipapp if request.refresh_guard => return Err(refused(refresh_on_zipapp(root))),
-        Layout::Zipapp => Before::zipapp(root)?,
+        Layout::Zipapp => {
+            moving::refuse_callers(&tree)?;
+            Before::zipapp(root)?
+        }
         Layout::Neither => {
             return Err(refused(format!(
                 "{} has neither {} nor {}, so it is not set up for release-kit",
@@ -863,6 +866,29 @@ fn preconditions(tree: &Tree) -> Result<(), Stop> {
              to the native build\", then run `relkit update` again",
             record.display()
         )));
+    }
+    // A moved record beside hooks that are not the native guard's is what a restore
+    // leaves before its last step: the record no longer describes the repository.
+    if let Some(state) = recorded_state(&record)?
+        && state == "moved"
+    {
+        let pre_push = tree.common.join("hooks").join("pre-push");
+        let native =
+            std::fs::read(&pre_push).is_ok_and(|bytes| bytes == guard::native::PRE_PUSH.as_bytes());
+        if !native {
+            let directory = record.parent().unwrap_or(&tree.common);
+            return Err(refused(format!(
+                "{} says a tree was moved to the native build, but {} is not the native \
+                 guard's hook, as a restore of the move leaves it; once the restore is \
+                 checked, rename {} to {}.restored-<UTC time> as docs/updates.md describes \
+                 under \"Restoring a tree moved to the native build\", then run \
+                 `relkit update` again",
+                record.display(),
+                pre_push.display(),
+                directory.display(),
+                directory.file_name().unwrap_or_default().to_string_lossy()
+            )));
+        }
     }
     let status = tree.git(&["status", "--porcelain=v1", "-z", "--untracked-files=no"])?;
     let changed = changed_paths(&status);

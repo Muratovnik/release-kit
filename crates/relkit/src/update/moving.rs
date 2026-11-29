@@ -263,13 +263,12 @@ impl PythonUpdate {
 }
 
 /// What still names the zipapp once the tree is moved, which the move lists and leaves.
+/// A hook that calls it stops the move instead ([`refuse_callers`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Lists {
     pub python: PythonUpdate,
     /// Tracked files of the tree that mention `relkit.pyz`, relative to it.
     pub mentions: Vec<String>,
-    /// Hooks release-kit did not write that call the zipapp or its copy.
-    pub hooks: Vec<PathBuf>,
 }
 
 impl Lists {
@@ -300,15 +299,6 @@ impl Lists {
         let mut object = Map::new();
         object.insert("python_update".into(), Value::Object(python));
         object.insert("mentions".into(), self.mentions.clone().into());
-        object.insert(
-            "hooks".into(),
-            self.hooks
-                .iter()
-                .map(PathBuf::as_path)
-                .map(shown)
-                .collect::<Vec<_>>()
-                .into(),
-        );
         Value::Object(object)
     }
 
@@ -334,17 +324,6 @@ impl Lists {
             lines.push(format!(
                 "  left as they are: tracked files that mention relkit.pyz: {}",
                 self.mentions.join(", ")
-            ));
-        }
-        if !self.hooks.is_empty() {
-            let hooks: Vec<String> = self
-                .hooks
-                .iter()
-                .map(|path| path.display().to_string())
-                .collect();
-            lines.push(format!(
-                "  left as they are: hooks release-kit did not write that call the zipapp: {}",
-                hooks.join(", ")
             ));
         }
         lines
@@ -433,6 +412,35 @@ pub fn foreign_hooks(directories: &[PathBuf]) -> Vec<PathBuf> {
     found
 }
 
+/// Refuse the move of `tree`, before anything is downloaded or written, while a hook
+/// release-kit does not manage calls the zipapp the move removes, which would then fail:
+/// in the repository's hooks and in the directory `core.hooksPath` names.
+pub fn refuse_callers(tree: &Tree) -> Result<(), Stop> {
+    let mut directories = vec![tree.common.join("hooks")];
+    if let Some(configured) = hooks_path(tree)? {
+        directories.push(crate::owner::resolve(&tree.root.join(configured)));
+    }
+    let callers = foreign_hooks(&directories);
+    if callers.is_empty() {
+        return Ok(());
+    }
+    let named: Vec<String> = callers
+        .iter()
+        .map(|path| path.display().to_string())
+        .collect();
+    Err(refused(format!(
+        "hooks release-kit does not manage call the zipapp the move removes: {}; make them \
+         run `.github/relkit` instead, or remove them, then move the tree",
+        named.join(", ")
+    )))
+}
+
+/// The `core.hooksPath` the repository sets, as written.
+fn hooks_path(tree: &Tree) -> Result<Option<String>, Stop> {
+    let printed = tree.git(&["config", "--default", "", "--get", "core.hooksPath"])?;
+    Ok(Some(String::from_utf8_lossy(&printed).trim().to_owned()).filter(|value| !value.is_empty()))
+}
+
 /// The paths `git grep -l -z` printed, without `exclude`.
 pub fn grep_paths(printed: &[u8], exclude: &[&str]) -> Vec<String> {
     printed
@@ -516,9 +524,7 @@ pub fn plan(
         removed,
     };
 
-    let printed = tree.git(&["config", "--default", "", "--get", "core.hooksPath"])?;
-    let hooks_path =
-        Some(String::from_utf8_lossy(&printed).trim().to_owned()).filter(|value| !value.is_empty());
+    let hooks_path = hooks_path(tree)?;
     let hooks_directory = tree.common.join("hooks");
     let repository = match &previous {
         Some(_) => None,
@@ -576,15 +582,7 @@ pub fn plan(
         )));
     }
     let mentions = grep_paths(&output.stdout, &[pin::ZIPAPP_PATH]);
-    let mut directories = vec![hooks_directory];
-    if let Some(configured) = &hooks_path {
-        directories.push(crate::owner::resolve(&tree.root.join(configured)));
-    }
-    let lists = Lists {
-        python,
-        mentions,
-        hooks: foreign_hooks(&directories),
-    };
+    let lists = Lists { python, mentions };
     Ok(Planned {
         directory,
         previous,
