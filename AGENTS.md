@@ -62,6 +62,10 @@ security, and it costs the reader a concrete reference in exchange for nothing.
   references. Never hand-edit a version elsewhere. The builder checks the components
   agree and the updater refuses changed artifacts under the same version. Never replace an
   already-published release asset with different bytes, including packaged docs.
+- The Rust `relkit` reports the `version` of its package in `crates/relkit/Cargo.toml`,
+  the file `[release] version_file` in `relkit.toml` names; dist builds its release
+  archives from that package. It stays the pre-release `1.0.0-pilot`, which the
+  `version_pattern` does not match, until the release that publishes the Rust `relkit`.
 
 ## Python implementation freeze
 
