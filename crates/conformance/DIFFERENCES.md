@@ -341,6 +341,8 @@ an intact zipapp guard template beside a record that parses by the Rust unit tes
 **Why.** A branch made before the move stays pushable without Python, and one
 implementation judges every branch by the same rules.
 
+Approved by the maintainer on 2026-11-29.
+
 ## <a id="dx-guard-3"></a>dx-guard-3. A guarded input that cannot be examined
 
 **What differs.** Only a file that does not exist counts as an absent optional guarded
@@ -405,6 +407,8 @@ code (`commit-owner-change-to-a-guarded-input-warns-by-name`,
 **Why.** The owner learns at the commit, not at the push, that the change needs a
 review, and the commit is not blocked.
 
+Approved by the maintainer on 2026-11-29.
+
 ## <a id="dx-guard-5"></a>dx-guard-5. `protect install` in a tree on the zipapp layout
 
 **What differs.** In a tree with `.github/relkit.pyz` and no pin, `relkit protect
@@ -436,6 +440,8 @@ unit tests in `crates/relkit/src/guard/native/tests.rs`).
 
 **Why.** The Rust implementation writes no hook that starts Python.
 
+Approved by the maintainer on 2026-11-29.
+
 ## <a id="dx-guard-6"></a>dx-guard-6. An own commit-msg hook that is not executable
 
 **What differs.** When the repository's own commit-msg hook, one release-kit did not
@@ -452,6 +458,8 @@ pin layout and on the zipapp layout, and under the zipapp guard.
 ignored; the owner's hook needs only its mode.
 
 Made under the maintainer's direction of 2026-11-26 to improve the tool for its purpose.
+
+Approved by the maintainer on 2026-11-29.
 
 ## <a id="dx-guard-7"></a>dx-guard-7. A guard message names a command that works in its tree
 
@@ -504,6 +512,8 @@ installation's refusals and both kinds of hook on the pin layout.
 ignored, and the owner is left to find the command that works.
 
 Made under the maintainer's direction of 2026-11-26 to improve the tool for its purpose.
+
+Approved by the maintainer on 2026-11-29.
 
 ## <a id="dx-delegate-1"></a>dx-delegate-1. The installed relkit and the pin layout
 
@@ -624,6 +634,8 @@ held by the Rust unit tests in `crates/relkit/src/update/tests.rs`. The case
 **Why.** The pin and the wrappers are ordinary tracked files, so Git already keeps
 every earlier state, and a reviewed diff of the index replaces the backup transaction.
 
+Approved by the maintainer on 2026-11-29.
+
 ## <a id="dx-update-2"></a>dx-update-2. `relkit update` moves a zipapp tree to the pin
 
 **What differs.** In a tree on the zipapp layout, `.github/relkit.pyz` and no pin,
@@ -674,6 +686,8 @@ pre-push hook of neither guard beside the record by those in
 reviewed step to reach the pin layout. Git keeps the tree's earlier files, but not the
 hooks, so the record keeps what only it can restore.
 
+Approved by the maintainer on 2026-11-29.
+
 ## <a id="dx-update-3"></a>dx-update-3. A move refuses a tree its guard does not accept
 
 **What differs.** A move refuses with exit 2, after it plans and before it writes, when the
@@ -692,6 +706,8 @@ write the zipapp guard over the native one of every worktree
 it would re-pin an input nobody reviewed, which an update of the version refuses too.
 
 Made under the maintainer's direction of 2026-11-26 to improve the tool for its purpose.
+
+Approved by the maintainer on 2026-11-29.
 
 ## <a id="dx-actions-1"></a>dx-actions-1. A draft the tag's workflow leaves
 
