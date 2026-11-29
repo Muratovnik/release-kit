@@ -247,6 +247,78 @@ fn a_native_hook_on_a_tree_on_neither_layout_refuses_it_clearly() {
 }
 
 #[test]
+fn a_tree_on_neither_layout_is_told_of_the_installation_from_a_tree_on_the_pin_layout() {
+    // The installation refuses a tree on neither layout whatever its hooks: an unmanaged
+    // pre-push hook is not named with a retry here, which would refuse again.
+    let install = "run `relkit protect install` in a worktree on the pin layout, such as this \
+                   one once a branch that has the pin is checked out";
+    let repository = Repository::new();
+    std::fs::remove_file(repository_path(&repository.root, pin::PIN_PATH)).expect("remove");
+    let not_set_up = format!(
+        "{} has neither .github/relkit.pin nor .github/relkit.pyz, so it is not set up for \
+         release-kit",
+        repository.root.display()
+    );
+    let refusal = || {
+        super::super::install::plan(&repository.root, &Cancel::new())
+            .expect_err("refused on neither layout")
+    };
+    assert_eq!(
+        refusal(),
+        format!("{not_set_up}; check out a branch that has the pin")
+    );
+    repository.hook("pre-push", "#!/bin/sh\nexit 0\n");
+    assert_eq!(
+        refusal(),
+        format!("{not_set_up}; check out a branch that has the pin")
+    );
+
+    // A deleted pre-push hook beside a record that parses: the native guard judges, and
+    // names the installation that works, which is not the one in this tree.
+    let hooks = repository.hooks();
+    std::fs::remove_file(hooks.join("pre-push")).expect("remove the pre-push hook");
+    let checked = repository.check();
+    assert_eq!(
+        checked.failure,
+        Some(format!(
+            "owner pre-push guard is not installed at {}; {install}",
+            hooks.join("pre-push").display()
+        ))
+    );
+    // The native commit hook with no record beside it.
+    let record = repository.guard().join(RECORD);
+    std::fs::remove_file(&record).expect("remove the record");
+    assert_eq!(
+        repository.check().commit_warning,
+        Some(format!(
+            "owner commit guard has no record at {}; {install}",
+            record.display()
+        ))
+    );
+    // Without a record the zipapp check judges both hooks, and names the same.
+    std::fs::remove_file(hooks.join("commit-msg")).expect("remove the commit hook");
+    let checked = repository.check();
+    assert_eq!(
+        checked.failure,
+        Some(format!(
+            "owner pre-push guard is not installed at {}; {install}",
+            hooks.join("pre-push").display()
+        ))
+    );
+    assert_eq!(
+        checked.commit_warning,
+        Some(format!(
+            "owner commit guard is not installed at {}; {install}",
+            hooks.join("commit-msg").display()
+        ))
+    );
+    assert_eq!(
+        super::super::native_damage(&repository.root, Layout::Neither),
+        None
+    );
+}
+
+#[test]
 fn a_tree_on_the_zipapp_layout_under_the_native_hooks_is_judged_by_legacy() {
     let repository = Repository::on_the_zipapp_layout();
     // The record accepts relkit.toml and the absent secret policy but has no [legacy]
@@ -708,8 +780,8 @@ fn a_damaged_guard_of_a_tree_on_the_zipapp_layout_names_the_installation_on_the_
         }
     }
 
-    // Outside that setting the texts name the installation in the tree itself: on the
-    // pin layout, and under the zipapp guard.
+    // Outside that setting the texts name the installation that works in the tree itself:
+    // on the pin layout this relkit's, under the zipapp guard the zipapp's.
     let on_the_pin = Repository::new();
     let record = on_the_pin.guard().join(RECORD);
     std::fs::remove_file(&record).expect("remove the record");
@@ -732,7 +804,8 @@ fn a_damaged_guard_of_a_tree_on_the_zipapp_layout_names_the_installation_on_the_
     assert_eq!(
         repository.check().commit_warning,
         Some(format!(
-            "owner commit guard is not installed at {}; run `relkit protect install`",
+            "owner commit guard is not installed at {}; run `python .github/relkit.pyz \
+             protect install`",
             commit.display()
         ))
     );
@@ -772,14 +845,15 @@ fn a_deleted_pre_push_hook_beside_the_record_is_named_with_the_installation_on_t
     assert!(!refusal.contains("python"), "{refusal}");
 
     // A record that does not parse says nothing of which guard wrote it: the zipapp check
-    // judges the tree, as before.
+    // judges the tree, as before, and names the zipapp's installation.
     let record = repository.guard().join(RECORD);
     let text = std::fs::read(&record).expect("record");
     std::fs::write(&record, "format = 1\n[accepted\n").expect("invalid record");
     assert_eq!(
         repository.problem(),
         Some(format!(
-            "owner pre-push guard is not installed at {}; run `relkit protect install`",
+            "owner pre-push guard is not installed at {}; run `python .github/relkit.pyz \
+             protect install`",
             hook.display()
         ))
     );
@@ -878,35 +952,79 @@ fn a_hook_of_neither_guard_beside_the_record_is_named_with_the_installation_on_t
     assert!(!refused.contains("python"), "{refused}");
 
     // A record that does not parse says nothing of which guard wrote it: the zipapp check
-    // judges the tree, as before.
+    // judges the tree, as before, naming the zipapp's installation, which writes its guard
+    // over a hook release-kit wrote and refuses one it did not.
     let record = repository.guard().join(RECORD);
     std::fs::write(&record, "format = 1\n[accepted\n").expect("invalid record");
+    let not_intact = format!(
+        "owner pre-push guard has drifted: {path}; pre-push hook {path} is not an intact \
+         supported release-kit guard template; "
+    );
+    let zipapp_install = "run `python .github/relkit.pyz protect install`";
     assert_eq!(
         repository.problem(),
         Some(format!(
-            "owner pre-push guard has drifted: {path}; pre-push hook {path} is not an intact \
-             supported release-kit guard template; review it, then run `relkit protect \
-             install`; manual owner review is required"
+            "{not_intact}review it, then {zipapp_install}; manual owner review is required"
         ))
     );
     assert_eq!(
         super::super::native_damage(&repository.root, Layout::Zipapp),
         None
     );
+    repository.hook("pre-push", "#!/bin/sh\nexit 0\n");
+    assert_eq!(
+        repository.problem(),
+        Some(format!(
+            "{not_intact}release-kit did not write it, so the installation refuses to replace \
+             it: move it aside or fold its checks into a compatible dispatcher, then \
+             {zipapp_install}; manual owner review is required"
+        ))
+    );
+    // This relkit's installation refuses the tree for its layout, not the hook with a
+    // retry here.
+    let refused = refusal();
+    assert!(
+        refused.ends_with(&format!(
+            "install the zipapp guard with `python {} protect install`",
+            pin::ZIPAPP_PATH
+        )),
+        "{refused}"
+    );
+    assert!(!refused.contains("retry"), "{refused}");
 
-    // On the pin layout the text is the one for any other hook there.
+    // On the pin layout the text is the one for any other hook there, and names the same
+    // two ways as on the zipapp layout: the installation in this tree writes the native
+    // hook over one release-kit wrote and refuses one it did not.
     let on_the_pin = Repository::new();
-    on_the_pin.hook("pre-push", "#!/bin/sh\nexit 0\n");
     let hook = on_the_pin.hooks().join("pre-push");
+    let not_native = format!(
+        "owner pre-push guard has drifted: {path}; pre-push hook {path} is not the native \
+         release-kit guard a tree on the pin layout needs; ",
+        path = hook.display()
+    );
+    on_the_pin.hook("pre-push", "#!/bin/sh\nexit 0\n");
     assert_eq!(
         on_the_pin.problem(),
         Some(format!(
-            "owner pre-push guard has drifted: {path}; pre-push hook {path} is not the native \
-             release-kit guard a tree on the pin layout needs; review it, then run `relkit \
-             protect install`",
-            path = hook.display()
+            "{not_native}release-kit did not write it, so the installation refuses to replace \
+             it: move it aside or fold its checks into a compatible dispatcher, then run \
+             `relkit protect install`"
         ))
     );
+    let hooks_of = |root: &std::path::Path| super::super::install::check_hooks(root, root);
+    let refused = hooks_of(&on_the_pin.root).expect_err("an unmanaged hook is refused");
+    assert!(
+        refused.starts_with("refusing to replace an unmanaged repository pre-push hook: "),
+        "{refused}"
+    );
+    on_the_pin.hook("pre-push", &format!("#!/bin/sh\n{MARKER}\nexit 0\n"));
+    assert_eq!(
+        on_the_pin.problem(),
+        Some(format!(
+            "{not_native}review it, then run `relkit protect install`"
+        ))
+    );
+    hooks_of(&on_the_pin.root).expect("a hook release-kit wrote is replaced");
 }
 
 #[test]
@@ -935,8 +1053,10 @@ fn an_intact_zipapp_template_beside_the_record_is_judged_by_the_zipapp_check() {
         "{problem}"
     );
     assert!(
-        problem
-            .ends_with("then run `relkit update --refresh-guard` (or `relkit protect install`)."),
+        problem.ends_with(
+            "then run `python .github/relkit.pyz update --refresh-guard` (or `python \
+             .github/relkit.pyz protect install`)."
+        ),
         "{problem}"
     );
     assert!(!super::super::native_installed(&repository.root));

@@ -44,7 +44,7 @@ exit = 1
 stderr = [
   "relkit protect: owner pre-push guard has drifted: ${root}/.git/hooks/pre-push",
   "  relkit.toml: pinned ",
-  "relkit update --refresh-guard",
+  "`python .github/relkit.pyz update --refresh-guard`",
 ]
 stderr_absent = ["  .github/relkit.pyz: pinned"]
 json = """

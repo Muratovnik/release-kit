@@ -63,8 +63,11 @@ pub fn run(request: &Request, report: &mut Report) -> u8 {
 
 fn check(request: &Request, root: &Path, report: &mut Report, console: Console) -> u8 {
     if request.dry_run || !request.plan_hash.is_empty() {
+        // Refused before the tree is read, so the text holds in every layout: the
+        // installation previews a hook change only in a tree on the pin layout.
         let message = "protect check does not accept --dry-run or --plan-hash; preview a hook \
-                       change with `relkit protect install --dry-run`";
+                       change with `relkit protect install --dry-run` in a worktree on the pin \
+                       layout";
         report.error("invalid_arguments", message);
         eprintln!("relkit protect: {message}");
         return 2;

@@ -1,9 +1,10 @@
 description = """
 The options of the Python implementation's update that this build withdrew are refused
 as invalid arguments with exit 2, each with what replaced it: --rollback and
---prune-backups by Git, which holds the previous files; --repository, --artifact and
---sha256 by the repository this build names or a mirror with its sha256.sum. Nothing
-is read from the network or written."""
+--prune-backups by Git, which holds the previous files, and for a move from the zipapp
+layout, which also replaced the hooks, by the restore docs/updates.md describes;
+--repository, --artifact and --sha256 by the repository this build names or a mirror
+with its sha256.sum. Nothing is read from the network or written."""
 
 [fixture]
 mirror = true
@@ -21,7 +22,11 @@ RELKIT_DOWNLOAD_URL = "${mirror}"
 RELKIT_DELEGATE = "0"
 [steps.expect]
 exit = 2
-stderr = ["--rollback is withdrawn: ", "git restore"]
+stderr = [
+  "--rollback is withdrawn: ",
+  "git restore",
+  "a move from the zipapp layout also replaced the hooks, so undo it as docs/updates.md describes",
+]
 json = """
 {"command": ["update"], "status": "refused", "errors": [{"code": "invalid_arguments"}]}
 """

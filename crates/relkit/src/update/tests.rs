@@ -285,6 +285,10 @@ fn each_withdrawn_flag_names_what_replaced_it() {
             &[
                 "git restore --source=HEAD --staged --worktree",
                 "git revert",
+                // The restore leaves a move's hooks and its removed zipapp as they are.
+                "a move from the zipapp layout also replaced the hooks, so undo it as \
+                 docs/updates.md describes under \"Restoring a tree moved to the native \
+                 build\"",
             ],
         ),
         (
@@ -600,5 +604,49 @@ fn a_moved_record_beside_a_hook_of_neither_guard_names_the_installation_not_the_
     assert!(
         said.contains("as a restore of the move leaves it; once the restore is checked, rename"),
         "{said}"
+    );
+}
+
+#[test]
+fn a_pending_python_update_names_the_tree_its_rollback_runs_in() {
+    let repository = Repository::new();
+    let common = repository.root.join(".git");
+    let cancel = Cancel::new();
+    let tree = Tree {
+        root: &repository.root,
+        common: common.clone(),
+        cancel: &cancel,
+    };
+    let receipt = common.join(PYTHON_RECEIPT);
+    let refusal = |tree: &Tree| match preconditions(tree) {
+        Err(Stop::Refused(message)) => message,
+        other => panic!("not refused: {other:?}"),
+    };
+    let pending = format!(
+        "an update by the Python implementation did not finish: {} is pending; recover it with \
+         the release-kit that started it (`python .github/relkit.pyz update --rollback`) in ",
+        receipt.display()
+    );
+
+    // The Python rollback refuses a receipt of another checkout, so the receipt's tree is
+    // named, whichever tree this update runs in.
+    let started = "/elsewhere/the-zipapp-tree";
+    std::fs::write(
+        &receipt,
+        serde_json::json!({"state": "pending", "root": started}).to_string(),
+    )
+    .expect("receipt");
+    assert_eq!(
+        refusal(&tree),
+        format!("{pending}{started}, with that tree on the zipapp layout, before updating")
+    );
+    // A receipt that names no tree.
+    std::fs::write(&receipt, r#"{"state": "pending"}"#).expect("receipt");
+    assert_eq!(
+        refusal(&tree),
+        format!(
+            "{pending}the tree it was started in, with that tree on the zipapp layout, before \
+             updating"
+        )
     );
 }

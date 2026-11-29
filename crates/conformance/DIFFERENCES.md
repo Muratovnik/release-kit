@@ -420,7 +420,9 @@ what is wrong and `relkit protect install` in a worktree on the pin layout, whic
 every piece again; the native guard counts as installed when its pre-push hook is gone,
 or is neither the native one nor an intact zipapp guard template, but its record still
 parses. A pre-push hook release-kit did not write is named so too, with moving it aside
-first, in place of the refusal to replace it that names a retry in this tree. It refuses
+first, in place of the refusal to replace it that names a retry in this tree. Under the
+zipapp guard, too, this refusal comes before the refusal of a hook release-kit did not
+write, whose retry here would be refused again ([dx-guard-7](#dx-guard-7)). It refuses
 so in a linked
 worktree too, whose hooks lie in the main worktree's Git directory, where a linked
 worktree on the pin layout plans the native guard. The reference writes its guard, whose
@@ -429,8 +431,8 @@ hooks run Python (`protect-install-refuses-a-tree-on-the-zipapp-layout`,
 `protect-install-in-a-branch-from-before-the-move-names-the-native-commands`,
 `protect-install-in-a-branch-from-before-the-move-without-the-pre-push-hook-names-the-installation-on-the-pin-layout`,
 `protect-install-in-a-branch-from-before-the-move-with-a-damaged-pre-push-hook-names-the-installation-on-the-pin-layout`;
-a missing record and a hook release-kit did not write by the Rust unit tests in
-`crates/relkit/src/guard/native/tests.rs`).
+a missing record and a hook release-kit did not write, under either guard, by the Rust
+unit tests in `crates/relkit/src/guard/native/tests.rs`).
 
 **Why.** The Rust implementation writes no hook that starts Python.
 
@@ -448,6 +450,58 @@ pin layout and on the zipapp layout, and under the zipapp guard.
 
 **Why.** A warning that names a command which does not fix it is followed and then
 ignored; the owner's hook needs only its mode.
+
+Made under the maintainer's direction of 2026-11-26 to improve the tool for its purpose.
+
+## <a id="dx-guard-7"></a>dx-guard-7. A guard message names a command that works in its tree
+
+**What differs.** The command a guard message names does what the message says when it
+is run in the tree the message is shown in. The reference names `relkit protect install`
+and `relkit update --refresh-guard` whatever the tree, and the Rust `relkit` refuses both
+in a tree it installs nothing in ([dx-guard-5](#dx-guard-5), [dx-update-1](#dx-update-1)).
+The verdicts, the exit codes and the JSON fields are the reference's; only the texts
+differ:
+
+- In a tree on the zipapp layout under the zipapp guard, the guard check of `audit
+  --owner`, `audit --push --owner`, `audit --staged --owner` and `protect check` names
+  the zipapp's own commands: `python .github/relkit.pyz protect install` for a missing,
+  damaged or not executable pre-push hook and for each problem of the commit guard, and
+  `python .github/relkit.pyz update --refresh-guard` (or that installation) for a changed
+  input. The pre-push hook the zipapp guard runs is the reference, which still names its
+  own commands at a push.
+- In a tree on neither layout, where every installation refuses, a missing pre-push or
+  commit hook under either guard, and a missing or damaged piece of the native guard,
+  name `relkit protect install` in a worktree on the pin layout, such as that tree once a
+  branch that has the pin is checked out.
+- A pre-push hook that is not the guard's and has no line marking it as release-kit's,
+  which the installation of either guard refuses to replace, is named with moving it
+  aside, or folding its checks into a compatible dispatcher, before that installation;
+  the reference names reviewing it, then the installation. A hook with that line is still
+  named with reviewing it. On the pin layout the native guard names the same two ways.
+- `protect check` with `--dry-run` or `--plan-hash` points to `relkit protect install
+  --dry-run` in a worktree on the pin layout, the only tree it previews a hook change in.
+- `relkit protect install` refuses a tree on neither layout, and a tree on the zipapp
+  layout under either guard, before it judges the hooks, so a hook release-kit did not
+  write there is not refused with a retry in that tree, which the layout would refuse
+  again.
+
+The cases `audit-owner-guard-names-each-changed-input`,
+`audit-owner-guard-pins-the-release-workflow`,
+`audit-owner-drifted-commit-guard-is-a-warning`,
+`audit-owner-commit-guard-without-its-copy-is-a-warning`,
+`audit-owner-commit-guard-copy-too-old-is-a-warning`,
+`protect-check-names-a-changed-input`, `protect-check-drifted-commit-guard-is-a-warning`,
+`push-missing-guard-alone-asks-no-rewrite` and
+`protect-check-refuses-dry-run-and-plan-hash` hold the texts; so do
+`audit-owner-previous-guard-template-is-withdrawn` and
+`audit-owner-guard-not-utf8-is-drifted`, which differ for [D7](#d7) and [D8](#d8). The
+Rust unit tests in `crates/relkit/src/guard/tests.rs` hold a hook without that line and a
+pre-push or commit hook that is not executable under the zipapp guard, and those in
+`crates/relkit/src/guard/native/tests.rs` the trees on neither layout, the order of the
+installation's refusals and both kinds of hook on the pin layout.
+
+**Why.** A message whose command refuses where it is named is followed once and then
+ignored, and the owner is left to find the command that works.
 
 Made under the maintainer's direction of 2026-11-26 to improve the tool for its purpose.
 
@@ -535,6 +589,15 @@ over the native one of every worktree; when a piece of that native guard is miss
 damaged, its pre-push hook, its record or a copy, it names what is wrong and `relkit
 protect install` in a worktree on the pin layout, which writes every piece again.
 
+The refusals name what works in the tree they are shown in. A tree on neither layout is
+refused as not set up for release-kit before the records of an unfinished update, whose
+remedies end in running `relkit update` again there. A pending receipt of the Python
+update names `python .github/relkit.pyz update --rollback` in the tree the receipt names,
+or else in the tree it was started in, on the zipapp layout: that rollback refuses a
+receipt of another checkout. `--rollback` names, beside the Git commands that put the
+pin and the wrappers back, the restore of docs/updates.md for a move, which also
+replaced the hooks and removed the zipapp.
+
 The cases `update-version-pins-the-next-release-and-rewrites-the-guard-both-hooks-run`,
 `update-current-says-the-release-is-pinned-and-re-pins-nothing`,
 `update-version-refuses-a-changed-input-it-does-not-write-without-refresh-guard`,
@@ -549,12 +612,13 @@ The cases `update-version-pins-the-next-release-and-rewrites-the-guard-both-hook
 `update-refuses-while-an-earlier-update-is-pending`,
 `update-withdrawn-options-name-what-replaced-them`,
 `update-from-a-mirror-needs-the-release-named`,
-`update-refresh-guard-on-the-zipapp-layout-names-both-commands` and
-`update-refresh-guard-in-a-branch-from-before-the-move-names-the-native-commands` hold
+`update-refresh-guard-on-the-zipapp-layout-names-both-commands`,
+`update-refresh-guard-in-a-branch-from-before-the-move-names-the-native-commands` and
+`update-in-a-tree-on-neither-layout-refuses-before-an-unfinished-update` hold
 it; the
-plan's bytes and digest, the re-pinned sets, the restore and the refusal of
-`--refresh-guard` under a damaged native guard are held by the Rust unit tests in
-`crates/relkit/src/update/tests.rs`. The case
+plan's bytes and digest, the re-pinned sets, the restore, the refusal of
+`--refresh-guard` under a damaged native guard and the tree a pending receipt names are
+held by the Rust unit tests in `crates/relkit/src/update/tests.rs`. The case
 `update-json-without-yes-or-dry-run-needs-confirmation` is met by both.
 
 **Why.** The pin and the wrappers are ordinary tracked files, so Git already keeps

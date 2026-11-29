@@ -1,0 +1,43 @@
+description = """
+In a tree with neither .github/relkit.pin nor .github/relkit.pyz no update runs, so
+`relkit update` refuses with exit 2 and says the tree is not set up for release-kit,
+before the records of an unfinished update in the Git directory: the remedies those
+refusals name end in running `relkit update` again, which refuses in this tree. Neither
+record is changed, and nothing is downloaded or staged."""
+
+[fixture]
+mirror = true
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"README.md" = "# Example\n"
+
+[fixture.git_dir."relkit-update.json"]
+text = '{"schema": 1, "state": "pending"}'
+
+[fixture.git_dir."relkit-pyz-layout/record.json"]
+text = '{"schema": 1, "state": "pending"}'
+
+[run]
+args = ["update", "--release", "v1.2.3", "--yes", "--json"]
+
+[run.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+
+[expect]
+exit = 2
+stderr = [
+  "relkit update: ${root} has neither .github/relkit.pin nor .github/relkit.pyz, so it is not set up for release-kit",
+]
+json = """
+{"command": ["update"], "status": "refused", "errors": [{"code": "update_error"}]}
+"""
+staged = []
+mirror_requests = []
+files_absent = [".github/relkit.pin", ".github/relkit", ".github/relkit.pyz"]
+
+[expect.files]
+".git/relkit-update.json" = '{"schema": 1, "state": "pending"}'
+".git/relkit-pyz-layout/record.json" = '{"schema": 1, "state": "pending"}'

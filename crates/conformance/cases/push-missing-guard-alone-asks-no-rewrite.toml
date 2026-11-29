@@ -1,8 +1,10 @@
 description = """
 With --owner the push audit also requires the owner's pre-push guard. A clean push from
 a checkout without it is refused with exit 1 for the guard alone, and the hint to
-rewrite the pushed commits is not given: rewriting them would not cure it.
-push-stdin-private-value is the control that gives the hint."""
+rewrite the pushed commits is not given: rewriting them would not cure it. The tree is on
+neither layout, where `relkit protect install` refuses, so the message names the
+installation from a worktree on the pin layout. push-stdin-private-value is the control
+that gives the hint."""
 
 [fixture]
 remote = true
@@ -46,7 +48,7 @@ json = """
   "errors": [
     {
       "code": "check_failed",
-      "message": "owner pre-push guard is not installed at ${root}/.git/hooks/pre-push; run `relkit protect install`"
+      "message": "owner pre-push guard is not installed at ${root}/.git/hooks/pre-push; run `relkit protect install` in a worktree on the pin layout, such as this one once a branch that has the pin is checked out"
     }
   ]
 }

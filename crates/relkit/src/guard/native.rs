@@ -74,13 +74,32 @@ fn refresh(layout: Layout) -> &'static str {
 /// worktree, that tree among them, and keeps the moved trees' zipapps in `[legacy]`.
 pub const INSTALL_ON_PIN: &str = "`relkit protect install` in a worktree on the pin layout";
 
+/// The installation named in a tree on neither layout, where `relkit protect install`
+/// refuses: this tree reaches the pin layout once a branch that has the pin is checked
+/// out, and another worktree may be on it already.
+pub const INSTALL_FROM_NEITHER: &str = "`relkit protect install` in a worktree on the pin \
+                                        layout, such as this one once a branch that has the \
+                                        pin is checked out";
+
 /// The command a tree on `layout` that the native guard judges rewrites a missing or
 /// damaged piece of that guard with.
 pub(super) fn reinstall(layout: Layout) -> &'static str {
     match layout {
         Layout::Zipapp => INSTALL_ON_PIN,
-        Layout::Pin | Layout::Neither => "`relkit protect install`",
+        Layout::Neither => INSTALL_FROM_NEITHER,
+        Layout::Pin => "`relkit protect install`",
     }
+}
+
+/// Why the tree at `root`, on neither layout, is not one release-kit can judge, install
+/// or update.
+pub fn not_set_up(root: &Path) -> String {
+    format!(
+        "{} has neither {} nor {}, so it is not set up for release-kit",
+        root.display(),
+        pin::PIN_PATH,
+        pin::ZIPAPP_PATH
+    )
 }
 
 /// Whether the hook at `path` is the native guard's pre-push hook, byte for byte. A hook
@@ -128,25 +147,25 @@ pub(super) fn damage(
             "has another pre-push hook at {}, neither its own nor an intact zipapp guard \
              template; {}",
             located.pre_push.display(),
-            replace_hook(bytes, layout)
+            replace_hook(bytes, reinstall(layout))
         )),
         Ok(_) => reviewed(&located.hooks.join(DIRECTORY), layout).err(),
     }
 }
 
-/// What to do with `bytes`, a pre-push hook in the place of the native guard's that is
-/// not its own, for a tree on `layout`: the installation writes the native hook over one
+/// What to do with `bytes`, a pre-push hook in the place of the guard's that is not that
+/// guard's, before `install` writes the guard: an installation writes its hook over one
 /// release-kit wrote, and refuses to replace one it did not, which has to be moved aside
-/// first ([`super::install::foreign`]).
-fn replace_hook(bytes: &[u8], layout: Layout) -> String {
+/// first ([`super::install::foreign`]); the zipapp's installation judges a hook the same
+/// way.
+pub(super) fn replace_hook(bytes: &[u8], install: &str) -> String {
     if super::install::foreign(bytes, MARKER, PRE_PUSH) {
         return format!(
             "release-kit did not write it, so the installation refuses to replace it: move it \
-             aside or fold its checks into a compatible dispatcher, then run {}",
-            reinstall(layout)
+             aside or fold its checks into a compatible dispatcher, then run {install}"
         );
     }
-    format!("review it, then run {}", reinstall(layout))
+    format!("review it, then run {install}")
 }
 
 /// Why the native pre-push guard does not protect publication from the tree at `root`
@@ -185,7 +204,7 @@ pub(super) fn pre_push_problem(
                 "owner pre-push guard has drifted: {path}; pre-push hook {path} is neither the \
                  native release-kit guard nor an intact zipapp guard template, and the native \
                  guard's record is beside it; {}",
-                replace_hook(bytes, layout),
+                replace_hook(bytes, reinstall(layout)),
                 path = path.display()
             ));
         }
@@ -199,18 +218,16 @@ pub(super) fn pre_push_problem(
         }
         return Some(format!(
             "owner pre-push guard has drifted: {path}; pre-push hook {path} is not the \
-             native release-kit guard a tree on the pin layout needs; review it, then run \
-             `relkit protect install`",
+             native release-kit guard a tree on the pin layout needs; {}",
+            replace_hook(bytes, reinstall(layout)),
             path = path.display()
         ));
     }
     if layout == Layout::Neither {
         return Some(format!(
-            "owner pre-push guard cannot judge this tree: {} has neither {} nor {}, so it is \
-             not set up for release-kit; check out a branch that has the pin",
-            root.display(),
-            pin::PIN_PATH,
-            pin::ZIPAPP_PATH
+            "owner pre-push guard cannot judge this tree: {}; check out a branch that has \
+             the pin",
+            not_set_up(root)
         ));
     }
     if !executable(path) {

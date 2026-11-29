@@ -205,15 +205,17 @@ fn a_changed_set_of_pins_names_each_input_that_is_not_pinned_or_not_guarded() {
     fewer.push(("old.toml".to_owned(), "0".repeat(64)));
     repository.install(hook_content(&fewer).as_bytes());
     let workflow = &pins[3].1;
-    // The reference answered this message for the same pins.
+    // The reference answered this message for the same pins, naming its own `relkit`
+    // commands where this one names the zipapp's, which work in a tree on the zipapp
+    // layout (DIFFERENCES.md, dx-guard-7).
     assert_eq!(
         repository.problem().expect("drifted"),
         format!(
             "owner pre-push guard has drifted: {}\n  .github/workflows/release.yml: pinned \
              <not pinned> -> current {workflow}\n  old.toml: pinned {} -> current <not \
              guarded>\nReview these exact inputs and obtain any project-required hook \
-             permission; then run `relkit update --refresh-guard` (or `relkit protect \
-             install`).",
+             permission; then run `python .github/relkit.pyz update --refresh-guard` (or \
+             `python .github/relkit.pyz protect install`).",
             repository.hook("pre-push").display(),
             "0".repeat(64)
         )
@@ -226,8 +228,8 @@ fn only_the_current_template_with_canonical_pins_is_an_intact_guard() {
     let pins = repository.pins();
     let not_intact = format!(
         "owner pre-push guard has drifted: {path}; pre-push hook {path} is not an intact \
-         supported release-kit guard template; review it, then run `relkit protect \
-         install`; manual owner review is required",
+         supported release-kit guard template; review it, then run `python \
+         .github/relkit.pyz protect install`; manual owner review is required",
         path = repository.hook("pre-push").display()
     );
     // The previous template with the current pins: the reference still accepts it.
@@ -248,10 +250,19 @@ fn only_the_current_template_with_canonical_pins_is_an_intact_guard() {
         repository.install(text.as_bytes());
         assert_eq!(repository.problem().as_deref(), Some(not_intact.as_str()));
     }
+    // A byte that is not UTF-8 inside the marker line leaves the hook without the marker,
+    // so both installations refuse to replace it, as one release-kit did not write.
     let mut bytes = current.into_bytes();
     bytes.insert(20, 0xff);
     repository.install(&bytes);
-    assert_eq!(repository.problem().as_deref(), Some(not_intact.as_str()));
+    assert_eq!(
+        repository.problem(),
+        Some(not_intact.replace(
+            "review it, then run",
+            "release-kit did not write it, so the installation refuses to replace it: move \
+             it aside or fold its checks into a compatible dispatcher, then run"
+        ))
+    );
 }
 
 #[test]
@@ -289,7 +300,8 @@ fn a_guard_that_is_not_executable_fails() {
     assert_eq!(
         repository.problem().expect("not executable"),
         format!(
-            "owner pre-push guard is not executable: {}; run `relkit protect install`",
+            "owner pre-push guard is not executable: {}; run `python .github/relkit.pyz \
+             protect install`",
             repository.hook("pre-push").display()
         )
     );
@@ -306,7 +318,8 @@ fn a_commit_guard_or_dispatcher_that_is_not_executable_is_named() {
     assert_eq!(
         commit_guard_problem(&repository.root).expect("not executable"),
         format!(
-            "owner commit guard is not executable: {}; run `relkit protect install`",
+            "owner commit guard is not executable: {}; run `python .github/relkit.pyz \
+             protect install`",
             commit.display()
         )
     );
@@ -399,7 +412,8 @@ fn an_own_commit_hook_that_runs_the_audit_is_accepted() {
     assert_eq!(
         commit_guard_problem(&repository.root).expect("missing"),
         format!(
-            "owner commit guard is not installed at {}; run `relkit protect install`",
+            "owner commit guard is not installed at {}; run `python .github/relkit.pyz \
+             protect install`",
             commit.display()
         )
     );

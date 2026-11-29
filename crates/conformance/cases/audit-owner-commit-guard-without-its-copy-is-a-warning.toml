@@ -45,7 +45,7 @@ json = """
   "warnings": [
     {
       "code": "commit_guard",
-      "message": "owner commit guard runs ${root}/.git/hooks/relkit-commit-guard.pyz, which is missing; run `relkit protect install`"
+      "message": "owner commit guard runs ${root}/.git/hooks/relkit-commit-guard.pyz, which is missing; run `python .github/relkit.pyz protect install`"
     }
   ]
 }

@@ -106,7 +106,9 @@ impl Withdrawn {
                 "Git holds the previous files: before the update is committed, `git restore \
                  --source=HEAD --staged --worktree -- .github/relkit.pin .github/relkit \
                  .github/relkit.ps1 .gitattributes` puts them back, after it `git revert` \
-                 does"
+                 does; a move from the zipapp layout also replaced the hooks, so undo it as \
+                 docs/updates.md describes under \"Restoring a tree moved to the native \
+                 build\""
             }
             Withdrawn::PruneBackups => {
                 "update keeps no backups, since Git holds the previous files; the \
@@ -268,22 +270,22 @@ fn update(
     let cancel = process::interrupts();
     let say = |line: &str| console.say(&format!("relkit update: {line}"));
     let tree = locate(root, cancel)?;
+    // A tree on neither layout is refused first: no update runs in it, so the remedies
+    // the other refusals name, which end in running `relkit update` again, cannot work
+    // from it.
+    let layout = pin::layout(root)?;
+    if layout == Layout::Neither {
+        return Err(refused(guard::native::not_set_up(root)));
+    }
     preconditions(&tree)?;
-    let before = match pin::layout(root)? {
+    let before = match layout {
         Layout::Pin => Before::pinned(root)?,
         Layout::Zipapp if request.refresh_guard => return Err(refused(refresh_on_zipapp(root))),
         Layout::Zipapp => {
             moving::refuse_callers(&tree)?;
             Before::zipapp(root)?
         }
-        Layout::Neither => {
-            return Err(refused(format!(
-                "{} has neither {} nor {}, so it is not set up for release-kit",
-                root.display(),
-                pin::PIN_PATH,
-                pin::ZIPAPP_PATH
-            )));
-        }
+        Layout::Neither => unreachable!("refused above"),
     };
     let source = Source::new(
         BUILD_REPOSITORY,
@@ -870,11 +872,17 @@ fn locate<'a>(root: &'a Path, cancel: &'a Cancel) -> Result<Tree<'a>, Stop> {
 /// implementation, a move that has not finished, a tracked tree with changes.
 fn preconditions(tree: &Tree) -> Result<(), Stop> {
     let receipt = tree.common.join(PYTHON_RECEIPT);
-    if recorded(&receipt)?.is_some_and(|receipt| state(&receipt) == "pending") {
+    if let Some(pending) = recorded(&receipt)?.filter(|receipt| state(receipt) == "pending") {
+        // The rollback refuses a receipt of another checkout, and only a tree on the
+        // zipapp layout has the zipapp that runs it: the receipt names its tree.
+        let started = match pending.get("root").and_then(Value::as_str) {
+            Some(root) => root.to_owned(),
+            None => "the tree it was started in".to_owned(),
+        };
         return Err(refused(format!(
             "an update by the Python implementation did not finish: {} is pending; recover \
-             it with the release-kit that started it (`python {} update --rollback`) before \
-             updating",
+             it with the release-kit that started it (`python {} update --rollback`) in \
+             {started}, with that tree on the zipapp layout, before updating",
             receipt.display(),
             pin::ZIPAPP_PATH
         )));

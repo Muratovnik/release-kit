@@ -71,7 +71,7 @@ json = """
   "errors": [
     {
       "code": "check_failed",
-      "message": "owner pre-push guard has drifted: ${root}/.git/hooks/pre-push\\n  .github/workflows/release.yml: pinned <not pinned> -> current 2b2f45c3c89c051956a06329e5ddf954aa1655b89b4512e80da7f26dc583d0d8\\nReview these exact inputs and obtain any project-required hook permission; then run `relkit update --refresh-guard` (or `relkit protect install`)."
+      "message": "owner pre-push guard has drifted: ${root}/.git/hooks/pre-push\\n  .github/workflows/release.yml: pinned <not pinned> -> current 2b2f45c3c89c051956a06329e5ddf954aa1655b89b4512e80da7f26dc583d0d8\\nReview these exact inputs and obtain any project-required hook permission; then run `python .github/relkit.pyz update --refresh-guard` (or `python .github/relkit.pyz protect install`)."
     }
   ],
   "warnings": []

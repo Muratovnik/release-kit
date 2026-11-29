@@ -147,13 +147,13 @@ pub fn verify(root: &Path, config: Result<&Config, &str>) -> Verdict {
     let install = if native_pre_push {
         native::reinstall(layout)
     } else {
-        "`relkit protect install`"
+        zipapp_install(layout)
     };
     Verdict {
         pre_push: if native_pre_push {
             native::pre_push_problem(root, config, &located, layout, &pre_push)
         } else {
-            zipapp_problem(root, config, &located, pre_push.ok())
+            zipapp_problem(root, config, &located, layout, pre_push.ok())
         },
         commit: if native_hook(&commit_msg, native::COMMIT_MSG) {
             native::commit_problem(&located, layout, &commit_msg)
@@ -273,19 +273,37 @@ pub fn commit_guard_problem(root: &Path) -> Option<String> {
     verify(root, Err("no policy was loaded")).commit
 }
 
-/// Why the zipapp guard does not protect publication from a tree on the zipapp layout
-/// or on neither, or `None`. `hook` holds the bytes of the repository's pre-push hook,
-/// if they could be read.
+/// The command that writes the zipapp guard's hooks again for a tree on `layout` that
+/// the zipapp guard judges. This relkit writes only the native guard, and only in a tree
+/// on the pin layout, so in a tree on the zipapp layout the zipapp's own installation
+/// does it; a tree on neither layout has no zipapp, and the installation there is the
+/// native one from a tree on the pin layout.
+fn zipapp_install(layout: Layout) -> &'static str {
+    match layout {
+        Layout::Zipapp => ZIPAPP_INSTALL,
+        Layout::Neither => native::INSTALL_FROM_NEITHER,
+        Layout::Pin => "`relkit protect install`",
+    }
+}
+
+/// The zipapp's own installation of its guard.
+const ZIPAPP_INSTALL: &str = "`python .github/relkit.pyz protect install`";
+
+/// Why the zipapp guard does not protect publication from the tree at `root` on
+/// `layout`, the zipapp layout or neither, or `None`. `hook` holds the bytes of the
+/// repository's pre-push hook, if they could be read.
 fn zipapp_problem(
     root: &Path,
     config: Result<&Config, &str>,
     located: &Located,
+    layout: Layout,
     hook: Option<Vec<u8>>,
 ) -> Option<String> {
     let path = &located.pre_push;
+    let install = zipapp_install(layout);
     let Some(bytes) = hook else {
         return Some(format!(
-            "owner pre-push guard is not installed at {}; run `relkit protect install`",
+            "owner pre-push guard is not installed at {}; run {install}",
             path.display()
         ));
     };
@@ -297,24 +315,31 @@ fn zipapp_problem(
         Err(error) => return Some(format!("owner pre-push guard cannot be verified: {error}")),
     };
     // Bytes that are not UTF-8 are no template; the reference stops with a decoding error.
-    let text = String::from_utf8(bytes)
-        .ok()
-        .map(|text| universal_newlines(&text));
+    let text = std::str::from_utf8(&bytes).ok().map(universal_newlines);
     if text.as_deref() != Some(hook_content(&current).as_str()) {
         let Some(recorded) = text.as_deref().and_then(recorded) else {
             return Some(format!(
                 "owner pre-push guard has drifted: {path}; pre-push hook {path} is not an \
-                 intact supported release-kit guard template; review it, then run `relkit \
-                 protect install`; manual owner review is required",
+                 intact supported release-kit guard template; {}; manual owner review is \
+                 required",
+                native::replace_hook(&bytes, install),
                 path = path.display()
             ));
         };
         let changes = digest_changes(&recorded, &current);
         if !changes.is_empty() {
+            let refresh = match layout {
+                Layout::Zipapp => {
+                    "`python .github/relkit.pyz update --refresh-guard` (or `python \
+                     .github/relkit.pyz protect install`)"
+                }
+                Layout::Pin | Layout::Neither => {
+                    "`relkit update --refresh-guard` (or `relkit protect install`)"
+                }
+            };
             return Some(format!(
                 "owner pre-push guard has drifted: {}\n  {}\nReview these exact inputs and \
-                 obtain any project-required hook permission; then run `relkit update \
-                 --refresh-guard` (or `relkit protect install`).",
+                 obtain any project-required hook permission; then run {refresh}.",
                 path.display(),
                 changes.join("\n  ")
             ));
@@ -323,7 +348,7 @@ fn zipapp_problem(
     }
     if !executable(path) {
         return Some(format!(
-            "owner pre-push guard is not executable: {}; run `relkit protect install`",
+            "owner pre-push guard is not executable: {}; run {install}",
             path.display()
         ));
     }
@@ -339,7 +364,7 @@ fn zipapp_problem(
 /// chaining the check into an existing hook is the documented alternative to the
 /// managed guard. `hook` is what reading the repository's commit-msg hook answered, and
 /// `install` the command that rewrites the hook: under the native pre-push hook, the
-/// native guard's installation.
+/// native guard's installation, otherwise the zipapp guard's ([`zipapp_install`]).
 fn zipapp_commit_problem(
     located: &Located,
     hook: std::io::Result<Vec<u8>>,

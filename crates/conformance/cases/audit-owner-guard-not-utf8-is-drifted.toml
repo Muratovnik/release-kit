@@ -51,7 +51,7 @@ json = """
   "errors": [
     {
       "code": "check_failed",
-      "message": "owner pre-push guard has drifted: ${root}/.git/hooks/pre-push; pre-push hook ${root}/.git/hooks/pre-push is not an intact supported release-kit guard template; review it, then run `relkit protect install`; manual owner review is required"
+      "message": "owner pre-push guard has drifted: ${root}/.git/hooks/pre-push; pre-push hook ${root}/.git/hooks/pre-push is not an intact supported release-kit guard template; review it, then run `python .github/relkit.pyz protect install`; manual owner review is required"
     }
   ],
   "warnings": []

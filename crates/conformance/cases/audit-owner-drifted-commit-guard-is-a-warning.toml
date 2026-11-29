@@ -52,7 +52,7 @@ json = """
   "warnings": [
     {
       "code": "commit_guard",
-      "message": "owner commit guard has drifted: ${root}/.git/hooks/commit-msg; run `relkit protect install`"
+      "message": "owner commit guard has drifted: ${root}/.git/hooks/commit-msg; run `python .github/relkit.pyz protect install`"
     }
   ]
 }

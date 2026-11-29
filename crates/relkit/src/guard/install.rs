@@ -274,13 +274,18 @@ pub fn plan_with_pin(
     project: &Path,
 ) -> Result<Plan, String> {
     let layout = pin::layout(root).map_err(|fault| fault.to_string())?;
-    // Under the native guard a tree on the zipapp layout is refused before its hooks are
-    // judged, so that a pre-push hook the installation would not replace is named with the
-    // installation from a worktree on the pin layout, not with a retry in this tree.
-    if layout == Layout::Zipapp && pin.is_none() {
-        let located = Located::find(root)?;
-        if located.native_installed() {
-            return Err(zipapp_refusal(root, &located));
+    // A tree this relkit installs nothing in is refused before its hooks are judged, so
+    // that a pre-push hook the installation would not replace is named with what works
+    // from this tree, not with a retry here that refuses again.
+    match layout {
+        Layout::Pin => {}
+        Layout::Zipapp if pin.is_some() => {}
+        Layout::Zipapp => return Err(zipapp_refusal(root, &Located::find(root)?)),
+        Layout::Neither => {
+            return Err(format!(
+                "{}; check out a branch that has the pin",
+                native::not_set_up(root)
+            ));
         }
     }
     let located = check_located(root, project)?;
@@ -288,20 +293,6 @@ pub fn plan_with_pin(
     let commit_copy = guard.join(native::WRAPPER);
     let effective = &located.effective_pre_push;
     let dispatcher = !same_path(effective, &located.pre_push);
-    match layout {
-        Layout::Pin => {}
-        Layout::Zipapp if pin.is_some() => {}
-        Layout::Zipapp => return Err(zipapp_refusal(root, &located)),
-        Layout::Neither => {
-            return Err(format!(
-                "{} has neither {} nor {}, so it is not set up for release-kit; check out a \
-                 branch that has the pin",
-                root.display(),
-                pin::PIN_PATH,
-                pin::ZIPAPP_PATH
-            ));
-        }
-    }
     let config = config::load(root).map_err(|error| error.to_string())?;
 
     let skipped_commit = read_optional(&located.commit_msg)?

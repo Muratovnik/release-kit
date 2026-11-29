@@ -60,7 +60,7 @@ json = """
   "errors": [
     {
       "code": "check_failed",
-      "message": "owner pre-push guard has drifted: ${root}/.git/hooks/pre-push\\n  .betterleaks.toml: pinned <absent> -> current 27630a96d6c55755cc37620f3933d5cab94b1eb78a726a32e11212972525d76e\\n  relkit.toml: pinned bf1d96434a0ac1a39f6d0a7b3c4d9ac52438c833788fc66d65a0d84728d8a321 -> current 0554dcfd8487e7ccdf0a87cba8d7448b6f5ea2a132c1d1d9c2d9fc26dcceac6f\\nReview these exact inputs and obtain any project-required hook permission; then run `relkit update --refresh-guard` (or `relkit protect install`)."
+      "message": "owner pre-push guard has drifted: ${root}/.git/hooks/pre-push\\n  .betterleaks.toml: pinned <absent> -> current 27630a96d6c55755cc37620f3933d5cab94b1eb78a726a32e11212972525d76e\\n  relkit.toml: pinned bf1d96434a0ac1a39f6d0a7b3c4d9ac52438c833788fc66d65a0d84728d8a321 -> current 0554dcfd8487e7ccdf0a87cba8d7448b6f5ea2a132c1d1d9c2d9fc26dcceac6f\\nReview these exact inputs and obtain any project-required hook permission; then run `python .github/relkit.pyz update --refresh-guard` (or `python .github/relkit.pyz protect install`)."
     }
   ],
   "warnings": []

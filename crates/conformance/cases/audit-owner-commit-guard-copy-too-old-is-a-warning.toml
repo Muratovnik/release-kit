@@ -64,7 +64,7 @@ json = """
   "warnings": [
     {
       "code": "commit_guard",
-      "message": "owner commit guard runs release-kit 0.33.0, which has no `audit --commit`; run `relkit protect install`"
+      "message": "owner commit guard runs release-kit 0.33.0, which has no `audit --commit`; run `python .github/relkit.pyz protect install`"
     }
   ]
 }

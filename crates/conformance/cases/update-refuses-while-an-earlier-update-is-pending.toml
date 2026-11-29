@@ -1,7 +1,8 @@
 description = """
 `relkit update` refuses with exit 2, before it reads the release or the tree, while an
 earlier update has not finished: a pending receipt of the Python implementation's update
-in the Git directory names the zipapp that can recover it, and a pending record of a move
+in the Git directory names the zipapp that can recover it and the tree on the zipapp
+layout it runs in, which this tree on the pin layout is not, and a pending record of a move
 to the native build names docs/updates.md, which describes putting the tree and the hooks
 back. Neither is changed, and nothing is downloaded or staged."""
 
@@ -30,6 +31,7 @@ exit = 2
 stderr = [
   "relkit update: an update by the Python implementation did not finish: ${root}/.git/relkit-update.json is pending",
   "`python .github/relkit.pyz update --rollback`",
+  "in the tree it was started in, with that tree on the zipapp layout, before updating",
 ]
 json = """
 {"command": ["update"], "status": "refused", "errors": [{"code": "update_error"}]}
