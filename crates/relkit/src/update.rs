@@ -238,13 +238,9 @@ struct Tree<'a> {
 }
 
 impl Tree<'_> {
-    /// The worktree whose Git directory holds the hooks: the main worktree when the
-    /// common Git directory is its `.git`, else this tree.
+    /// The worktree whose Git directory holds the hooks ([`install::project`]).
     fn project(&self) -> PathBuf {
-        match (self.common.file_name(), self.common.parent()) {
-            (Some(name), Some(parent)) if name == ".git" => parent.to_owned(),
-            _ => self.root.to_owned(),
-        }
+        install::project(self.root, &self.common)
     }
 
     /// Run Git in the tree and return its standard output, refusing on a failure.

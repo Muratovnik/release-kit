@@ -367,8 +367,11 @@ review, and the commit is not blocked.
 **What differs.** In a tree with `.github/relkit.pyz` and no pin, `relkit protect
 install` refuses with exit 2. It names `relkit update`, which moves the repository to
 the native build, and the reference's own command, `python .github/relkit.pyz protect
-install`. The reference writes its guard, whose hooks run Python
-(`protect-install-refuses-a-tree-on-the-zipapp-layout`).
+install`. It refuses so in a linked worktree too, whose hooks lie in the main worktree's
+Git directory, where a linked worktree on the pin layout plans the native guard. The
+reference writes its guard, whose hooks run Python
+(`protect-install-refuses-a-tree-on-the-zipapp-layout`,
+`protect-install-in-a-linked-worktree-refuses-or-plans-by-its-layout`).
 
 **Why.** The Rust implementation writes no hook that starts Python.
 

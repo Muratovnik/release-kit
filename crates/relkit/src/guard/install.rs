@@ -174,7 +174,19 @@ fn zipapp_refusal(root: &Path) -> String {
 /// Read the installation for the tree at `root`, resolved, refusing what the guard
 /// cannot be installed over. Nothing is written.
 pub fn plan(root: &Path, cancel: &Cancel) -> Result<Plan, String> {
-    plan_with_pin(root, cancel, None, root)
+    let located = Located::find(root)?;
+    let common = located.hooks.parent().unwrap_or(root);
+    plan_with_pin(root, cancel, None, &project(root, common))
+}
+
+/// The worktree whose Git directory holds the hooks of the tree at `root`, whose common
+/// Git directory is `common`: the main worktree when that directory is its `.git`, as for
+/// a linked worktree, else the tree itself. The hooks and the guard stay inside it.
+pub fn project(root: &Path, common: &Path) -> PathBuf {
+    match (common.file_name(), common.parent()) {
+        (Some(name), Some(parent)) if name == ".git" => parent.to_owned(),
+        _ => root.to_owned(),
+    }
 }
 
 /// Whether a guard is installed in the repository of the tree at `root`: its pre-push
@@ -188,8 +200,8 @@ pub fn installed(root: &Path) -> Result<bool, String> {
 /// Refuse the hooks the guard cannot be installed over, before anything else is read:
 /// a `core.hooksPath` dispatcher that does not chain to it and a repository pre-push
 /// hook release-kit did not write. `relkit update` calls it before it downloads.
-/// The hooks and the guard must stay inside `project`: the tree at `root`, or for
-/// `relkit update` in a linked worktree the main worktree, whose Git directory holds them.
+/// The hooks and the guard must stay inside `project`, the worktree whose Git directory
+/// holds them ([`project`]): for a linked worktree, the main worktree.
 pub fn check_hooks(root: &Path, project: &Path) -> Result<(), String> {
     check_located(root, project).map(|_| ())
 }

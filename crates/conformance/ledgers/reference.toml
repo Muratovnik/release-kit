@@ -29,6 +29,7 @@
 "protect-install-writes-the-native-guard-that-a-real-push-runs" = "DIFFERENCES.md#dx-guard-1"
 "protect-install-commit-guard-judges-commits-through-git" = "DIFFERENCES.md#dx-guard-1"
 "protect-install-refuses-a-tree-on-the-zipapp-layout" = "DIFFERENCES.md#dx-guard-5"
+"protect-install-in-a-linked-worktree-refuses-or-plans-by-its-layout" = "DIFFERENCES.md#dx-guard-5"
 "release-unlock-and-abandon-refuse-in-a-tree-on-the-zipapp-layout" = "DIFFERENCES.md#dx-release-1"
 "commit-owner-change-to-a-guarded-input-warns-by-name" = "DIFFERENCES.md#dx-guard-4"
 "commit-owner-rename-out-of-a-guarded-input-warns-and-fails-on-its-finding" = "DIFFERENCES.md#dx-guard-4"
