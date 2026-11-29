@@ -4,8 +4,9 @@
 //! On Windows a child starts suspended, is put in a job object whose processes die when
 //! its last handle closes, and only then runs, so nothing it starts escapes the job. It
 //! has no console of its own, so a Ctrl-C at relkit's console reaches relkit rather than
-//! the child. Ending a run terminates the job and waits until each process that was in it
-//! is gone, which is also when its working directory is released.
+//! the child; only a child that stands in for relkit shares that console. Ending a run
+//! terminates the job and waits until each process that was in it is gone, which is also
+//! when its working directory is released.
 //! On Unix a child leads its own process group. Ending a run sends the group SIGTERM,
 //! allows five seconds, then sends SIGKILL, and `killpg(group, 0)` confirms the group is
 //! gone. A run ends when its leader exits, when its time runs out or when it is cancelled;
@@ -136,8 +137,21 @@ pub enum RunError {
 
 /// Start `command` contained as the module says, its program running.
 fn start(command: Command) -> io::Result<Box<dyn ChildWrapper>> {
+    started(command, platform::contain)
+}
+
+/// Start `command` contained as the module says, its program running, except that it
+/// shares relkit's console, so a Ctrl-C there reaches it: for a child that stands in for
+/// relkit itself, such as a pinned build. Without a console here it gets none, rather than
+/// a window of its own.
+#[cfg(windows)]
+pub(crate) fn start_sharing_console(command: Command) -> io::Result<Box<dyn ChildWrapper>> {
+    started(command, platform::contain_sharing_console)
+}
+
+fn started(command: Command, contain: fn(&mut CommandWrap)) -> io::Result<Box<dyn ChildWrapper>> {
     let mut wrapped = CommandWrap::from(command);
-    platform::contain(&mut wrapped);
+    contain(&mut wrapped);
     let mut child = spawn(&mut wrapped)?;
     // A child that cannot be resumed is ended when it is dropped here.
     platform::resume(&mut child)?;
@@ -351,12 +365,13 @@ mod platform {
         KillOnDrop,
     };
     use windows::Win32::Foundation::{ERROR_INVALID_PARAMETER, HANDLE, WAIT_OBJECT_0};
+    use windows::Win32::System::Console::GetConsoleWindow;
     use windows::Win32::System::JobObjects::{
         IsProcessInJob, JobObjectBasicProcessIdList, QueryInformationJobObject,
     };
     use windows::Win32::System::Threading::{
-        CREATE_NO_WINDOW, CREATE_SUSPENDED, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-        PROCESS_SYNCHRONIZE, ResumeThread, WaitForSingleObject,
+        CREATE_NO_WINDOW, CREATE_SUSPENDED, OpenProcess, PROCESS_CREATION_FLAGS,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, ResumeThread, WaitForSingleObject,
     };
     use windows::core::BOOL;
 
@@ -367,7 +382,22 @@ mod platform {
     /// walking every thread on the machine, which takes tens of milliseconds. [`resume`]
     /// resumes its one thread by the handle its start returned.
     pub fn contain(command: &mut CommandWrap) {
-        command.wrap(CreationFlags((CREATE_NO_WINDOW | CREATE_SUSPENDED).0));
+        contain_with(command, CREATE_NO_WINDOW);
+    }
+
+    /// As [`contain`], with this process's console shared when it has one.
+    pub fn contain_sharing_console(command: &mut CommandWrap) {
+        // SAFETY: plain call; it only reads this process's console.
+        let console = if unsafe { GetConsoleWindow() }.is_invalid() {
+            CREATE_NO_WINDOW
+        } else {
+            PROCESS_CREATION_FLAGS(0)
+        };
+        contain_with(command, console);
+    }
+
+    fn contain_with(command: &mut CommandWrap, console: PROCESS_CREATION_FLAGS) {
+        command.wrap(CreationFlags((console | CREATE_SUSPENDED).0));
         command.wrap(JobObject);
         command.wrap(KillOnDrop);
     }
@@ -772,10 +802,22 @@ mod tests {
         );
     }
 
-    /// Start `role` contained, with its standard output piped back, and a channel that
-    /// gets `true` when the helper announces itself and `false` when its output closes.
+    /// Each way a contained child starts on Windows: as a command relkit runs, and as a
+    /// pinned build relkit hands an invocation to.
     #[cfg(windows)]
-    fn started(role: &str) -> (Box<dyn ChildWrapper>, mpsc::Receiver<bool>) {
+    type Start = fn(Command) -> io::Result<Box<dyn ChildWrapper>>;
+    #[cfg(windows)]
+    const STARTS: [(&str, Start); 2] = [
+        ("a command", start),
+        ("a build sharing the console", start_sharing_console),
+    ];
+
+    /// Start `role` contained by `start`, with its standard output piped back, and a
+    /// channel that gets `true` when the helper announces itself and `false` when its
+    /// output closes. A start that leaves the job wrapper to resume the child fails here:
+    /// its thread is then running already, not suspended once.
+    #[cfg(windows)]
+    fn launched(role: &str, start: Start) -> (Box<dyn ChildWrapper>, mpsc::Receiver<bool>) {
         use std::io::BufRead;
         let mut command = helper(role);
         command.stdout(Stdio::piped()).stderr(Stdio::null());
@@ -802,26 +844,29 @@ mod tests {
         use windows::Win32::Foundation::HANDLE;
         use windows::Win32::System::JobObjects::IsProcessInJob;
         use windows::core::BOOL;
-        let (mut child, lines) = started("announce-with-grandchild");
-        let job = platform::job_of(child.as_ref()).expect("job");
-        let mut member = BOOL(0);
-        // SAFETY: both handles are open while `child` and `job` are; `member` is writable.
-        unsafe {
-            IsProcessInJob(
-                HANDLE(leader(&mut child).as_raw_handle()),
-                Some(HANDLE(job.as_handle().as_raw_handle())),
-                &mut member,
-            )
+        for (what, start) in STARTS {
+            let (mut child, lines) = launched("announce-with-grandchild", start);
+            let job = platform::job_of(child.as_ref()).expect("job");
+            let mut member = BOOL(0);
+            // SAFETY: both handles are open while `child` and `job` are; `member` is
+            // writable.
+            unsafe {
+                IsProcessInJob(
+                    HANDLE(leader(&mut child).as_raw_handle()),
+                    Some(HANDLE(job.as_handle().as_raw_handle())),
+                    &mut member,
+                )
+            }
+            .expect("job membership");
+            assert!(member.as_bool(), "{what}: the child is outside its job");
+            assert_eq!(
+                lines.recv_timeout(TREE_ENDED_WITHIN),
+                Ok(true),
+                "{what}: the child never ran"
+            );
+            platform::stop(&mut child, true).expect("stopped");
+            assert_eq!(lines.recv_timeout(TREE_ENDED_WITHIN), Ok(false), "{what}");
         }
-        .expect("job membership");
-        assert!(member.as_bool(), "the child is outside its job");
-        assert_eq!(
-            lines.recv_timeout(TREE_ENDED_WITHIN),
-            Ok(true),
-            "the child never ran"
-        );
-        platform::stop(&mut child, true).expect("stopped");
-        assert_eq!(lines.recv_timeout(TREE_ENDED_WITHIN), Ok(false));
     }
 
     /// A child dropped without being stopped, as on a panic inside a run, takes its whole
@@ -829,10 +874,12 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn dropping_a_started_child_ends_its_whole_tree() {
-        let (child, lines) = started("announce-with-grandchild");
-        assert_eq!(lines.recv_timeout(TREE_ENDED_WITHIN), Ok(true));
-        drop(child);
-        assert_eq!(lines.recv_timeout(TREE_ENDED_WITHIN), Ok(false));
+        for (what, start) in STARTS {
+            let (child, lines) = launched("announce-with-grandchild", start);
+            assert_eq!(lines.recv_timeout(TREE_ENDED_WITHIN), Ok(true), "{what}");
+            drop(child);
+            assert_eq!(lines.recv_timeout(TREE_ENDED_WITHIN), Ok(false), "{what}");
+        }
     }
 
     #[cfg(unix)]

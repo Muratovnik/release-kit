@@ -385,18 +385,7 @@ fn hand_over(entry: &Path, command: Command) -> ExitCode {
 /// that ends with this process, and wait for it: its exit code as `ExitProcess` takes it.
 #[cfg(windows)]
 pub fn run_contained(command: Command) -> std::io::Result<i32> {
-    use process_wrap::std::{CommandWrap, CreationFlags, JobObject, KillOnDrop};
-    use windows::Win32::System::Console::GetConsoleWindow;
-    use windows::Win32::System::Threading::CREATE_NO_WINDOW;
-    let mut wrapped = CommandWrap::from(command);
-    // SAFETY: plain call; it only reads this process's console.
-    if unsafe { GetConsoleWindow() }.is_invalid() {
-        // Without a console here the child would get a window of its own.
-        wrapped.wrap(CreationFlags(CREATE_NO_WINDOW.0));
-    }
-    wrapped.wrap(JobObject);
-    wrapped.wrap(KillOnDrop);
-    let mut child = wrapped.spawn()?;
+    let mut child = process::start_sharing_console(command)?;
     // The leader alone is waited for; dropping the child then ends whatever it left
     // running in the job.
     let status = process::leader(&mut child).wait()?;
