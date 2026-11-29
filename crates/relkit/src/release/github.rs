@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::repo::{Logged, Ran, Repo, TIMEOUT, exited};
+use super::repo::{Logged, Ran, Repo, TIMEOUT, exited, without_url_credentials};
 use super::semver::Version;
 use super::{Error, Published, Result, refused};
 use crate::output;
@@ -351,9 +351,11 @@ impl GitHub<'_> {
             } else {
                 &ran.stderr
             };
+            // Masked before it is cut, so no cut can leave a token without its URL.
+            let detail = String::from_utf8_lossy(&without_url_credentials(stream)).into_owned();
             return Err(refused(format!(
                 "GitHub's signed release attestation for {tag} could not be verified: {}",
-                last_characters(pystr::strip(&String::from_utf8_lossy(stream)), 500)
+                last_characters(pystr::strip(&detail), 500)
             )));
         }
         let payload: Value = serde_json::from_slice(&ran.stdout)

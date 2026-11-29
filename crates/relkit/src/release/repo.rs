@@ -427,7 +427,7 @@ pub fn append_to(path: &Path, bytes: &[u8], own_line: bool) -> std::io::Result<(
 /// replaced by `***`: a scheme, `://`, then an authority up to `/`, `?`, `#`, a space or
 /// a quote, its user information everything before its last `@`. An address such as
 /// `git@host:path` carries no password and stays as it is.
-fn without_url_credentials(output: &[u8]) -> Vec<u8> {
+pub fn without_url_credentials(output: &[u8]) -> Vec<u8> {
     let scheme_byte = |byte: u8| byte.is_ascii_alphanumeric() || b"+.-".contains(&byte);
     let ends_authority =
         |byte: u8| byte.is_ascii_whitespace() || b"/?#\"'`<>()[]{},;".contains(&byte);

@@ -21,7 +21,7 @@ use std::time::Duration;
 use regex::Regex;
 use serde_json::Value;
 
-use super::repo::{Logged, Ran, Repo, append_to, child_environment};
+use super::repo::{Logged, Ran, Repo, append_to, child_environment, without_url_credentials};
 use super::{Error, Result, refused, saved};
 use crate::config::release::fill_fields;
 use crate::config::{self, Release};
@@ -508,10 +508,12 @@ fn project_failure(
     if shown.chars().count() > COMMAND_WIDTH {
         shown = shown.chars().take(COMMAND_WIDTH - 3).collect::<String>() + "...";
     }
+    // The quoted lines reach standard error, the JSON and CI logs: each URL in them
+    // loses its user information, masked before a line is cut to its width.
     let output = format!(
         "{}\n{}",
-        String::from_utf8_lossy(&ended.stderr),
-        String::from_utf8_lossy(&ended.stdout)
+        String::from_utf8_lossy(&without_url_credentials(&ended.stderr)),
+        String::from_utf8_lossy(&without_url_credentials(&ended.stdout))
     );
     let mut message = format!("{label} `{shown}` exited {}", ended.code);
     let lines = failure_lines(&output);
