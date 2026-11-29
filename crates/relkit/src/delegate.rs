@@ -32,6 +32,10 @@
 //! working directory is in, at its top as `git rev-parse --show-toplevel` gives it.
 //! Without `--root` the pinned build runs from that top, as the hooks run it, because
 //! every command takes `.` as its repository and a subdirectory is not one.
+//!
+//! Git is asked for that top only when a walk up from the repository the invocation
+//! names cannot rule out a pin ([`walk`]): starting Git would otherwise be most of what
+//! a short command costs in a repository without one.
 
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
@@ -45,6 +49,8 @@ use crate::git;
 use crate::pin::{self, Asset, Layout, Pin};
 use crate::process::{self, Cancel};
 use crate::wrappers::{self, Host};
+
+mod walk;
 
 /// The variable that keeps the installed relkit when it is `0`.
 pub const ENVIRONMENT: &str = "RELKIT_DELEGATE";
@@ -92,6 +98,9 @@ pub trait Facts {
     /// Whether this process runs an entry of the binary cache.
     fn running_from_cache(&self) -> bool;
     fn variable(&self, name: &str) -> Option<OsString>;
+    /// Whether a pin may decide for the repository `directory` is in, so that its top has
+    /// to be looked up: false when no tree there can hold one.
+    fn may_be_pinned(&self, directory: &Path) -> bool;
     /// The top of the Git working tree `directory` is in, if it is in one.
     fn top(&self, directory: &Path) -> Option<PathBuf>;
 }
@@ -106,6 +115,10 @@ impl Facts for Here {
 
     fn variable(&self, name: &str) -> Option<OsString> {
         std::env::var_os(name)
+    }
+
+    fn may_be_pinned(&self, directory: &Path) -> bool {
+        walk::may_be_pinned(directory, &|name| self.variable(name))
     }
 
     fn top(&self, directory: &Path) -> Option<PathBuf> {
@@ -127,7 +140,11 @@ pub fn decide(arguments: &[OsString], facts: &impl Facts) -> Result<Decision, St
         return Ok(Decision::Itself(Itself::Update));
     }
     let root = root_argument(options);
-    let Some(top) = facts.top(Path::new(root.unwrap_or(OsStr::new(".")))) else {
+    let start = Path::new(root.unwrap_or(OsStr::new(".")));
+    if !facts.may_be_pinned(start) {
+        return Ok(Decision::Itself(Itself::Unpinned));
+    }
+    let Some(top) = facts.top(start) else {
         return Ok(Decision::Itself(Itself::Unpinned));
     };
     match pin::layout(&top).map_err(|fault| fault.to_string())? {

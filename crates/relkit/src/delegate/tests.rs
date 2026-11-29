@@ -1,13 +1,21 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::panic::{self, AssertUnwindSafe};
 
 use super::*;
+
+/// A walk that tells whether a pin may decide, as [`walk::may_be_pinned`] does.
+type Walker = fn(&Path, &dyn Fn(&str) -> Option<OsString>) -> bool;
 
 /// Facts set by a test, recording each directory the top was looked up from.
 #[derive(Default)]
 struct Fake {
     cached: bool,
     variables: HashMap<&'static str, OsString>,
+    /// The walk before the lookup; without one the top is always looked up.
+    walk: Option<Walker>,
+    /// Whether Git looks the top up; else it is `top`.
+    git: bool,
     top: Option<PathBuf>,
     lookups: RefCell<Vec<PathBuf>>,
 }
@@ -21,9 +29,18 @@ impl Facts for Fake {
         self.variables.get(name).cloned()
     }
 
+    fn may_be_pinned(&self, directory: &Path) -> bool {
+        self.walk
+            .is_none_or(|walk| walk(directory, &|name| self.variable(name)))
+    }
+
     fn top(&self, directory: &Path) -> Option<PathBuf> {
         self.lookups.borrow_mut().push(directory.to_owned());
-        self.top.clone()
+        if self.git {
+            top(directory)
+        } else {
+            self.top.clone()
+        }
     }
 }
 
@@ -303,5 +320,283 @@ fn a_contained_child_passes_all_of_its_exit_code() {
         command.args(["/d", "/c", &format!("exit {}", code as i32)]);
         let passed = run_contained(command).expect("ran");
         assert_eq!(passed as u32, code);
+    }
+}
+
+/// A directory of its own for a walk's fixture, resolved. A walk from it must not need
+/// Git already, or no case below could show the walk deciding anything.
+fn walk_base() -> (tempfile::TempDir, PathBuf) {
+    let directory = tempfile::tempdir().expect("directory");
+    let base = dunce::canonicalize(directory.path()).expect("canonical");
+    assert!(
+        !walk::may_be_pinned(&base, &|_| None),
+        "a pin or a repository naming another working tree is above {}",
+        base.display()
+    );
+    (directory, base)
+}
+
+/// The decision for `audit --root directory`, with `walk` before Git looks the top up,
+/// and the directories the top was looked up from.
+fn decided_with(
+    walk: Walker,
+    directory: &Path,
+    variables: &[(&'static str, &str)],
+) -> (Result<Decision, String>, Vec<PathBuf>) {
+    let facts = Fake {
+        walk: Some(walk),
+        git: true,
+        variables: variables
+            .iter()
+            .map(|(name, value)| (*name, OsString::from(value)))
+            .collect(),
+        ..Fake::default()
+    };
+    let root = directory.to_string_lossy();
+    let decision = decide(&arguments(&["audit", "--root", &root]), &facts);
+    (decision, facts.lookups.into_inner())
+}
+
+fn write(path: &Path, text: &str) {
+    std::fs::create_dir_all(path.parent().expect("parent")).expect("directories");
+    std::fs::write(path, text).expect("write");
+}
+
+/// A repository `a` beside a tree `b` that holds a pin and that `a`'s `core.worktree`
+/// names, so that Git gives `b` as the top from `a`.
+fn worktree_elsewhere(base: &Path) -> (PathBuf, PathBuf) {
+    let a = base.join("a");
+    let b = base.join("b");
+    std::fs::create_dir_all(&a).expect("a");
+    write(&b.join(pin::PIN_PATH), "format 1\n");
+    git(&a, &["init", "--quiet"]);
+    let named = b.to_string_lossy().replace('\\', "/");
+    git(&a, &["config", "core.worktree", &named]);
+    (a, b)
+}
+
+/// The pinned build `b` holds is the one decided, as Git gives `b` for the top.
+fn assert_delegated_to(decision: Result<Decision, String>, b: &Path, from: &Path) {
+    match decision {
+        Ok(Decision::Delegate { top, cwd: None }) => assert_eq!(
+            dunce::canonicalize(&top).expect("canonical"),
+            b,
+            "from {}",
+            from.display()
+        ),
+        other => panic!("from {}: {other:?}", from.display()),
+    }
+}
+
+fn a_tree_without_a_pin_starts_no_git(walk: Walker) {
+    let (_directory, base) = walk_base();
+    let repository = base.join("repository");
+    let deep = repository.join("a").join("b");
+    std::fs::create_dir_all(&deep).expect("directories");
+    git(&repository, &["init", "--quiet"]);
+    for from in [&repository, &deep] {
+        let (decision, lookups) = decided_with(walk, from, &[]);
+        assert_eq!(decision, Ok(Decision::Itself(Itself::Unpinned)));
+        assert_eq!(lookups, Vec::<PathBuf>::new(), "from {}", from.display());
+    }
+}
+
+fn a_linked_worktree_without_a_pin_starts_no_git(walk: Walker) {
+    let (_directory, base) = walk_base();
+    let main = base.join("main");
+    let linked = base.join("linked");
+    std::fs::create_dir_all(&main).expect("main");
+    git(&main, &["init", "--quiet", "-b", "main"]);
+    git(
+        &main,
+        &[
+            "-c",
+            "user.name=Example",
+            "-c",
+            "user.email=dev@example.invalid",
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "-m",
+            "first",
+        ],
+    );
+    git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "linked",
+            &linked.to_string_lossy(),
+        ],
+    );
+    assert!(linked.join(".git").is_file(), "a linked worktree's .git");
+    let (decision, lookups) = decided_with(walk, &linked, &[]);
+    assert_eq!(decision, Ok(Decision::Itself(Itself::Unpinned)));
+    assert_eq!(lookups, Vec::<PathBuf>::new());
+}
+
+fn a_git_variable_asks_git(walk: Walker) {
+    let (_directory, base) = walk_base();
+    git(&base, &["init", "--quiet"]);
+    for (name, value) in walk::VARIABLES
+        .iter()
+        .map(|name| (*name, "elsewhere"))
+        .chain([("GIT_DIR", "")])
+    {
+        let (decision, lookups) = decided_with(walk, &base, &[(name, value)]);
+        assert_eq!(decision, Ok(Decision::Itself(Itself::Unpinned)), "{name}");
+        assert_eq!(lookups, std::slice::from_ref(&base), "{name}={value:?}");
+    }
+}
+
+fn a_working_tree_elsewhere_keeps_its_pin(walk: Walker) {
+    let (_directory, base) = walk_base();
+    let (a, b) = worktree_elsewhere(&base);
+    let (decision, lookups) = decided_with(walk, &a, &[]);
+    assert_delegated_to(decision, &b, &a);
+    assert_eq!(lookups, [a]);
+}
+
+fn an_include_asks_git(walk: Walker) {
+    let (_directory, base) = walk_base();
+    for (name, key) in [
+        ("include", "include.path"),
+        ("include-if", "includeIf.gitdir:elsewhere/.path"),
+    ] {
+        let repository = base.join(name);
+        std::fs::create_dir_all(&repository).expect("repository");
+        git(&repository, &["init", "--quiet"]);
+        git(&repository, &["config", key, "other.config"]);
+        let (decision, lookups) = decided_with(walk, &repository, &[]);
+        assert_eq!(decision, Ok(Decision::Itself(Itself::Unpinned)), "{name}");
+        assert_eq!(lookups, [repository], "{name}");
+    }
+}
+
+fn a_repository_git_passes_keeps_the_pin_the_next_one_names(walk: Walker) {
+    let (_directory, base) = walk_base();
+    let (a, b) = worktree_elsewhere(&base);
+    // Git takes none of these for a repository and goes on up to `a`. None is named
+    // `HEAD` or `config` in any case, which would make `a` look like a repository itself.
+    let empty = a.join("empty");
+    std::fs::create_dir_all(empty.join(".git")).expect("an empty .git");
+    let head = a.join("only-head");
+    write(&head.join(".git").join("HEAD"), "ref: refs/heads/main\n");
+    let clean = a.join("clean-config");
+    write(&clean.join(".git").join("HEAD"), "ref: refs/heads/main\n");
+    write(&clean.join(".git").join("config"), "[core]\n");
+    for from in [&empty, &head, &clean] {
+        let (decision, lookups) = decided_with(walk, from, &[]);
+        assert_delegated_to(decision, &b, from);
+        assert_eq!(lookups, std::slice::from_ref(from));
+    }
+}
+
+#[test]
+fn a_tree_without_a_pin_is_decided_without_git() {
+    a_tree_without_a_pin_starts_no_git(walk::may_be_pinned);
+}
+
+#[test]
+fn a_linked_worktree_without_a_pin_is_decided_without_git() {
+    a_linked_worktree_without_a_pin_starts_no_git(walk::may_be_pinned);
+}
+
+#[test]
+fn git_is_asked_when_a_variable_names_its_repository() {
+    a_git_variable_asks_git(walk::may_be_pinned);
+}
+
+#[test]
+fn a_core_worktree_elsewhere_keeps_the_pin_of_that_tree() {
+    a_working_tree_elsewhere_keeps_its_pin(walk::may_be_pinned);
+}
+
+#[test]
+fn git_is_asked_when_a_configuration_includes_another() {
+    an_include_asks_git(walk::may_be_pinned);
+}
+
+#[test]
+fn a_dot_git_git_does_not_take_keeps_the_pin_the_repository_above_names() {
+    a_repository_git_passes_keeps_the_pin_the_next_one_names(walk::may_be_pinned);
+}
+
+/// The nearest directory of `start` that holds a `.git` or looks like a repository.
+fn nearest_repository(start: &Path) -> Option<PathBuf> {
+    let start = dunce::canonicalize(start).ok()?;
+    start
+        .ancestors()
+        .find(|directory| {
+            directory.join(".git").exists()
+                || (directory.join("HEAD").exists() && directory.join("config").exists())
+        })
+        .map(Path::to_owned)
+}
+
+/// A case of the walk, by name, and the defect that must fail it.
+type Case = (&'static str, fn(Walker), Walker);
+
+/// Each case above fails for the defect it is there to catch, put in place of the walk.
+#[test]
+fn each_walk_case_fails_for_the_defect_it_names() {
+    // Git always, as before the walk.
+    let before: Walker = |_, _| true;
+    let ignoring_variables: Walker = |start, _| walk::may_be_pinned(start, &|_| None);
+    let pins_only: Walker = |start, variable| walk::walk(start, variable, |_| false);
+    let worktree_only: Walker = |start, variable| {
+        walk::walk(start, variable, |text| {
+            text.to_ascii_lowercase()
+                .windows(8)
+                .any(|window| window == b"worktree")
+        })
+    };
+    let nearest_only: Walker = |start, variable| {
+        walk::walk(start, variable, |_| false)
+            || nearest_repository(start)
+                .is_some_and(|level| walk::level_may_be_pinned(&level, walk::names_another_tree))
+    };
+    let cases: [Case; 6] = [
+        ("no pin", a_tree_without_a_pin_starts_no_git, before),
+        (
+            "linked",
+            a_linked_worktree_without_a_pin_starts_no_git,
+            before,
+        ),
+        ("variable", a_git_variable_asks_git, ignoring_variables),
+        (
+            "core.worktree",
+            a_working_tree_elsewhere_keeps_its_pin,
+            pins_only,
+        ),
+        ("include", an_include_asks_git, worktree_only),
+        (
+            "passed .git",
+            a_repository_git_passes_keeps_the_pin_the_next_one_names,
+            nearest_only,
+        ),
+    ];
+    for (name, case, defect) in cases {
+        let failed = panic::catch_unwind(AssertUnwindSafe(|| case(defect))).is_err();
+        assert!(failed, "the {name} case passes with its defect in place");
+    }
+}
+
+#[test]
+fn a_configuration_names_another_tree_by_either_word_in_any_case() {
+    for text in [
+        "[core]\n\tworktree = ../b\n",
+        "[core]\n\tWorkTree = ../b\n",
+        "[extensions]\n\tworktreeConfig = true\n",
+        "[include]\n\tpath = x\n",
+        "[includeIf \"gitdir:x/\"]\n\tpath = y\n",
+    ] {
+        assert!(walk::names_another_tree(text.as_bytes()), "{text:?}");
+    }
+    for text in ["", "[core]\n\tbare = false\n\tlogallrefupdates = true\n"] {
+        assert!(!walk::names_another_tree(text.as_bytes()), "{text:?}");
     }
 }
