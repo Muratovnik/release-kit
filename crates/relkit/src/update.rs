@@ -1194,17 +1194,15 @@ pub fn archives(sums: &str) -> Result<Vec<(String, String)>, String> {
     Ok(archives)
 }
 
-/// The target of a release archive named `relkit-<target>.tar.gz` or `.zip`.
+/// The target of a release archive named `relkit-<target>.tar.gz` or `.zip`, when it is
+/// one of the targets the wrappers choose between: any other `relkit-*` file a release
+/// lists, such as a package for another registry, is not a build to pin.
 pub fn target_of(file: &str) -> Option<&str> {
     let stem = file
         .strip_suffix(".tar.gz")
         .or_else(|| file.strip_suffix(".zip"))?;
     let target = stem.strip_prefix("relkit-")?;
-    let plain = !target.is_empty()
-        && target
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c));
-    plain.then_some(target)
+    wrappers::TARGETS.contains(&target).then_some(target)
 }
 
 /// Check each downloaded archive against its digest in `sha256.sum`, and make the pin's

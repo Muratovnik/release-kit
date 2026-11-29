@@ -320,3 +320,23 @@ fn this_host_is_read_as_the_wrappers_read_it() {
         assert_eq!(current.musl, cfg!(target_env = "musl"));
     }
 }
+
+#[test]
+fn every_target_a_host_chooses_is_one_of_the_known_targets() {
+    let mut chosen = Vec::new();
+    for system in [System::Linux, System::MacOs, System::Windows] {
+        for arm64 in [false, true] {
+            for musl in [false, true] {
+                let (target, fallback) = host(system, arm64, musl).targets();
+                chosen.push(target);
+                chosen.extend(fallback.map(str::to_owned));
+            }
+        }
+    }
+    for target in &chosen {
+        assert!(TARGETS.contains(&target.as_str()), "{target}");
+    }
+    for target in TARGETS {
+        assert!(chosen.iter().any(|chosen| chosen == target), "{target}");
+    }
+}

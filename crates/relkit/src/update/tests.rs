@@ -452,3 +452,28 @@ fn the_written_paths_are_split_by_whether_head_has_them() {
     assert_eq!(written.existing, [pin::PIN_PATH, ".github/relkit"]);
     assert_eq!(written.created, [".gitattributes"]);
 }
+
+#[test]
+fn sha256_sum_pins_only_the_known_targets_beside_other_relkit_files() {
+    let (a, b, c, d) = (digest('a'), digest('b'), digest('c'), digest('d'));
+    let sums = format!(
+        "{a} *relkit-x86_64-unknown-linux-gnu.tar.gz\n{b} *relkit-npm-package.tar.gz\n\
+         {c} *source.tar.gz\n{d} *relkit-x86_64-pc-windows-msvc.zip\n{b} *relkit-.zip\n"
+    );
+    assert_eq!(
+        archives(&sums).expect("archives"),
+        vec![
+            (a, "relkit-x86_64-unknown-linux-gnu.tar.gz".to_owned()),
+            (d, "relkit-x86_64-pc-windows-msvc.zip".to_owned()),
+        ]
+    );
+    assert_eq!(target_of("relkit-npm-package.tar.gz"), None);
+    assert_eq!(target_of("relkit-x86_64-unknown-freebsd.tar.gz"), None);
+    // A release that lists no build of a known target has nothing to pin.
+    assert!(
+        archives(&format!(
+            "{b} *relkit-npm-package.tar.gz\n{c} *source.tar.gz\n"
+        ))
+        .is_err()
+    );
+}

@@ -317,6 +317,19 @@ impl Host {
     }
 }
 
+/// Every target the wrappers and [`Host::targets`] choose between: the builds a pin can
+/// name. A release's `sha256.sum` may list other `relkit-*` files, which are not these.
+pub const TARGETS: [&str; 8] = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+];
+
 /// The archive `pin` names for `host`, as the wrappers choose it, or the refusal they
 /// give: `no build for <target> is pinned`.
 pub fn select<'p>(pin: &'p Pin, host: &Host) -> Result<&'p Asset, String> {
