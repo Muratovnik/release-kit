@@ -5,6 +5,7 @@
 //! - `write PATH TEXT`: write TEXT to PATH, creating its directories;
 //! - `copy FROM TO`: copy a file, creating the directories of TO;
 //! - `executable PATH`: give a file mode 0755 where files have a mode, as `chmod 755`;
+//! - `rename FROM TO`: rename a file or a directory, as `mv`, when TO does not exist;
 //! - `remove PATH`: remove a file, or a directory with everything in it, as `rm -r`,
 //!   without following a link inside it;
 //! - `fail CODE LINE...`: print each LINE on standard error and exit with CODE;
@@ -38,6 +39,7 @@ fn main() -> ExitCode {
             .map_err(|error| format!("cannot read {from}: {error}"))
             .and_then(|bytes| write(Path::new(to), &bytes)),
         ["executable", path] => executable(Path::new(path)),
+        ["rename", from, to] => rename(Path::new(from), Path::new(to)),
         ["remove", path] => remove(Path::new(path)),
         ["fail", code, lines @ ..] => return fail(code, lines),
         ["fail-if", path, code, lines @ ..] => {
@@ -67,8 +69,8 @@ fn main() -> ExitCode {
         _ => {
             return refuse(
                 NAME,
-                "not a modelled command: write, copy, executable, remove, fail, fail-if, sleep, \
-                 expect-file or print-env",
+                "not a modelled command: write, copy, executable, rename, remove, fail, fail-if, \
+                 sleep, expect-file or print-env",
             );
         }
     };
@@ -116,6 +118,19 @@ fn executable(path: &Path) -> Result<(), String> {
             .map(|_| ())
             .map_err(|error| format!("{} is not there: {error}", path.display()))
     }
+}
+
+fn rename(from: &Path, to: &Path) -> Result<(), String> {
+    if std::fs::symlink_metadata(to).is_ok() {
+        return Err(format!("{} exists", to.display()));
+    }
+    std::fs::rename(from, to).map_err(|error| {
+        format!(
+            "cannot rename {} to {}: {error}",
+            from.display(),
+            to.display()
+        )
+    })
 }
 
 fn remove(path: &Path) -> Result<(), String> {
