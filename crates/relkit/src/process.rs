@@ -1,10 +1,11 @@
 //! Child processes relkit runs: bounded in time, ended as a whole tree, and never left
 //! running behind relkit.
 //!
-//! On Windows a child starts in a job object whose processes die when its last handle
-//! closes, and without a console of its own, so a Ctrl-C at relkit's console reaches
-//! relkit rather than the child. Ending a run terminates the job and waits until each
-//! process that was in it is gone, which is also when its working directory is released.
+//! On Windows a child starts suspended, is put in a job object whose processes die when
+//! its last handle closes, and only then runs, so nothing it starts escapes the job. It
+//! has no console of its own, so a Ctrl-C at relkit's console reaches relkit rather than
+//! the child. Ending a run terminates the job and waits until each process that was in it
+//! is gone, which is also when its working directory is released.
 //! On Unix a child leads its own process group. Ending a run sends the group SIGTERM,
 //! allows five seconds, then sends SIGKILL, and `killpg(group, 0)` confirms the group is
 //! gone. A run ends when its leader exits, when its time runs out or when it is cancelled;
@@ -133,6 +134,16 @@ pub enum RunError {
     CleanupUnconfirmed(String),
 }
 
+/// Start `command` contained as the module says, its program running.
+fn start(command: Command) -> io::Result<Box<dyn ChildWrapper>> {
+    let mut wrapped = CommandWrap::from(command);
+    platform::contain(&mut wrapped);
+    let mut child = spawn(&mut wrapped)?;
+    // A child that cannot be resumed is ended when it is dropped here.
+    platform::resume(&mut child)?;
+    Ok(child)
+}
+
 /// Start `wrapped`, again for a moment while its program is busy. On Linux a program
 /// that a file handle has open for writing does not start (`ETXTBSY`); an engine written
 /// just before it runs stays so while a process another thread is starting still holds
@@ -163,9 +174,7 @@ pub fn run(mut command: Command, options: Options) -> Result<Finished, RunError>
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut wrapped = CommandWrap::from(command);
-    platform::contain(&mut wrapped);
-    let mut child = spawn(&mut wrapped).map_err(RunError::Spawn)?;
+    let mut child = start(command).map_err(RunError::Spawn)?;
     let deadline = Instant::now() + options.timeout;
     let input = child.stdin().take().zip(options.stdin);
     let writer = input.map(|(mut pipe, bytes)| {
@@ -284,7 +293,9 @@ fn watch(
     deadline: Instant,
     cancel: &Cancel,
 ) -> io::Result<Watched> {
-    // Short commands end within a millisecond or two; long ones are looked at every 20.
+    // Short commands end within a millisecond or two; long ones are looked at every 20,
+    // which is also how soon a stop request is seen. Where a pause can end at the
+    // leader's exit, it does.
     let mut pause = Duration::from_millis(1);
     loop {
         if leader(child).try_wait()?.is_some() {
@@ -297,16 +308,17 @@ fn watch(
         if now >= deadline {
             return Ok(Watched::TimedOut);
         }
-        thread::sleep(pause.min(deadline - now));
+        platform::pause(child, pause.min(deadline - now));
         pause = (pause * 2).min(Duration::from_millis(20));
     }
 }
 
 /// The native process at the root of the tree.
 pub(crate) fn leader(child: &mut Box<dyn ChildWrapper>) -> &mut Child {
-    // SAFETY: only `Child`'s own wait and kill are called through this reference. Its
-    // wait caches the exit status inside `Child`, and every wrapper's wait reads it back
-    // from there, so no wrapper's state is bypassed.
+    // SAFETY: only `Child`'s own wait and kill, and on Windows the read of its main
+    // thread's handle, are called through this reference. Its wait caches the exit status
+    // inside `Child`, and every wrapper's wait reads it back from there, so no wrapper's
+    // state is bypassed.
     unsafe { child.as_mut().try_inner_child_mut() }.expect("relkit spawns native processes only")
 }
 
@@ -329,8 +341,10 @@ fn returncode(status: &ExitStatus) -> i64 {
 #[cfg(windows)]
 mod platform {
     use std::any::Any;
+    use std::io;
     use std::os::windows::io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle};
-    use std::time::Instant;
+    use std::os::windows::process::ChildExt;
+    use std::time::{Duration, Instant};
 
     use process_wrap::std::{
         ChildWrapper, CommandWrap, CreationFlags, JobObject, JobObjectChild, JobObjectHandle,
@@ -341,17 +355,44 @@ mod platform {
         IsProcessInJob, JobObjectBasicProcessIdList, QueryInformationJobObject,
     };
     use windows::Win32::System::Threading::{
-        CREATE_NO_WINDOW, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
-        WaitForSingleObject,
+        CREATE_NO_WINDOW, CREATE_SUSPENDED, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        PROCESS_SYNCHRONIZE, ResumeThread, WaitForSingleObject,
     };
     use windows::core::BOOL;
 
     use super::{CLEANUP_UNCONFIRMED, GRACE, RunError, leader};
 
+    /// The child starts suspended and stays so after it is put in the job: an explicit
+    /// suspension is left to the caller, so the job wrapper does not resume the child by
+    /// walking every thread on the machine, which takes tens of milliseconds. [`resume`]
+    /// resumes its one thread by the handle its start returned.
     pub fn contain(command: &mut CommandWrap) {
-        command.wrap(CreationFlags(CREATE_NO_WINDOW.0));
+        command.wrap(CreationFlags((CREATE_NO_WINDOW | CREATE_SUSPENDED).0));
         command.wrap(JobObject);
         command.wrap(KillOnDrop);
+    }
+
+    /// Let the started child run, now that it is in its job.
+    pub fn resume(child: &mut Box<dyn ChildWrapper>) -> io::Result<()> {
+        let thread = HANDLE(leader(child).main_thread_handle().as_raw_handle());
+        // SAFETY: the handle is the child's main thread's, open while `child` is.
+        match unsafe { ResumeThread(thread) } {
+            1 => Ok(()),
+            u32::MAX => Err(io::Error::last_os_error()),
+            count => Err(io::Error::other(format!(
+                "the started command's thread had a suspend count of {count}, not 1"
+            ))),
+        }
+    }
+
+    /// Wait up to `pause` for the leader to exit. A sleep of the same length would keep a
+    /// command that ends just after a look waiting for the next one, at worst about as
+    /// long again as it ran.
+    pub fn pause(child: &mut Box<dyn ChildWrapper>, pause: Duration) {
+        let milliseconds = u32::try_from(pause.as_nanos().div_ceil(1_000_000)).unwrap_or(u32::MAX);
+        // SAFETY: the handle is open while `child` is. A failed wait only ends the pause
+        // early; the caller looks at the leader again either way.
+        unsafe { WaitForSingleObject(HANDLE(leader(child).as_raw_handle()), milliseconds) };
     }
 
     fn unconfirmed(_: impl std::fmt::Debug) -> RunError {
@@ -388,7 +429,7 @@ mod platform {
             if Instant::now() >= deadline {
                 return Err(unconfirmed("leader"));
             }
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            std::thread::sleep(Duration::from_millis(5));
         }
     }
 
@@ -472,6 +513,15 @@ mod platform {
 
     pub fn contain(command: &mut CommandWrap) {
         command.wrap(ProcessGroup::leader());
+    }
+
+    /// A Unix child runs from its start.
+    pub fn resume(_: &mut Box<dyn ChildWrapper>) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    pub fn pause(_: &mut Box<dyn ChildWrapper>, pause: Duration) {
+        std::thread::sleep(pause);
     }
 
     fn signal(group: libc::pid_t, signal: libc::c_int) -> bool {
