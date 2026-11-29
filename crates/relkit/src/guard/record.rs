@@ -513,7 +513,9 @@ pub fn build(root: &Path, cancel: &Cancel) -> Result<Built, String> {
         sets: Sets::default(),
         skipped: Vec::new(),
     };
-    for worktree in live_worktrees(&listed) {
+    for listed in live_worktrees(&listed) {
+        // Spelled as the tree a command runs in is, which Git lists with `/` on Windows.
+        let worktree = crate::owner::resolve(&listed);
         if !worktree.is_dir() {
             built
                 .skipped

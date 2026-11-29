@@ -496,6 +496,29 @@ fn the_sets_are_built_from_every_live_worktree_on_either_layout() {
 }
 
 #[test]
+fn the_worktrees_are_spelled_as_the_resolved_tree_a_command_runs_in() {
+    // Git lists worktrees with `/` on Windows, where relkit spells the tree it runs in
+    // with `\`: a plan that names both must name one worktree one way.
+    let repository = Repository::new();
+    let topic = repository.linked("topic");
+    let built = build(&repository.root, &Cancel::new()).expect("built");
+    let carriers = built.sets.carriers(Section::Accepted, "relkit.toml");
+    assert_eq!(carriers.len(), 1, "both trees carry one relkit.toml");
+    let mut spelled: Vec<String> = carriers[0]
+        .1
+        .iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect();
+    spelled.sort();
+    let mut expected: Vec<String> = [&repository.root, &topic]
+        .iter()
+        .map(|path| crate::owner::resolve(path).to_string_lossy().into_owned())
+        .collect();
+    expected.sort();
+    assert_eq!(spelled, expected);
+}
+
+#[test]
 fn an_optional_input_git_tracks_but_the_worktree_lacks_is_not_recorded_absent() {
     let repository = Repository::new();
     repository.write(&repository.root, ".betterleaks.toml", "title = \"x\"\n");
