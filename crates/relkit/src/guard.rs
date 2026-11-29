@@ -156,7 +156,19 @@ pub(crate) struct Located {
     effective_commit_msg: PathBuf,
 }
 
+/// Whether the repository of the tree at `root` has the native guard's pre-push hook: then
+/// the native guard is the one installed, and it judges a tree on the zipapp layout too
+/// ([`verify`]). A hook that cannot be read is not the native guard's.
+pub fn native_hook(root: &Path) -> bool {
+    Located::find(root).is_ok_and(|located| located.native_pre_push())
+}
+
 impl Located {
+    /// Whether the repository's pre-push hook is the native guard's, byte for byte.
+    fn native_pre_push(&self) -> bool {
+        std::fs::read(&self.pre_push).is_ok_and(|bytes| bytes == native::PRE_PUSH.as_bytes())
+    }
+
     fn find(root: &Path) -> Result<Located, String> {
         let printed = git_output(
             root,

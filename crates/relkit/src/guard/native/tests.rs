@@ -525,7 +525,7 @@ fn a_commit_is_told_to_restore_a_required_input_and_to_refresh_any_other() {
     ];
     let warnings: Vec<(String, String)> = input_changes(&record, observed)
         .iter()
-        .map(|drift| (drift.input.clone(), commit_warning(drift)))
+        .map(|drift| (drift.input.clone(), commit_warning(drift, Layout::Pin)))
         .collect();
     assert_eq!(warnings.len(), 3, "{warnings:?}");
     let refresh = "the push will need `relkit update --refresh-guard` once the change is reviewed";

@@ -1,0 +1,153 @@
+description = """
+After the main worktree moved to the native build, the hooks are the native guard, and a
+linked worktree at the commit before the move is still on the zipapp layout. There
+`relkit update --refresh-guard` refuses with exit 2 and names only the commands that work
+under that guard: `relkit update --refresh-guard` in a worktree on the pin layout, which
+re-reads every live worktree, and the move of this tree with `relkit update`. It does not
+name the zipapp's own `update --refresh-guard`, which would write the zipapp guard over
+the native one for every worktree. Both named commands then exit 0, and the moved
+worktree's guard still passes `protect check`. The Rust implementation runs the commands
+itself (RELKIT_DELEGATE=0)."""
+
+[fixture]
+mirror = true
+zipapp = true
+without_python = true
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+# A linked worktree's audit keeps its service files in the ignored local cache.
+".gitignore" = ".cache/\n"
+
+[fixture.git_dir."hooks/pre-push"]
+guard = "pre-push"
+executable = true
+
+[fixture.git_dir."hooks/commit-msg"]
+guard = "commit-msg"
+executable = true
+
+[fixture.git_dir."hooks/relkit-commit-guard.pyz"]
+copy = ".github/relkit.pyz"
+
+# The receipt names no inputs, so the reference's update refuses it before it asks GitHub
+# for the release, which no case serves.
+[fixture.git_dir."relkit-update.json"]
+text = '{"schema": 1, "state": "installed"}'
+
+[[steps]]
+args = ["update", "--release", "v${relkit_version}", "--yes"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 0
+stdout = ["relkit update: moved ${root} to the native build"]
+
+[[steps]]
+program = "git"
+args = ["commit", "--quiet", "--message", "build: move to the native relkit"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["worktree", "add", "--quiet", "-b", "release", "${scratch}/release", "HEAD~1"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["update", "--refresh-guard", "--yes", "--root", "${scratch}/release"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 2
+stderr = [
+  "relkit update: ${scratch}/release is on the zipapp layout (.github/relkit.pyz and no .github/relkit.pin), and the installed guard is the native one; re-pin it with `relkit update --refresh-guard` in a worktree on the pin layout, which re-pins this tree too, or move this tree to the native build with `relkit update` without --refresh-guard",
+]
+stderr_absent = ["python .github/relkit.pyz"]
+staged = []
+
+[steps.expect.files]
+".git/hooks/pre-push" = { contains = ["# native guard 1:"] }
+
+# The first named command: a refresh from the moved worktree, on the pin layout.
+[[steps]]
+args = ["update", "--refresh-guard", "--yes"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 0
+stdout = ["relkit update: plan for ${root}: refresh"]
+
+[steps.expect.files]
+".git/hooks/relkit-guard/guard.toml" = { contains = [
+  "\n[legacy]\n\".github/relkit.pyz\" = [\"",
+  "${sha256:../release/.github/relkit.pyz}",
+] }
+
+[[steps]]
+args = ["protect", "check", "--json"]
+[steps.env]
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 0
+json = """
+{"status": "ok", "data": {"guard": "valid", "commit_guard": "valid"}, "errors": [], "warnings": []}
+"""
+
+[[steps]]
+args = ["protect", "check", "--root", "${scratch}/release", "--json"]
+[steps.env]
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 0
+json = """
+{"status": "ok", "data": {"guard": "valid", "commit_guard": "valid"}, "errors": [], "warnings": []}
+"""
+
+# The second named command: the move of the tree from before the move.
+[[steps]]
+args = ["update", "--root", "${scratch}/release", "--release", "v${relkit_version}", "--yes"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 0
+stdout = ["relkit update: moved ${scratch}/release to the native build"]
+files_absent = ["${scratch}/release/.github/relkit.pyz"]
+
+[[steps]]
+args = ["protect", "check", "--json"]
+[steps.env]
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 0
+json = """
+{"status": "ok", "data": {"guard": "valid", "commit_guard": "valid"}, "errors": [], "warnings": []}
+"""

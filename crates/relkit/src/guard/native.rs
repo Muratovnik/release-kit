@@ -54,6 +54,20 @@ pub const GUARDED_INPUT_CHANGED: &str = "guarded_input_changed";
 /// The command that writes the native guard in a tree on the pin layout.
 const INSTALL: &str = "`.github/relkit protect install`";
 
+/// The command that re-pins the native guard for a tree on the zipapp layout, where
+/// `relkit update --refresh-guard` and `relkit protect install` refuse and the zipapp's
+/// own commands would write the zipapp guard over the native one of every worktree. Run
+/// in a tree on the pin layout, it re-reads every live worktree, that tree among them.
+pub const REFRESH_ON_PIN: &str = "`relkit update --refresh-guard` in a worktree on the pin layout";
+
+/// The command a tree on `layout` that the native guard judges re-pins it with.
+fn refresh(layout: Layout) -> &'static str {
+    match layout {
+        Layout::Zipapp => REFRESH_ON_PIN,
+        Layout::Pin | Layout::Neither => "`relkit update --refresh-guard`",
+    }
+}
+
 /// Why the native pre-push guard does not protect publication from the tree at `root`
 /// on `layout`, or `None`. `hook` is what reading the repository's pre-push hook
 /// answered: the parent module sends here a tree on the pin layout whatever its hook,
@@ -139,10 +153,15 @@ pub(super) fn pre_push_problem(
         .iter()
         .map(|drift| format!("{}: {}", drift.input, drift.detail))
         .collect();
+    let remedy = match layout {
+        Layout::Zipapp => format!("{REFRESH_ON_PIN}, which re-pins them too"),
+        Layout::Pin | Layout::Neither => {
+            "`relkit update --refresh-guard` (or `relkit protect install`)".to_owned()
+        }
+    };
     Some(format!(
         "owner pre-push guard has drifted: {}\n  {}\nReview these exact inputs and obtain any \
-         project-required hook permission; then run `relkit update --refresh-guard` (or \
-         `relkit protect install`).",
+         project-required hook permission; then run {remedy}.",
         guard.join(RECORD).display(),
         lines.join("\n  ")
     ))
@@ -217,7 +236,7 @@ pub fn commit_warnings(root: &Path, touched: &[String]) -> Vec<(String, String)>
     drifts
         .into_iter()
         .map(|drift| {
-            let message = commit_warning(&drift);
+            let message = commit_warning(&drift, layout);
             (drift.input, message)
         })
         .collect()
@@ -229,9 +248,7 @@ pub fn commit_warnings(root: &Path, touched: &[String]) -> Vec<(String, String)>
 /// its hook.
 fn native_record(root: &Path, layout: Layout) -> Option<Record> {
     let located = Located::find(root).ok()?;
-    if layout != Layout::Pin
-        && std::fs::read(&located.pre_push).ok().as_deref() != Some(PRE_PUSH.as_bytes())
-    {
+    if layout != Layout::Pin && !located.native_pre_push() {
         return None;
     }
     let bytes = std::fs::read(located.hooks.join(DIRECTORY).join(RECORD)).ok()?;
@@ -241,8 +258,9 @@ fn native_record(root: &Path, layout: Layout) -> Option<Record> {
 /// What a commit is told of one guarded input it changes that the pre-push guard will
 /// find outside its reviewed set. A refresh records a changed input, and the absence of
 /// an optional one, so the push will need it. A required input that is gone cannot be
-/// recorded at all: the push stays refused until the file is back.
-fn commit_warning(drift: &Drift) -> String {
+/// recorded at all: the push stays refused until the file is back. A tree on `layout` is
+/// sent to the refresh that works from it ([`refresh`]).
+fn commit_warning(drift: &Drift, layout: Layout) -> String {
     let Drift {
         input,
         detail,
@@ -257,7 +275,8 @@ fn commit_warning(drift: &Drift) -> String {
     } else {
         format!(
             "this commit changes {input}, which the owner pre-push guard pins: {detail}; the \
-             push will need `relkit update --refresh-guard` once the change is reviewed"
+             push will need {} once the change is reviewed",
+            refresh(layout)
         )
     }
 }

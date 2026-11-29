@@ -735,16 +735,28 @@ impl Before {
 }
 
 /// The refusal of `--refresh-guard` in a tree on the zipapp layout, which names both
-/// commands that do apply there.
+/// commands that do apply there. Under the native guard, a branch from before the move,
+/// the zipapp's own refresh would write the zipapp guard over the native one of every
+/// worktree, so the refresh from a tree on the pin layout takes its place.
 fn refresh_on_zipapp(root: &Path) -> String {
-    format!(
-        "{} is on the zipapp layout ({} and no {}), and --refresh-guard re-pins the native \
-         guard of a tree on the pin layout; re-pin the zipapp guard with `python {} update \
-         --refresh-guard`, or move the tree to the native build with `relkit update` without \
-         --refresh-guard",
+    let tree = format!(
+        "{} is on the zipapp layout ({} and no {})",
         root.display(),
         pin::ZIPAPP_PATH,
-        pin::PIN_PATH,
+        pin::PIN_PATH
+    );
+    if guard::native_hook(root) {
+        return format!(
+            "{tree}, and the installed guard is the native one; re-pin it with {}, which \
+             re-pins this tree too, or move this tree to the native build with `relkit update` \
+             without --refresh-guard",
+            guard::native::REFRESH_ON_PIN
+        );
+    }
+    format!(
+        "{tree}, and --refresh-guard re-pins the native guard of a tree on the pin layout; \
+         re-pin the zipapp guard with `python {} update --refresh-guard`, or move the tree to \
+         the native build with `relkit update` without --refresh-guard",
         pin::ZIPAPP_PATH
     )
 }
@@ -770,9 +782,9 @@ fn move_drift(root: &Path, plan: &install::Plan, written: &[(String, String)]) -
             .collect();
         return Err(refused(format!(
             "the guard does not accept {}; a move re-pins only the files it writes, so review \
-             these, then run `relkit update --refresh-guard` in a worktree on the pin layout, \
-             which re-pins them too, and move this tree again",
-            named.join("; ")
+             these, then run {}, which re-pins them too, and move this tree again",
+            named.join("; "),
+            guard::native::REFRESH_ON_PIN
         )));
     }
     match guard_problem(root) {

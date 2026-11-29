@@ -158,15 +158,28 @@ pub enum Warmed {
     Failed(String),
 }
 
-/// The refusal in a tree on the zipapp layout.
-fn zipapp_refusal(root: &Path) -> String {
-    format!(
-        "{} is on the zipapp layout ({} and no {}), and this relkit writes only the native \
-         guard, whose hooks start no Python; move the tree to the native build with `relkit \
-         update`, or install the zipapp guard with `python {} protect install`",
+/// The refusal in a tree on the zipapp layout. Under the native guard, a branch from
+/// before the move, the zipapp's own installation would replace the native guard of every
+/// worktree, so only the commands that keep it are named.
+fn zipapp_refusal(root: &Path, located: &Located) -> String {
+    let tree = format!(
+        "{} is on the zipapp layout ({} and no {})",
         root.display(),
         pin::ZIPAPP_PATH,
-        pin::PIN_PATH,
+        pin::PIN_PATH
+    );
+    if located.native_pre_push() {
+        return format!(
+            "{tree}, and the installed guard is the native one; move this tree to the native \
+             build with `relkit update`, or re-pin the guard with {}, which re-pins this tree \
+             too",
+            native::REFRESH_ON_PIN
+        );
+    }
+    format!(
+        "{tree}, and this relkit writes only the native guard, whose hooks start no Python; \
+         move the tree to the native build with `relkit update`, or install the zipapp guard \
+         with `python {} protect install`",
         pin::ZIPAPP_PATH
     )
 }
@@ -262,7 +275,7 @@ pub fn plan_with_pin(
     match layout {
         Layout::Pin => {}
         Layout::Zipapp if pin.is_some() => {}
-        Layout::Zipapp => return Err(zipapp_refusal(root)),
+        Layout::Zipapp => return Err(zipapp_refusal(root, &located)),
         Layout::Neither => {
             return Err(format!(
                 "{} has neither {} nor {}, so it is not set up for release-kit; check out a \

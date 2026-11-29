@@ -1,10 +1,9 @@
 description = """
 A linked worktree keeps its hooks in the common Git directory, inside the main worktree.
 After the main worktree moved to the native build, a linked worktree at the commit before
-the move is still on the zipapp layout. There `protect install` refuses with exit 2 by the
-layout, naming `relkit update` and the zipapp's own command, and `relkit update
---refresh-guard` refuses naming the zipapp's `update --refresh-guard` and the move: never
-because the hooks lie outside the linked worktree. A linked worktree on the pin layout
+the move is still on the zipapp layout. There `protect install` and `relkit update
+--refresh-guard` refuse with exit 2 by the layout, naming the commands that work under the
+native guard the hooks now are: never because the hooks lie outside the linked worktree. A linked worktree on the pin layout
 plans the installation in the same hooks, and a dry run writes nothing. The Rust
 implementation runs the commands itself (RELKIT_DELEGATE=0)."""
 
@@ -79,10 +78,10 @@ RELKIT_DELEGATE = "0"
 exit = 2
 stderr = [
   "relkit protect: ${scratch}/old is on the zipapp layout (.github/relkit.pyz and no .github/relkit.pin)",
-  "move the tree to the native build with `relkit update`",
-  "install the zipapp guard with `python .github/relkit.pyz protect install`",
+  "move this tree to the native build with `relkit update`",
+  "re-pin the guard with `relkit update --refresh-guard` in a worktree on the pin layout",
 ]
-stderr_absent = ["must stay inside the project"]
+stderr_absent = ["must stay inside the project", "python .github/relkit.pyz"]
 
 [[steps]]
 args = ["update", "--refresh-guard", "--dry-run", "--root", "${scratch}/old"]
@@ -92,9 +91,9 @@ RELKIT_DELEGATE = "0"
 [steps.expect]
 exit = 2
 stderr = [
-  "relkit update: ${scratch}/old is on the zipapp layout (.github/relkit.pyz and no .github/relkit.pin), and --refresh-guard re-pins the native guard of a tree on the pin layout; re-pin the zipapp guard with `python .github/relkit.pyz update --refresh-guard`, or move the tree to the native build with `relkit update` without --refresh-guard",
+  "relkit update: ${scratch}/old is on the zipapp layout (.github/relkit.pyz and no .github/relkit.pin), and the installed guard is the native one; re-pin it with `relkit update --refresh-guard` in a worktree on the pin layout, which re-pins this tree too, or move this tree to the native build with `relkit update` without --refresh-guard",
 ]
-stderr_absent = ["must stay inside the project"]
+stderr_absent = ["must stay inside the project", "python .github/relkit.pyz"]
 
 [[steps]]
 program = "git"

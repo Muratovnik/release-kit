@@ -299,11 +299,15 @@ accepted, the zipapp against the record's `[legacy]` sets. A move keeps in `[leg
 the digest of the zipapp the guard it replaces accepted, the moved tree's
 `.github/relkit.pyz` as its index had it, beside what the live worktrees carry; a later
 refresh, update or installation keeps it from the move's record while the record it
-replaces accepts it. A branch from before the move then pushes with no refresh. The
+replaces accepts it. A branch from before the move then pushes with no refresh. When an
+input of such a tree is outside its reviewed set, the drift names `relkit update
+--refresh-guard` in a worktree on the pin layout, which re-reads every live worktree and
+re-pins it, since in this tree that refresh and `relkit protect install` refuse. The
 reference, run from that tree, reports the guard as drifted and refuses the push
 (`audit-owner-native-guard-judges-a-zipapp-tree-by-its-legacy-digests`,
 `push-owner-native-guard-refuses-a-changed-zipapp-by-name`,
-`push-owner-native-guard-passes-a-branch-from-before-the-move`).
+`push-owner-native-guard-passes-a-branch-from-before-the-move`,
+`push-owner-native-guard-drift-in-a-branch-from-before-the-move-names-a-refresh-on-the-pin-layout`).
 
 **Why.** A branch made before the move stays pushable without Python, and one
 implementation judges every branch by the same rules.
@@ -352,7 +356,8 @@ Approved by the maintainer on 2026-11-29.
 
 **What differs.** `relkit audit --commit --owner` warns, without failing, when the commit
 changes a file the pre-push guard pins. The warning `guarded_input_changed` names the
-file and says that the push will need `relkit update --refresh-guard`. When the commit
+file and says that the push will need `relkit update --refresh-guard`, in a tree on the
+zipapp layout `relkit update --refresh-guard` in a worktree on the pin layout. When the commit
 deletes a required guarded input or renames it away, which a refresh cannot record, it
 says instead that the push will be refused until the file is restored. That includes
 `relkit.toml` itself, which is named although the policy that names the other inputs
@@ -380,11 +385,16 @@ Approved by the maintainer on 2026-11-29.
 **What differs.** In a tree with `.github/relkit.pyz` and no pin, `relkit protect
 install` refuses with exit 2. It names `relkit update`, which moves the repository to
 the native build, and the reference's own command, `python .github/relkit.pyz protect
-install`. It refuses so in a linked worktree too, whose hooks lie in the main worktree's
-Git directory, where a linked worktree on the pin layout plans the native guard. The
-reference writes its guard, whose hooks run Python
-(`protect-install-refuses-a-tree-on-the-zipapp-layout`,
-`protect-install-in-a-linked-worktree-refuses-or-plans-by-its-layout`).
+install`. Where the hooks are the native guard already, as for a branch from before the
+move checked out after the repository moved, it names instead `relkit update`, which
+moves that tree to the pin, and `relkit update --refresh-guard` in a worktree on the pin
+layout, which re-reads every live worktree: the reference's command would replace the
+native guard of every worktree with hooks that start Python. It refuses so in a linked
+worktree too, whose hooks lie in the main worktree's Git directory, where a linked
+worktree on the pin layout plans the native guard. The reference writes its guard, whose
+hooks run Python (`protect-install-refuses-a-tree-on-the-zipapp-layout`,
+`protect-install-in-a-linked-worktree-refuses-or-plans-by-its-layout`,
+`protect-install-in-a-branch-from-before-the-move-names-the-native-commands`).
 
 **Why.** The Rust implementation writes no hook that starts Python.
 
@@ -467,6 +477,10 @@ changed guarded input refuses the update unless `--refresh-guard` is given. It a
 works in a linked worktree. In a tree on the zipapp layout it moves the tree to the native
 build once ([dx-update-2](#dx-update-2)); `--refresh-guard` there refuses with exit 2 and
 names both the zipapp's `python .github/relkit.pyz update --refresh-guard` and the move.
+Where the hooks are the native guard already, as for a branch from before the move, it
+names `relkit update --refresh-guard` in a worktree on the pin layout, which re-reads
+every live worktree, in place of the zipapp's command, which would write the zipapp guard
+over the native one of every worktree.
 
 The cases `update-version-pins-the-next-release-and-rewrites-the-guard-both-hooks-run`,
 `update-current-says-the-release-is-pinned-and-re-pins-nothing`,
@@ -481,8 +495,10 @@ The cases `update-version-pins-the-next-release-and-rewrites-the-guard-both-hook
 `update-refuses-a-foreign-pre-push-hook-before-it-downloads`,
 `update-refuses-while-an-earlier-update-is-pending`,
 `update-withdrawn-options-name-what-replaced-them`,
-`update-from-a-mirror-needs-the-release-named` and
-`update-refresh-guard-on-the-zipapp-layout-names-both-commands` hold it; the
+`update-from-a-mirror-needs-the-release-named`,
+`update-refresh-guard-on-the-zipapp-layout-names-both-commands` and
+`update-refresh-guard-in-a-branch-from-before-the-move-names-the-native-commands` hold
+it; the
 plan's bytes and digest, the re-pinned sets and the restore are held by the Rust unit
 tests in `crates/relkit/src/update/tests.rs`. The case
 `update-json-without-yes-or-dry-run-needs-confirmation` is met by both.
