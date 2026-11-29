@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 import unittest
 import zipfile
 from datetime import UTC, datetime
@@ -1293,16 +1294,20 @@ class SelfHostingTests(unittest.TestCase):
         self.assertEqual(sorted(declared), produced)
 
     def test_the_version_file_and_changelog_describe_exactly_this_version(self) -> None:
-        observed = re.findall(
-            self.release.version_pattern,
-            (ROOT / self.release.version_file).read_text(encoding="utf-8"),
-            re.MULTILINE,
-        )
-        self.assertEqual([__version__], observed)
+        # The version this repository releases is the one its Rust package declares.
+        # A pre-release such as 1.0.0-pilot does not match the pattern, so nothing can
+        # be released from it; a release version is found once and needs its entry.
+        manifest = (ROOT / self.release.version_file).read_text(encoding="utf-8")
+        declared = tomllib.loads(manifest)["package"]["version"]
+        observed = re.findall(self.release.version_pattern, manifest, re.MULTILINE)
+        if "-" in declared:
+            self.assertEqual([], observed)
+            return
+        self.assertEqual([declared], observed)
         self.assertIsNotNone(
             changelog.entry_for(
                 (ROOT / self.release.changelog).read_text(encoding="utf-8"),
-                __version__,
+                declared,
                 profile=self.policy.changelog.profile,
             ),
             "the version being built needs its own validated changelog entry",
