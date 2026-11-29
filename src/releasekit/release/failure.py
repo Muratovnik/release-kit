@@ -13,7 +13,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from .backend import CommandError
+from .backend import CommandError, without_url_credentials
 
 FAILURE_LINES = 10
 LINE_WIDTH = 200
@@ -63,8 +63,12 @@ class ProjectCommandError(CommandError):
         if len(shown) > COMMAND_WIDTH:
             shown = shown[: COMMAND_WIDTH - 3] + "..."
         result = error.result
+        # The quoted lines reach standard error, the JSON and CI logs: each URL in them
+        # loses its user information, masked before a line is cut to its width.
         output = "\n".join(
-            value.decode("utf-8", errors="replace") if isinstance(value, bytes) else value or ""
+            without_url_credentials(
+                value if isinstance(value, bytes) else (value or "").encode()
+            ).decode("utf-8", errors="replace")
             for value in (result.stderr, result.stdout)
         )
         message = f"{label} `{shown}` exited {result.returncode}"

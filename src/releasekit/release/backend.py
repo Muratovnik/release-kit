@@ -36,7 +36,7 @@ _URL_USER_INFORMATION = re.compile(
 )
 
 
-def _without_url_credentials(output: bytes) -> bytes:
+def without_url_credentials(output: bytes) -> bytes:
     """`output` with the user information of each URL in it, which can carry a token,
     replaced by `***`. An address such as `git@host:path` has no scheme, carries no
     password and stays as it is: unlike `_without_credentials`, which reads one URL Git
@@ -109,7 +109,7 @@ class Runner:
                 stream.write(f"\n[{args[0]} exit={result.returncode}]\n".encode())
                 for value in (result.stdout, result.stderr):
                     if value and not binary:
-                        stream.write(_without_url_credentials(value))
+                        stream.write(without_url_credentials(value))
         if result.returncode:
             raise CommandError(args[0], result)
         value = result.stdout or b""
@@ -284,7 +284,12 @@ class GitHub:
                 )
             )
         except CommandError as error:
-            detail = (error.result.stderr or error.result.stdout or "").strip()[-500:]
+            # Masked before it is cut, so no cut can leave a token without its URL.
+            detail = (
+                without_url_credentials(error.result.stderr or error.result.stdout or b"")
+                .decode("utf-8", errors="replace")
+                .strip()[-500:]
+            )
             raise ReleaseError(
                 f"GitHub's signed release attestation for {tag} could not be verified: {detail}"
             ) from error
