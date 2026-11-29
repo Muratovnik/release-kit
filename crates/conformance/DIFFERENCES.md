@@ -248,8 +248,9 @@ reviewed copy of the wrapper kept in `hooks/relkit-guard/` of the Git common dir
 with the record of the reviewed inputs next to it. `relkit audit --owner`,
 `audit --push --owner`, `audit --staged --owner` and `relkit protect check` accept these
 hooks. For each guarded input the record accepts the digests of every live worktree the
-owner reviewed, so trees on different `relkit.toml` files pass under one guard; the
-reference's guard pins one digest per input. The reference knows only the zipapp layout:
+owner reviewed, so trees on different `relkit.toml` files pass under one guard
+(`push-owner-native-guard-passes-two-worktrees-on-different-policies`); the reference's
+guard pins one digest per input. The reference knows only the zipapp layout:
 for these hooks it fails with exit 1 and a `check_failed` error. In a tree without
 `.github/relkit.pyz` the error is `owner pre-push guard cannot be verified: guarded
 publication input is unavailable: <root>/.github/relkit.pyz; …`; where the zipapp is

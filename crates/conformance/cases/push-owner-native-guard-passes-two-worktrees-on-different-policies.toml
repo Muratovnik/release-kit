@@ -1,0 +1,112 @@
+description = """
+One guard record serves every live worktree: for each guarded input it accepts the
+digest each worktree carried when the owner reviewed it. With a linked worktree whose
+relkit.toml differs from the main worktree's, `protect install` records both digests,
+and both trees pass `audit --owner` and a real push through the native hook with the
+owner policy enforced, from a PATH on which no Python can be found. The Rust
+implementation runs protect itself (RELKIT_DELEGATE=0)."""
+
+[fixture]
+remote = true
+mirror = true
+without_python = true
+pin_layout = true
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+# A linked worktree's audit keeps its service files in the ignored local cache.
+".gitignore" = ".cache/\n"
+
+[[steps]]
+program = "git"
+args = ["worktree", "add", "--quiet", "-b", "topic", "${scratch}/topic"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "relkit-case-command"
+args = ["write", "${scratch}/topic/relkit.toml", "[exposure]\n# The topic branch's own policy.\n"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["-C", "${scratch}/topic", "commit", "--quiet", "--all", "--message", "build: give the topic branch its own policy"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["protect", "install"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 0
+stdout = ["relkit protect: installed ${root}/.git/hooks/pre-push"]
+
+[steps.expect.files]
+".git/hooks/relkit-guard/guard.toml" = { contains = [
+  "${sha256:relkit.toml}",
+  "${sha256:../topic/relkit.toml}",
+] }
+
+[[steps]]
+args = ["audit", "--owner"]
+[steps.env]
+RELKIT_DELEGATE = "0"
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 0
+stdout = ["relkit audit: passed (owner policy enforced)"]
+
+[[steps]]
+args = ["audit", "--owner", "--root", "${scratch}/topic"]
+[steps.env]
+RELKIT_DELEGATE = "0"
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 0
+stdout = ["relkit audit: passed (owner policy enforced)"]
+
+[[steps]]
+program = "git"
+args = ["push", "origin", "main"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+[steps.expect]
+exit = 0
+stdout = ["(owner policy enforced)"]
+stderr = ["main -> main"]
+stderr_absent = ["relkit wrapper:", "drifted", "failed"]
+
+[[steps]]
+program = "git"
+args = ["-C", "${scratch}/topic", "push", "origin", "topic"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+[steps.expect]
+exit = 0
+stdout = ["(owner policy enforced)"]
+stderr = ["topic -> topic"]
+stderr_absent = ["relkit wrapper:", "drifted", "failed"]
