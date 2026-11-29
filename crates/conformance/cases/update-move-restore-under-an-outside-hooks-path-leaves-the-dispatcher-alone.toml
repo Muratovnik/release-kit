@@ -1,0 +1,202 @@
+description = """
+With core.hooksPath naming a directory of compatible dispatchers outside the repository,
+which run the hooks of the Git common directory, the move reads the zipapp guard's hooks
+from <common>/hooks and writes the native guard there, and its record names that
+directory as `hooks_path` and the dispatchers' directory as `core_hooks_path`. The
+restore order of docs/updates.md, followed into `hooks_path`, puts the zipapp hooks back:
+the zipapp's own `protect check` passes and a commit and a push run through the
+dispatchers into the restored hooks, while every dispatcher keeps its bytes. The Rust
+implementation runs the commands itself (RELKIT_DELEGATE=0)."""
+
+[fixture]
+remote = true
+mirror = true
+zipapp = true
+config = [
+  ["user.name", "Example Maintainer"],
+  ["user.email", "maintainer@example.invalid"],
+  ["core.hooksPath", "${scratch}/dispatch"],
+]
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[fixture.outside]
+"dispatch/pre-push" = """
+#!/bin/sh
+# git-common-dir-hook-dispatcher: pre-push v1
+exec "$(git rev-parse --git-common-dir)/hooks/pre-push" "$@"
+"""
+"dispatch/commit-msg" = """
+#!/bin/sh
+# git-common-dir-hook-dispatcher: commit-msg v1
+exec "$(git rev-parse --git-common-dir)/hooks/commit-msg" "$@"
+"""
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[fixture.git_dir."hooks/pre-push"]
+guard = "pre-push"
+executable = true
+
+[fixture.git_dir."hooks/commit-msg"]
+guard = "commit-msg"
+executable = true
+
+[fixture.git_dir."hooks/relkit-commit-guard.pyz"]
+copy = ".github/relkit.pyz"
+
+# The receipt names no inputs, so the reference's update refuses it before it asks GitHub
+# for the release, which no case serves.
+[fixture.git_dir."relkit-update.json"]
+text = '{"schema": 1, "state": "installed"}'
+
+[[steps]]
+program = "relkit-case-command"
+args = ["executable", "${scratch}/dispatch/pre-push"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "relkit-case-command"
+args = ["executable", "${scratch}/dispatch/commit-msg"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["update", "--release", "v${relkit_version}", "--yes"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 0
+stdout = ["relkit update: moved ${root} to the native build"]
+
+[steps.expect.files]
+".git/hooks/pre-push" = { contains = ["# native guard 1: the reviewed relkit in relkit-guard/ judges this push"] }
+".git/relkit-pyz-layout/record.json" = { json = """
+{
+  "state": "moved",
+  "hooks_path": "${root}/.git/hooks",
+  "core_hooks_path": "${scratch}/dispatch",
+  "hooks": {
+    "pre-push": {"present": true, "sha256": "${sha256:.git/relkit-pyz-layout/hooks/pre-push}", "saved": "hooks/pre-push"},
+    "commit-msg": {"present": true, "sha256": "${sha256:.git/relkit-pyz-layout/hooks/commit-msg}", "saved": "hooks/commit-msg"}
+  },
+  "written": ["${root}/.git/hooks/relkit-guard", "${any}", "${any}", "${any}", "${any}", "${any}"]
+}
+""" }
+
+[[steps]]
+program = "git"
+args = ["commit", "--quiet", "--message", "build: move to the native relkit"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+[steps.expect]
+exit = 0
+
+# 1. The tree: the move is committed, so its commit is reverted.
+[[steps]]
+program = "git"
+args = ["revert", "--no-commit", "HEAD"]
+[steps.expect]
+exit = 0
+
+# 2. The hooks, in the record's hooks_path, the common directory's hooks/.
+[[steps]]
+program = "relkit-case-command"
+args = ["copy", ".git/relkit-pyz-layout/hooks/pre-push", ".git/hooks/pre-push"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "relkit-case-command"
+args = ["executable", ".git/hooks/pre-push"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "relkit-case-command"
+args = ["copy", ".git/relkit-pyz-layout/hooks/commit-msg", ".git/hooks/commit-msg"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "relkit-case-command"
+args = ["executable", ".git/hooks/commit-msg"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "relkit-case-command"
+args = ["copy", ".github/relkit.pyz", ".git/hooks/relkit-commit-guard.pyz"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "relkit-case-command"
+args = ["remove", ".git/hooks/relkit-guard"]
+[steps.expect]
+exit = 0
+files_absent = [".git/hooks/relkit-guard"]
+
+# 3. The check: the restored hooks are the record's, the dispatchers are as they were,
+# and the zipapp's own guard accepts the tree through them.
+[steps.expect.files]
+".git/relkit-pyz-layout/record.json" = { json = """
+{
+  "hooks": {
+    "pre-push": {"sha256": "${sha256:.git/hooks/pre-push}"},
+    "commit-msg": {"sha256": "${sha256:.git/hooks/commit-msg}"}
+  }
+}
+""" }
+"../dispatch/pre-push" = """
+#!/bin/sh
+# git-common-dir-hook-dispatcher: pre-push v1
+exec "$(git rev-parse --git-common-dir)/hooks/pre-push" "$@"
+"""
+"../dispatch/commit-msg" = """
+#!/bin/sh
+# git-common-dir-hook-dispatcher: commit-msg v1
+exec "$(git rev-parse --git-common-dir)/hooks/commit-msg" "$@"
+"""
+
+[[steps]]
+program = "python"
+args = [".github/relkit.pyz", "protect", "check"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["commit", "--quiet", "--message", "build: restore the zipapp layout"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["push", "origin", "main"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+[steps.expect]
+exit = 0
+stdout = ["relkit audit: passed"]
+stderr = ["main -> main"]
+stderr_absent = ["native guard", "relkit-guard"]

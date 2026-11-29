@@ -477,7 +477,10 @@ The move first writes a record, `relkit-pyz-layout/record.json` in the Git commo
 directory, in the state `pending`: the tree's files as its index had them, the earlier
 pre-push and commit-msg hooks, whose bytes it keeps beside the record, and the zipapp
 guard's copy `relkit-commit-guard.pyz`, which it names by its blob when Git holds those
-bytes as the tree's zipapp and keeps otherwise. It then writes and stages the pin and the
+bytes as the tree's zipapp and keeps otherwise. It names their directory, the common
+directory's `hooks/` where it also writes the native guard, as `hooks_path`, and a
+`core.hooksPath` whose dispatchers run those hooks, which it leaves alone, as
+`core_hooks_path`. It then writes and stages the pin and the
 wrappers, removes `.github/relkit.pyz` with `git rm`, checks the candidate and writes the
 native guard last; the record then says `moved`, with the paths the guard wrote and
 removed. A failed candidate restores the tree and removes the record. A later move, of a
@@ -494,6 +497,7 @@ refuses and names the order's last step, which renames the record's directory
 The cases `update-move-moves-a-zipapp-tree-to-the-pin-and-records-what-it-replaced`,
 `update-move-in-a-linked-worktree-adds-its-tree-to-the-record`,
 `update-move-restore-puts-the-zipapp-tree-and-its-hooks-back-from-the-record`,
+`update-move-restore-under-an-outside-hooks-path-leaves-the-dispatcher-alone`,
 `update-move-interrupted-leaves-a-pending-record-that-names-the-restore` and
 `update-move-refuses-hooks-of-the-project-that-run-the-zipapp` hold it; the
 record's bytes in both states, the entry of a later move, the hook bytes it keeps and the

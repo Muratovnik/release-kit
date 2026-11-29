@@ -6,13 +6,13 @@
 //! every worktree. Its `record.json` holds, for each tree moved, the five tracked files
 //! the move changes as `HEAD` had them (present or not, index mode, blob and SHA-256),
 //! and, from the repository's first move, the pre-push and commit-msg hooks and the
-//! zipapp guard's copy `relkit-commit-guard.pyz` as they were, with the observed
-//! `core.hooksPath` and what the move wrote and removed outside the tree. The hooks'
-//! earlier bytes are kept beside it in `hooks/`; the copy's only when Git does not hold
-//! them, else its blob names them. It is written before the first change, in the state
-//! `pending`, and says `moved` once the guard is written. A later move, such as a release
-//! branch in another worktree, adds its tree and keeps the rest: the hooks are native by
-//! then. `docs/updates.md` gives the order a restore follows.
+//! zipapp guard's copy `relkit-commit-guard.pyz` as they were, with their directory,
+//! the observed `core.hooksPath` and what the move wrote and removed outside the tree.
+//! The hooks' earlier bytes are kept beside it in `hooks/`; the copy's only when Git
+//! does not hold them, else its blob names them. It is written before the first change,
+//! in the state `pending`, and says `moved` once the guard is written. A later move, such
+//! as a release branch in another worktree, adds its tree and keeps the rest: the hooks
+//! are native by then. `docs/updates.md` gives the order a restore follows.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -179,7 +179,12 @@ impl TreeEntry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Repository {
     pub hooks: Vec<HookState>,
-    pub hooks_path: Option<String>,
+    /// The directory the hooks were read from and the guard is written to, the common
+    /// Git directory's `hooks/`, by absolute path: where a restore puts them back.
+    pub hooks_path: String,
+    /// The `core.hooksPath` Git has, as written, when it has one: the directory of a
+    /// dispatcher that runs the hooks of `hooks_path`, which the move leaves alone.
+    pub core_hooks_path: Option<String>,
     /// What the move writes and removes outside the tree, by absolute path.
     pub written: Vec<String>,
     pub removed: Vec<String>,
@@ -193,6 +198,10 @@ pub fn first_record(time: &str, tree: &TreeEntry, repository: &Repository) -> Va
     object.insert("time".into(), time.into());
     object.insert("tool_version".into(), VERSION.into());
     object.insert("hooks_path".into(), repository.hooks_path.clone().into());
+    object.insert(
+        "core_hooks_path".into(),
+        repository.core_hooks_path.clone().into(),
+    );
     let mut hooks = Map::new();
     for hook in &repository.hooks {
         hooks.insert(hook.name.clone(), hook.json());
@@ -559,7 +568,9 @@ pub fn plan(
         removed,
     };
 
-    let hooks_path = hooks_path(tree)?;
+    // The guard lives in the common directory's hooks whatever `core.hooksPath` names: a
+    // dispatcher there runs them, and the move never writes into its directory.
+    let core_hooks_path = hooks_path(tree)?;
     let hooks_directory = tree.common.join("hooks");
     let repository = match &previous {
         Some(_) => None,
@@ -583,7 +594,8 @@ pub fn plan(
             }
             Some(Repository {
                 hooks,
-                hooks_path: hooks_path.clone(),
+                hooks_path: hooks_directory.to_string_lossy().into_owned(),
+                core_hooks_path: core_hooks_path.clone(),
                 written: writes,
                 removed: removes,
             })

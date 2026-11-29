@@ -58,7 +58,8 @@ fn repository() -> Repository {
                 Some("d".repeat(40).as_str()),
             ),
         ],
-        hooks_path: None,
+        hooks_path: "/repo/.git/hooks".to_owned(),
+        core_hooks_path: None,
         written: vec!["/repo/.git/hooks/relkit-guard".to_owned()],
         removed: vec!["/repo/.git/hooks/relkit-commit-guard.pyz".to_owned()],
     }
@@ -73,7 +74,8 @@ fn the_record_of_a_first_move_is_written_pending_and_then_says_moved() {
   "state": "pending",
   "time": "2026-11-29T10:00:00Z",
   "tool_version": "{VERSION}",
-  "hooks_path": null,
+  "hooks_path": "/repo/.git/hooks",
+  "core_hooks_path": null,
   "hooks": {{
     "pre-push": {{
       "present": true,
@@ -184,6 +186,7 @@ fn a_later_move_adds_only_its_tree_and_a_tree_moved_again_replaces_its_entry() {
     for key in [
         "hooks",
         "hooks_path",
+        "core_hooks_path",
         "written",
         "removed",
         "time",

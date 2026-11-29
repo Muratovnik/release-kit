@@ -149,8 +149,11 @@ python .github/relkit.pyz update --rollback
 迁移在做出任何改动之前，会在 Git 公共目录（`git rev-parse --git-common-dir`）中写入一份记录
 `relkit-pyz-layout/record.json`，状态为 `pending`；原生防护写入后，记录的状态变为 `moved`。
 对每棵已迁移的树，记录保存其 `head` 以及索引中当时的文件：路径、是否存在、模式、blob 和
-SHA-256。对整个仓库，记录保存钩子目录（`hooks_path`；为 `null` 时即 Git 公共目录下的
-`hooks/`），以及此前的 `pre-push`、`commit-msg` 和 `relkit-commit-guard.pyz` 及其 SHA-256。
+SHA-256。对整个仓库，记录以绝对路径保存钩子目录 `hooks_path`：即 Git 公共目录下的
+`hooks/`，迁移从这里读取此前的钩子，并把原生防护写到这里。`core_hooks_path` 是 Git 当时的
+`core.hooksPath`，或为 `null`：它是一组调度器所在的目录，这些调度器把调用转交给 `hooks_path`
+中的钩子，例如整台机器共用的钩子管理器；迁移不会改动它。记录还保存 `hooks_path` 中此前的
+`pre-push`、`commit-msg` 和 `relkit-commit-guard.pyz` 及其 SHA-256。
 它们的字节保存在记录旁的 `relkit-pyz-layout/hooks/` 中；但当记录以 `blob` 指明提交防护的副本时
 除外：那就是树中 zipapp 的字节，由 Git 保存。之后对另一个工作树的迁移只会添加它自己的树。
 候选未通过检查时，迁移会自行恢复这棵树并删除记录；在更晚阶段中断的迁移会让记录保持
@@ -162,7 +165,8 @@ SHA-256。对整个仓库，记录保存钩子目录（`hooks_path`；为 `null`
    `git revert --no-commit <commit>`。否则，对该树条目中标为存在的每个文件，用
    `git restore --source=<head> --staged --worktree -- <path>` 从条目的 `head` 恢复；对标为不存在
    的每个文件，用 `git rm --force --quiet --ignore-unmatch -- <path>` 删除。
-2. 在钩子目录中恢复钩子。把 `relkit-pyz-layout/hooks/pre-push` 和
+2. 在记录的 `hooks_path` 中恢复钩子。不要改动 `core_hooks_path`：其中的调度器会像转交给原生防护
+   那样，把调用转交给恢复后的钩子。把 `relkit-pyz-layout/hooks/pre-push` 和
    `relkit-pyz-layout/hooks/commit-msg` 复制回去；如果记录给出了模式，就让它们可执行
    （`chmod 755`）。当记录以 `blob` 指明提交防护的副本时，从恢复后的 `.github/relkit.pyz`
    复制它（`git cat-file blob <blob>` 给出相同的字节）；否则从其 `saved` 指明的文件复制。

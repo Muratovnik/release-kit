@@ -186,7 +186,8 @@ files_absent = [
 {
   "format": 1,
   "state": "moved",
-  "hooks_path": null,
+  "hooks_path": "${root}/.git/hooks",
+  "core_hooks_path": null,
   "hooks": {
     "pre-push": {"present": true, "sha256": "${sha256:.git/relkit-pyz-layout/hooks/pre-push}", "blob": null, "saved": "hooks/pre-push"},
     "commit-msg": {"present": true, "sha256": "${sha256:.git/relkit-pyz-layout/hooks/commit-msg}", "blob": null, "saved": "hooks/commit-msg"},

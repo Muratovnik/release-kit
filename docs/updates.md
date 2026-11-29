@@ -185,14 +185,18 @@ Before a move changes anything, it writes a record, `relkit-pyz-layout/record.js
 the Git common directory (`git rev-parse --git-common-dir`), in the state `pending`; the
 record says `moved` once the native guard is written. For each tree moved, it holds the
 tree's `head` and its files as the index had them: path, presence, mode, blob and
-SHA-256. For the repository it holds the hooks directory (`hooks_path`, the Git common
-directory's `hooks/` when that is `null`) and its earlier `pre-push`, `commit-msg` and
-`relkit-commit-guard.pyz` with their SHA-256. Their bytes are kept beside the record in
-`relkit-pyz-layout/hooks/`, apart from the commit guard's copy when the record names it
-by a `blob`: those are the bytes of the tree's zipapp, which Git holds. A later move,
-of another worktree, adds only its tree. A failed candidate restores the tree itself and
-removes the record; a move that stopped later leaves the record `pending`, and
-`relkit update` refuses until the tree and the hooks are restored.
+SHA-256. For the repository it holds the hooks directory `hooks_path`, by absolute path:
+the Git common directory's `hooks/`, where the move read the earlier hooks and wrote the
+native guard. `core_hooks_path` is the `core.hooksPath` Git had, or `null`: the directory
+of dispatchers that hand over to the hooks of `hooks_path`, such as a machine-wide hook
+manager's, which the move does not change. The record holds the earlier `pre-push`,
+`commit-msg` and `relkit-commit-guard.pyz` of `hooks_path` with their SHA-256. Their
+bytes are kept beside the record in `relkit-pyz-layout/hooks/`, apart from the commit
+guard's copy when the record names it by a `blob`: those are the bytes of the tree's
+zipapp, which Git holds. A later move, of another worktree, adds only its tree. A failed
+candidate restores the tree itself and removes the record; a move that stopped later
+leaves the record `pending`, and `relkit update` refuses until the tree and the hooks are
+restored.
 
 The restore is an order of steps, not a command. It puts back every tree the record
 lists, then the hooks:
@@ -202,10 +206,11 @@ lists, then the hooks:
    tree's entry lists as present from the entry's `head` with
    `git restore --source=<head> --staged --worktree -- <path>`, and remove each file it
    lists as absent with `git rm --force --quiet --ignore-unmatch -- <path>`.
-2. Restore the hooks in the hooks directory. Copy `relkit-pyz-layout/hooks/pre-push`
-   and `relkit-pyz-layout/hooks/commit-msg` back, and make them executable
-   (`chmod 755`) where the record gives a mode. Copy the commit guard's copy from the
-   restored `.github/relkit.pyz` when the record names its `blob`
+2. Restore the hooks in the record's `hooks_path`. Leave `core_hooks_path` alone: its
+   dispatchers hand over to the restored hooks as they did to the native guard. Copy
+   `relkit-pyz-layout/hooks/pre-push` and `relkit-pyz-layout/hooks/commit-msg` back, and
+   make them executable (`chmod 755`) where the record gives a mode. Copy the commit
+   guard's copy from the restored `.github/relkit.pyz` when the record names its `blob`
    (`git cat-file blob <blob>` gives the same bytes), else from the file its `saved`
    names. Remove a hook the record lists as not present. Then remove `relkit-guard/`,
    the native guard.
