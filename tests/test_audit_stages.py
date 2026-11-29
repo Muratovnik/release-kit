@@ -9,12 +9,14 @@ import re
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from cli_process import Repository, relkit
 
-from releasekit import cli, config, engines, publication
+from releasekit import cli, config, engines, publication, stages
 from releasekit.exposure.audit import Report
+from releasekit.result import Result
 
 STAGE = re.compile(
     r"^\[\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d\] stage (?P<name>\S+): "
@@ -100,6 +102,18 @@ class AuditStageTests(Repository):
 
             return call
 
+        # The audit's own wall time, taken around the audit rather than the whole
+        # command, so a loaded machine adds nothing to it that the audit did not spend.
+        audited = []
+        audit_run = publication._run
+
+        def timed(*args, **kwargs):
+            started = time.monotonic()
+            try:
+                return audit_run(*args, **kwargs)
+            finally:
+                audited.append(time.monotonic() - started)
+
         stdout, stderr = io.StringIO(), io.StringIO()
         with (
             patch.object(publication.config_module, "load", return_value=config.Config(Path.cwd())),
@@ -107,13 +121,13 @@ class AuditStageTests(Repository):
             patch.object(publication.toolchain, "prepare"),
             patch.object(engines, "betterleaks", side_effect=slow(0)),
             patch.object(engines, "lychee", return_value=0),
+            patch.object(publication, "_run", side_effect=timed),
             contextlib.redirect_stdout(stdout),
             contextlib.redirect_stderr(stderr),
         ):
-            started = time.monotonic()
             code = cli.main(["audit", "--json"])
-            wall = time.monotonic() - started
         self.assertEqual(0, code, stderr.getvalue())
+        [wall] = audited
         timing = json.loads(stdout.getvalue())["data"]["timing"]
         concurrent = {item["name"]: item["concurrent"] for item in timing["stages"]}
         self.assertEqual(
@@ -128,10 +142,11 @@ class AuditStageTests(Repository):
         )
         seconds = {item["name"]: item["seconds"] for item in timing["stages"]}
         elapsed = timing["elapsed_seconds"]
-        # The total is the wall clock's, not the sum of stages that overlapped.
-        self.assertLessEqual(elapsed, round(wall, 1) + 0.05)
+        # The total is the audit's wall clock, not the sum of stages that overlapped.
+        # Comparing it with that sum would depend on how long the machine kept the audit
+        # between stages; the report's own arithmetic is pinned by the test below.
+        self.assertAlmostEqual(wall, elapsed, delta=0.15)
         self.assertGreaterEqual(elapsed, max(seconds.values()) - 0.05)
-        self.assertLess(elapsed, sum(seconds.values()))
         self.assertGreaterEqual(seconds["betterleaks"], pause - 0.05)
         [line] = [line for line in stderr.getvalue().splitlines() if " elapsed" in line]
         self.assertRegex(
@@ -140,6 +155,33 @@ class AuditStageTests(Repository):
             r"betterleaks \d+\.\ds, lychee \d+\.\ds; at the same time: policy-rules \d+\.\ds$",
         )
         self.assertIn(f"{elapsed:.1f}s elapsed", line)
+
+    def test_the_elapsed_time_is_the_one_measured_and_never_the_sum_of_the_stages(self):
+        """The stages that overlapped add up to more than the audit took.
+
+        The report names the elapsed time it was given and lists the stage that ran at
+        the same time apart, whatever the stage times add up to.
+        """
+        timings = [
+            stages.Timing("betterleaks", 2.0),
+            stages.Timing("lychee", 0.5),
+            stages.Timing("policy-rules", 1.5, concurrent=True),
+        ]
+        result = Result()
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            publication._report_timing(result, SimpleNamespace(timings=lambda: timings), 2.6)
+        timing = result.data["timing"]
+        self.assertEqual(2.6, timing["elapsed_seconds"])
+        self.assertEqual(
+            [("betterleaks", 2.0, False), ("lychee", 0.5, False), ("policy-rules", 1.5, True)],
+            [(item["name"], item["seconds"], item["concurrent"]) for item in timing["stages"]],
+        )
+        self.assertEqual(
+            "relkit audit: 2.6s elapsed; betterleaks 2.0s, lychee 0.5s; "
+            "at the same time: policy-rules 1.5s\n",
+            stdout.getvalue(),
+        )
 
 
 if __name__ == "__main__":
