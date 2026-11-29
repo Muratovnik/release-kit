@@ -338,6 +338,36 @@ fn sha256_sum_gives_the_relkit_archives_in_its_order_and_refuses_a_bad_line() {
 }
 
 #[test]
+fn sha256_sum_in_the_form_dist_writes_gives_every_archive_of_the_release() {
+    // dist writes one `<digest> *<file>` line per checksum of the merged manifests,
+    // each ended by a line feed, and one more empty line after the last; a source
+    // tarball is listed beside the archives, its installers are not.
+    let (a, b, c, d, e, s) = (
+        digest('1'),
+        digest('2'),
+        digest('3'),
+        digest('4'),
+        digest('5'),
+        digest('6'),
+    );
+    let sums = format!(
+        "{a} *relkit-aarch64-apple-darwin.tar.gz\n{b} *relkit-aarch64-unknown-linux-gnu.tar.gz\n\
+         {c} *relkit-x86_64-apple-darwin.tar.gz\n{d} *relkit-x86_64-pc-windows-msvc.zip\n\
+         {e} *relkit-x86_64-unknown-linux-gnu.tar.gz\n{s} *source.tar.gz\n\n"
+    );
+    assert_eq!(
+        archives(&sums).expect("archives"),
+        vec![
+            (a, "relkit-aarch64-apple-darwin.tar.gz".to_owned()),
+            (b, "relkit-aarch64-unknown-linux-gnu.tar.gz".to_owned()),
+            (c, "relkit-x86_64-apple-darwin.tar.gz".to_owned()),
+            (d, "relkit-x86_64-pc-windows-msvc.zip".to_owned()),
+            (e, "relkit-x86_64-unknown-linux-gnu.tar.gz".to_owned()),
+        ]
+    );
+}
+
+#[test]
 fn the_release_tag_and_its_source() {
     assert_eq!(parse_release("v1.2.3"), Ok("1.2.3".to_owned()));
     assert_eq!(parse_release("1.0.0-pilot"), Ok("1.0.0-pilot".to_owned()));
