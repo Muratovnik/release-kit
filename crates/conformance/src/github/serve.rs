@@ -241,7 +241,13 @@ pub fn serve(arguments: &[String], scratch: &Path) -> Reply {
         outcome: format!("fault-{effect}"),
     };
     let (answer, changes) = match fault.as_ref().map(|fault| fault.effect) {
-        Some(Effect::Error) => (Err(fail_by_fault("error")), Vec::new()),
+        Some(Effect::Error) => {
+            let mut failure = fail_by_fault("error");
+            if let Some(stderr) = fault.as_ref().and_then(|fault| fault.stderr.as_ref()) {
+                failure.stderr = format!("{stderr}\n");
+            }
+            (Err(failure), Vec::new())
+        }
         Some(Effect::Timeout) => {
             let seconds = fault
                 .as_ref()

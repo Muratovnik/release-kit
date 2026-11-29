@@ -545,10 +545,15 @@ impl World<'_> {
                 }
             }
         }
-        for line in &expect.stderr_absent {
-            let line = matching::expand(line, &mut revisions)?;
-            if stderr.contains(&line) {
-                differences.push(format!("stderr: contains {line:?}"));
+        for (stream, absent, text) in [
+            ("stdout", &expect.stdout_absent, &stdout),
+            ("stderr", &expect.stderr_absent, &stderr),
+        ] {
+            for line in absent {
+                let line = matching::expand(line, &mut revisions)?;
+                if text.contains(&line) {
+                    differences.push(format!("{stream}: contains {line:?}"));
+                }
             }
         }
         if let Some(wanted) = &expect.last_stdout_line {

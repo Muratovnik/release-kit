@@ -329,6 +329,10 @@ pub struct Expect {
     /// Text each of which must occur in the normalised standard output.
     #[serde(default)]
     pub stdout: Vec<String>,
+    /// Text none of which may occur in the normalised standard output: such as a
+    /// credential the JSON must not carry.
+    #[serde(default)]
+    pub stdout_absent: Vec<String>,
     /// Text the last line of the normalised standard output must contain: what a
     /// command promises to write after everything else it writes there.
     pub last_stdout_line: Option<String>,

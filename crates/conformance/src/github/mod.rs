@@ -217,6 +217,9 @@ pub struct Fault {
     pub effect: Effect,
     /// How long a `timeout` waits before it fails.
     pub seconds: Option<u64>,
+    /// What an `error` prints on standard error in place of the stand-in's own line,
+    /// such as a failure that names a URL; it expands path and revision placeholders.
+    pub stderr: Option<String>,
 }
 
 fn first() -> u32 {
@@ -467,7 +470,16 @@ pub fn seed(
         immutable_releases: fixture.immutable_releases,
         gh_version: fixture.gh_version.clone(),
         releases,
-        faults: fixture.faults.clone(),
+        faults: fixture
+            .faults
+            .iter()
+            .map(|fault| {
+                Ok(Fault {
+                    stderr: fault.stderr.as_deref().map(&mut *expand).transpose()?,
+                    ..fault.clone()
+                })
+            })
+            .collect::<Result<_, String>>()?,
         list_omits_drafts: fixture.list_omits_drafts,
         next_id,
         workflows: fixture.workflows.clone(),
