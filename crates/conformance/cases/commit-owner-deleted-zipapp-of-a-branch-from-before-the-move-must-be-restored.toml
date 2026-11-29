@@ -1,0 +1,79 @@
+description = """
+Under the native guard, a tree on the zipapp layout (a branch from before the move) whose
+commit deletes .github/relkit.pyz is left on neither layout, which the native pre-push
+guard refuses. The commit warns that the push will be refused until the file is
+restored, as for any deleted required guarded input of the tree's layout, and does not
+name `relkit update --refresh-guard`, which cannot record it. The commit passes with exit
+0, as it would without the warning."""
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[fixture.commits.hex]
+# An empty ZIP archive stands in for the zipapp.
+".github/relkit.pyz" = "504b0506000000000000000000000000000000000000"
+
+[fixture.staged]
+remove = [".github/relkit.pyz"]
+
+[fixture.git_dir."hooks/pre-push"]
+guard = "native-pre-push"
+executable = true
+
+[fixture.git_dir."hooks/commit-msg"]
+guard = "native-commit-msg"
+executable = true
+
+[fixture.git_dir."hooks/relkit-guard/relkit"]
+text = "#!/bin/sh\n# A stand-in for the copy of the sh wrapper, never run.\n"
+executable = true
+
+[fixture.git_dir."hooks/relkit-guard/relkit.pin"]
+text = "format 1\n"
+
+# The record accepts the committed zipapp, named by its digest: the deletion is staged
+# before the record is written.
+[fixture.git_dir."hooks/relkit-guard/guard.toml"]
+text = '''
+format = 1
+template = 1
+wrapper = "${sha256:README.md}"
+pin = "${sha256:relkit.toml}"
+
+[accepted]
+".betterleaks.toml" = ["absent"]
+"relkit.toml" = ["${sha256:relkit.toml}"]
+
+[legacy]
+".github/relkit.pyz" = ["8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85"]
+'''
+
+[run]
+args = ["audit", "--commit", "--owner", "--json"]
+
+[run.env]
+RELKIT_DELEGATE = "0"
+RELKIT_PRIVATE_ROOT = "${private}"
+
+[expect]
+exit = 0
+stderr = [
+  "relkit audit: this commit changes .github/relkit.pyz, which the owner pre-push guard pins: missing from the tree; it is a required guarded input, so the push will be refused until .github/relkit.pyz is restored",
+]
+stderr_absent = ["--refresh-guard"]
+json = """
+{
+  "status": "ok",
+  "data": {"scope": "commit", "owner_policy": true},
+  "errors": [],
+  "warnings": [{"code": "guarded_input_changed", "path": ".github/relkit.pyz"}]
+}
+"""

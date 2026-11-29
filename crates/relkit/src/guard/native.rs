@@ -157,8 +157,10 @@ pub(super) fn pre_push_problem(
 ///
 /// Nothing here fails the commit: a tree the native guard does not judge, a policy that
 /// does not load, or a record that is missing or cannot be read gives no warning, and
-/// the pre-push guard reports it. The one exception is a policy the commit removes:
-/// relkit.toml is a required input of every tree, so its removal is named. A commit that touches no guarded input reads only
+/// the pre-push guard reports it. Two removals are named all the same. relkit.toml is a
+/// required input of every tree. The pin, or the zipapp of a branch from before the
+/// move, is the file that puts the tree on its layout: without it the tree is on neither,
+/// which the native guard refuses. A commit that touches no guarded input reads only
 /// `relkit.toml` and starts no Git process.
 pub fn commit_warnings(root: &Path, touched: &[String]) -> Vec<(String, String)> {
     if touched.is_empty() {
@@ -167,53 +169,50 @@ pub fn commit_warnings(root: &Path, touched: &[String]) -> Vec<(String, String)>
     let Ok(layout) = pin::layout(root) else {
         return Vec::new();
     };
-    if layout == Layout::Neither {
-        return Vec::new();
-    }
-    // Without its policy the tree's guarded inputs cannot be named, but relkit.toml is
-    // one of them in every tree: a commit that removes it is told so by name.
-    let (loaded, guarded) = match config::load(root) {
-        Ok(config) => (
-            true,
-            record::touched(record::inputs(&config, layout), touched),
-        ),
-        Err(_) => (false, Vec::new()),
+    let missing = |input: &str| Drift {
+        input: input.to_owned(),
+        detail: "missing from the tree".to_owned(),
+        missing: true,
     };
-    let policy_gone = !loaded
-        && touched.iter().any(|path| path == CONFIG_NAME)
-        && matches!(
-            record::classify(std::fs::read(root.join(CONFIG_NAME)), false),
-            State::Missing
-        );
-    if guarded.is_empty() && !policy_gone {
-        return Vec::new();
-    }
-    let Ok(located) = Located::find(root) else {
-        return Vec::new();
-    };
-    // As `verify` tells which guard judges: a tree on the zipapp layout is the native
-    // guard's only under its hook.
-    if layout != Layout::Pin
-        && std::fs::read(&located.pre_push).ok().as_deref() != Some(PRE_PUSH.as_bytes())
-    {
-        return Vec::new();
-    }
-    let Ok(bytes) = std::fs::read(located.hooks.join(DIRECTORY).join(RECORD)) else {
-        return Vec::new();
-    };
-    let Ok(record) = record::parse(&bytes) else {
-        return Vec::new();
-    };
-    let drifts = if policy_gone {
-        // The pre-push guard cannot even be verified without it, and no refresh can
-        // record a required input as absent.
-        vec![Drift {
-            input: CONFIG_NAME.to_owned(),
-            detail: "missing from the tree".to_owned(),
-            missing: true,
-        }]
+    let drifts = if layout == Layout::Neither {
+        let gone: Vec<Drift> = [pin::PIN_PATH, pin::ZIPAPP_PATH]
+            .into_iter()
+            .filter(|input| touched.iter().any(|path| path == input))
+            .map(missing)
+            .collect();
+        if gone.is_empty() || native_record(root, layout).is_none() {
+            return Vec::new();
+        }
+        gone
     } else {
-        input_changes(&record, record::observe_each(root, guarded))
+        // Without its policy the tree's guarded inputs cannot be named, but relkit.toml
+        // is one of them in every tree: a commit that removes it is told so by name.
+        let (loaded, guarded) = match config::load(root) {
+            Ok(config) => (
+                true,
+                record::touched(record::inputs(&config, layout), touched),
+            ),
+            Err(_) => (false, Vec::new()),
+        };
+        let policy_gone = !loaded
+            && touched.iter().any(|path| path == CONFIG_NAME)
+            && matches!(
+                record::classify(std::fs::read(root.join(CONFIG_NAME)), false),
+                State::Missing
+            );
+        if guarded.is_empty() && !policy_gone {
+            return Vec::new();
+        }
+        let Some(record) = native_record(root, layout) else {
+            return Vec::new();
+        };
+        if policy_gone {
+            // The pre-push guard cannot even be verified without it, and no refresh can
+            // record a required input as absent.
+            vec![missing(CONFIG_NAME)]
+        } else {
+            input_changes(&record, record::observe_each(root, guarded))
+        }
     };
     drifts
         .into_iter()
@@ -222,6 +221,21 @@ pub fn commit_warnings(root: &Path, touched: &[String]) -> Vec<(String, String)>
             (drift.input, message)
         })
         .collect()
+}
+
+/// The record of the native guard that judges the tree at `root` on `layout`, or `None`
+/// when the native guard does not judge it or its record cannot be read. As `verify`
+/// tells which guard judges, a tree off the pin layout is the native guard's only under
+/// its hook.
+fn native_record(root: &Path, layout: Layout) -> Option<Record> {
+    let located = Located::find(root).ok()?;
+    if layout != Layout::Pin
+        && std::fs::read(&located.pre_push).ok().as_deref() != Some(PRE_PUSH.as_bytes())
+    {
+        return None;
+    }
+    let bytes = std::fs::read(located.hooks.join(DIRECTORY).join(RECORD)).ok()?;
+    record::parse(&bytes).ok()
 }
 
 /// What a commit is told of one guarded input it changes that the pre-push guard will

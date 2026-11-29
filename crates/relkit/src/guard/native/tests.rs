@@ -553,3 +553,40 @@ fn a_commit_is_told_to_restore_a_required_input_and_to_refresh_any_other() {
         warnings[1].1
     );
 }
+
+#[test]
+fn a_commit_that_deletes_the_file_of_the_layout_is_told_to_restore_it() {
+    // The pin and, on a branch from before the move, the zipapp put the tree on its
+    // layout; deleted, they leave it on neither, which no refresh can record.
+    let restore = |relative: &str| {
+        format!(
+            "this commit changes {relative}, which the owner pre-push guard pins: missing \
+             from the tree; it is a required guarded input, so the push will be refused until \
+             {relative} is restored"
+        )
+    };
+    let on_the_pin = Repository::new();
+    std::fs::remove_file(repository_path(&on_the_pin.root, pin::PIN_PATH)).expect("remove");
+    assert_eq!(
+        commit_warnings(&on_the_pin.root, &[pin::PIN_PATH.to_owned()]),
+        vec![(pin::PIN_PATH.to_owned(), restore(pin::PIN_PATH))]
+    );
+    // A commit that does not touch it is told nothing, and neither is one the native
+    // guard does not judge.
+    assert_eq!(
+        commit_warnings(&on_the_pin.root, &["README.md".to_owned()]),
+        Vec::new()
+    );
+    on_the_pin.hook("pre-push", "#!/bin/sh\nexit 0\n");
+    assert_eq!(
+        commit_warnings(&on_the_pin.root, &[pin::PIN_PATH.to_owned()]),
+        Vec::new()
+    );
+
+    let on_the_zipapp = Repository::on_the_zipapp_layout();
+    std::fs::remove_file(repository_path(&on_the_zipapp.root, pin::ZIPAPP_PATH)).expect("remove");
+    assert_eq!(
+        commit_warnings(&on_the_zipapp.root, &[pin::ZIPAPP_PATH.to_owned()]),
+        vec![(pin::ZIPAPP_PATH.to_owned(), restore(pin::ZIPAPP_PATH))]
+    );
+}

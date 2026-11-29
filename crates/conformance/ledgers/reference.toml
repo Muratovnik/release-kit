@@ -35,6 +35,7 @@
 "commit-owner-rename-out-of-a-guarded-input-warns-and-fails-on-its-finding" = "DIFFERENCES.md#dx-guard-4"
 "commit-owner-deleted-required-guarded-input-must-be-restored" = "DIFFERENCES.md#dx-guard-4"
 "commit-owner-deleted-policy-must-be-restored" = "DIFFERENCES.md#dx-guard-4"
+"commit-owner-deleted-zipapp-of-a-branch-from-before-the-move-must-be-restored" = "DIFFERENCES.md#dx-guard-4"
 "delegate-runs-the-pinned-build-with-the-same-arguments-input-and-exit-code" = "DIFFERENCES.md#dx-delegate-1"
 "delegate-a-pinned-build-in-the-cache-runs-itself" = "DIFFERENCES.md#dx-delegate-1"
 "delegate-update-runs-itself" = "DIFFERENCES.md#dx-delegate-1"
