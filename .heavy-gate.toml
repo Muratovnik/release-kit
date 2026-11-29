@@ -16,15 +16,14 @@ project = "release-kit"
 
 # `python tools/check.py`: every gate of the base runner, the `integration` level. It
 # takes its own leases for the kinds below, so the hook lets it through outside the
-# level rule. `--rust` runs only the Rust gates, a worker's `handoff` for a Rust
-# change, and stays outside the kind.
+# level rule. `--rust` runs only the Rust gates: the `integration` level of work
+# that touches no Python, so it belongs to the kind too.
 [[kind]]
 name = "check"
 commands = ["python tools/check.py"]
-except = ["--rust"]
 self_gated = true
 level = "integration"
-handoff = 'python -m unittest discover -s tests -p "test_<module>.py" (PYTHONPATH=src) for each changed module, python -m ruff check and python -m ruff format --check of the changed Python files, and python tools/check.py --rust when Rust changed'
+handoff = 'python -m unittest discover -s tests -p "test_<module>.py" (PYTHONPATH=src) for each changed Python module, python -m ruff check and python -m ruff format --check of the changed Python files; for a Rust change cargo fmt --all --check, cargo clippy -p <crate> --all-targets -- -D warnings of each changed crate, cargo test -p relkit --lib -- <module>:: of each changed module and the conformance cases of what changed, by word, on both ledgers (the Checks section of AGENTS.md)'
 
 # The whole unittest suite, spread over K processes. `tools/check.py` asks for the
 # runner's own default, one process per core up to 16; past that the disk is the limit.
@@ -38,7 +37,7 @@ commands = ["python tools/parallel_tests.py"]
 workers = { min = 1, want = 16, max = 16 }
 suggest = "--jobs={k}"
 level = "integration"
-handoff = 'python -m unittest discover -s tests -p "test_<module>.py" (PYTHONPATH=src) for each changed module, python -m ruff check and python -m ruff format --check of the changed Python files, and python tools/check.py --rust when Rust changed'
+handoff = 'python -m unittest discover -s tests -p "test_<module>.py" (PYTHONPATH=src) for each changed Python module, python -m ruff check and python -m ruff format --check of the changed Python files; for a Rust change cargo fmt --all --check, cargo clippy -p <crate> --all-targets -- -D warnings of each changed crate, cargo test -p relkit --lib -- <module>:: of each changed module and the conformance cases of what changed, by word, on both ledgers (the Checks section of AGENTS.md)'
 
 # Cargo builds and tests of the Rust workspace, the conformance suite included.
 # `tools/check.py` runs `cargo clippy`, `cargo test`, the `cargo build` of relkit and the
