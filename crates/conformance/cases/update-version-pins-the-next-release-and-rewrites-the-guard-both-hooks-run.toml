@@ -9,7 +9,8 @@ digest changes, so it is the one re-pinned. No `protect install` runs after it: 
 commit through the commit-msg hook and a real push through the pre-push hook, with no
 mirror named, both run the copy the update rewrote with the new build from the cache, and
 `protect check` accepts the guard. The Rust implementation runs both commands itself
-(RELKIT_DELEGATE=0)."""
+(RELKIT_DELEGATE=0). The new pin names the release on the repository the build declares,
+whichever address the old pin named and whatever mirror served the files."""
 
 [fixture]
 remote = true
@@ -100,7 +101,7 @@ json = """
       "pinned": {"version": "0.0.0-conformance"},
       "release": {
         "version": "${relkit_version}",
-        "url": "https://example.invalid/release-kit/releases/download/v${relkit_version}",
+        "url": "https://github.com/Muratovnik/release-kit/releases/download/v${relkit_version}",
         "source": "RELKIT_DOWNLOAD_URL",
         "assets": [{"file": "${next_archive}", "sha256": "${next_archive_sha256}"}]
       },
@@ -119,7 +120,7 @@ mirror_requests = ["GET ${archive} 200"]
 
 [steps.expect.files]
 ".github/relkit.pin" = { contains = [
-  "format 1\nversion ${relkit_version}\nurl https://example.invalid/release-kit/releases/download/v${relkit_version}\n",
+  "format 1\nversion ${relkit_version}\nurl https://github.com/Muratovnik/release-kit/releases/download/v${relkit_version}\n",
   " ${next_archive} ${next_archive_size} ${next_archive_sha256}\n",
 ] }
 ".git/hooks/relkit-guard/relkit.pin" = { contains = [

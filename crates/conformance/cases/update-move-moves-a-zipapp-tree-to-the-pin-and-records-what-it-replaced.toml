@@ -12,7 +12,8 @@ zipapp guard's copy, which Git holds as the tree's zipapp, only its blob; the co
 removed. The guard keeps the zipapp the zipapp guard accepted in `[legacy]`, for the
 branches from before the move. A real commit and a real push run through the new hooks
 with no Python on the PATH, and the native guard accepts the tree. The Rust
-implementation runs the commands itself (RELKIT_DELEGATE=0)."""
+implementation runs the commands itself (RELKIT_DELEGATE=0). The pin names the release on
+the repository the build declares, not the one the zipapp recorded."""
 
 [fixture]
 remote = true
@@ -95,7 +96,7 @@ json = """
       "pinned": {"version": "${any}", "sha256": "${any}"},
       "release": {
         "version": "${relkit_version}",
-        "url": "https://github.com/example/release-kit/releases/download/v${relkit_version}",
+        "url": "https://github.com/Muratovnik/release-kit/releases/download/v${relkit_version}",
         "source": "RELKIT_DOWNLOAD_URL"
       },
       "files": [
