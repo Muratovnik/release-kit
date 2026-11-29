@@ -374,8 +374,8 @@ Approved by the maintainer on 2026-11-29.
 
 **What differs.** `relkit audit --commit --owner` warns, without failing, when the commit
 changes a file the pre-push guard pins. The warning `guarded_input_changed` names the
-file and says that the push will need `relkit update --refresh-guard`, in a tree on the
-zipapp layout `relkit update --refresh-guard` in a worktree on the pin layout. When the commit
+file and says that the push will need `relkit update --refresh-guard`; in a tree on the
+zipapp layout it says to run that command in a worktree on the pin layout. When the commit
 deletes a required guarded input or renames it away, which a refresh cannot record, it
 says instead that the push will be refused until the file is restored. That includes
 `relkit.toml` itself, which is named although the policy that names the other inputs
@@ -574,8 +574,8 @@ renames the record's directory `relkit-pyz-layout.restored-<UTC time>`. A restor
 the native guard with its record once the earlier hooks are back, so where that hook is
 missing and the native guard's record still parses, the hook was deleted from the native
 guard: `relkit update` refuses with exit 2 as before, in every worktree, but names
-`relkit protect install`, in a tree on the zipapp layout in a worktree on the pin layout,
-which writes the hook again, and then `relkit update`. A move in a
+`relkit protect install`, which writes the hook again, and then `relkit update`; a tree
+on the zipapp layout is told to run the installation in a worktree on the pin layout. A move in a
 repository without a guard writes no hook, and a later `relkit update` runs.
 
 The cases `update-move-moves-a-zipapp-tree-to-the-pin-and-records-what-it-replaced`,
