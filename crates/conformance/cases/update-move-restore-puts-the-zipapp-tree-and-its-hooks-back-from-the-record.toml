@@ -6,8 +6,10 @@ directory with mode 0755, the commit guard's copy, which the record names by the
 the tree's zipapp, is copied from the restored .github/relkit.pyz, and the native guard
 in hooks/relkit-guard/ is removed. Each restored file then has the SHA-256 digest the
 record holds, the zipapp's own `protect check` passes, a commit and a push run through the
-restored zipapp hooks, which need Python on the PATH, and removing the record's directory
-lets `relkit update` plan the move again. The Rust implementation runs the commands itself
+restored zipapp hooks, which need Python on the PATH. While the record, `moved`, still
+lies beside those hooks, `relkit update` refuses with exit 2 and names the step that
+renames its directory; once it is renamed `relkit-pyz-layout.restored-<UTC time>`,
+`relkit update` plans the move again and the renamed record keeps what it held. The Rust implementation runs the commands itself
 (RELKIT_DELEGATE=0)."""
 
 [fixture]
@@ -170,11 +172,23 @@ stdout = ["relkit audit: passed"]
 stderr = ["main -> main"]
 stderr_absent = ["native guard", "relkit-guard"]
 
-# 4. The record's directory goes once the restore is checked, and the tree can be moved
-# again.
+# The record still says moved, beside hooks that are not the native guard's.
+[[steps]]
+args = ["update", "--release", "v${relkit_version}", "--dry-run"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 2
+stderr = [
+  "relkit update: ${root}/.git/relkit-pyz-layout/record.json says a tree was moved to the native build, but ${root}/.git/hooks/pre-push is not the native guard's hook, as a restore of the move leaves it; once the restore is checked, rename ${root}/.git/relkit-pyz-layout to relkit-pyz-layout.restored-<UTC time> as docs/updates.md describes under \"Restoring a tree moved to the native build\", then run `relkit update` again",
+]
+
+# 4. The record's directory is renamed once the restore is checked, and the tree can be
+# moved again.
 [[steps]]
 program = "relkit-case-command"
-args = ["remove", ".git/relkit-pyz-layout"]
+args = ["rename", ".git/relkit-pyz-layout", ".git/relkit-pyz-layout.restored-20261129T120000Z"]
 [steps.expect]
 exit = 0
 
@@ -191,3 +205,6 @@ stdout = [
   "relkit update: dry run; nothing was written",
 ]
 files_absent = [".git/relkit-pyz-layout", ".git/hooks/relkit-guard"]
+
+[steps.expect.files]
+".git/relkit-pyz-layout.restored-20261129T120000Z/record.json" = { contains = ["\"state\": \"moved\""] }

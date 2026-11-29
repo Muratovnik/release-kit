@@ -2,8 +2,8 @@ description = """
 `relkit update` in a tree on the zipapp layout, with the reference's own guard installed
 by its zipapp, moves the tree to the native build once (mode `move`). The plan names the
 zipapp it removes and lists, without changing them, the Python update's receipt and
-backup with their total size, the tracked file that mentions relkit.pyz and the hook
-release-kit did not write that calls the zipapp; a dry run writes nothing. Applied, the
+backup with their total size and the tracked file that mentions relkit.pyz; a dry run
+writes nothing. Applied, the
 move writes its record before the first change, then writes and stages the pin and the
 wrappers (the sh wrapper with mode 100755), removes .github/relkit.pyz with `git rm`,
 checks the candidate, and writes the native guard last: the record then says `moved` and
@@ -46,9 +46,9 @@ executable = true
 [fixture.git_dir."hooks/relkit-commit-guard.pyz"]
 copy = ".github/relkit.pyz"
 
-# A hook of the project's own that calls the zipapp.
+# A hook of the project's own that does not call the zipapp.
 [fixture.git_dir."hooks/post-merge"]
-text = "#!/bin/sh\nexec python .github/relkit.pyz audit --staged\n"
+text = "#!/bin/sh\necho merged\n"
 executable = true
 
 # What the zipapp's own update left: its receipt and one backup of 15 bytes. The receipt
@@ -79,7 +79,6 @@ stderr = [
   "relkit update:   remove .github/relkit.pyz: sha256:",
   "relkit update:   left as they are: what the Python update kept in the Git directory, its receipt ${root}/.git/relkit-update.json and 1 backup(s) relkit-update-* of 15 bytes in total",
   "relkit update:   left as they are: tracked files that mention relkit.pyz: README.md",
-  "relkit update:   left as they are: hooks release-kit did not write that call the zipapp: ${root}/.git/hooks/post-merge",
   "relkit update:   the move is recorded first, in ${root}/.git/relkit-pyz-layout/record.json",
   "relkit update: dry run; nothing was written",
 ]
@@ -111,8 +110,7 @@ json = """
           "backups": [{"path": "${root}/.git/relkit-update-x1", "size": 15}],
           "size": 15
         },
-        "mentions": ["README.md"],
-        "hooks": ["${root}/.git/hooks/post-merge"]
+        "mentions": ["README.md"]
       },
       "record": "${root}/.git/relkit-pyz-layout/record.json",
       "guard": {"commit_guard": {"status": "install"}}
@@ -145,7 +143,7 @@ stderr = [
   "relkit update: recorded the move in ${root}/.git/relkit-pyz-layout/record.json; docs/updates.md says how to restore the tree and the hooks from it",
   "relkit update: review the staged change with `git diff --cached`, then commit it",
 ]
-stderr_absent = ["relkit wrapper:"]
+stderr_absent = ["relkit wrapper:", "post-merge"]
 json = """
 {
   "status": "ok",
@@ -248,4 +246,4 @@ stderr = ["main -> main"]
 stderr_absent = ["relkit wrapper:", "drifted", "failed"]
 
 [steps.expect.files]
-".git/hooks/post-merge" = "#!/bin/sh\nexec python .github/relkit.pyz audit --staged\n"
+".git/hooks/post-merge" = "#!/bin/sh\necho merged\n"

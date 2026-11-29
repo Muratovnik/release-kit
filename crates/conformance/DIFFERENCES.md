@@ -477,15 +477,20 @@ wrappers, removes `.github/relkit.pyz` with `git rm`, checks the candidate and w
 native guard last; the record then says `moved`, with the paths the guard wrote and
 removed. A failed candidate restores the tree and removes the record. A later move, of a
 linked worktree, only adds its tree to the record. The plan lists, without changing them,
-the Python update's receipt and `relkit-update-*` backups with their total size, the
-tracked files that mention `relkit.pyz` and the hooks release-kit did not write that call
-the zipapp. While the record is pending, `relkit update` refuses and names the restore
-order in `docs/updates.md`, which is a sequence of steps, not a command.
+the Python update's receipt and `relkit-update-*` backups with their total size and the
+tracked files that mention `relkit.pyz`. A hook release-kit does not manage that calls
+the zipapp refuses the move before anything is downloaded, naming each such hook. While
+the record is pending, `relkit update` refuses and names the restore order in
+`docs/updates.md`, which is a sequence of steps, not a command; while it says `moved`
+beside a pre-push hook that is not the native guard's, as a restore leaves it, it
+refuses and names the order's last step, which renames the record's directory
+`relkit-pyz-layout.restored-<UTC time>`.
 
 The cases `update-move-moves-a-zipapp-tree-to-the-pin-and-records-what-it-replaced`,
 `update-move-in-a-linked-worktree-adds-its-tree-to-the-record`,
-`update-move-restore-puts-the-zipapp-tree-and-its-hooks-back-from-the-record` and
-`update-move-interrupted-leaves-a-pending-record-that-names-the-restore` hold it; the
+`update-move-restore-puts-the-zipapp-tree-and-its-hooks-back-from-the-record`,
+`update-move-interrupted-leaves-a-pending-record-that-names-the-restore` and
+`update-move-refuses-hooks-of-the-project-that-run-the-zipapp` hold it; the
 record's bytes in both states, the entry of a later move, the hook bytes it keeps and the
 lists are held by the Rust unit tests in `crates/relkit/src/update/moving/tests.rs`.
 

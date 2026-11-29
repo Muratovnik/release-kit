@@ -1,0 +1,64 @@
+description = """
+The move removes .github/relkit.pyz, so a hook release-kit does not manage that runs it
+would fail after the move. When the repository's own pre-commit and commit-msg hooks run
+`python "$root/.github/relkit.pyz" audit`, `relkit update` refuses the move with exit 2
+before it downloads or writes anything, and names both hooks and what to change. A hook
+of the project's own that does not call the zipapp, and the zipapp guard's pre-push, are
+not named. The Rust implementation runs the commands itself (RELKIT_DELEGATE=0)."""
+
+[fixture]
+mirror = true
+zipapp = true
+without_python = true
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[fixture.git_dir."hooks/pre-push"]
+guard = "pre-push"
+executable = true
+
+# The project's own hooks: two that run the zipapp, one that does not.
+[fixture.git_dir."hooks/pre-commit"]
+text = "#!/bin/sh\nroot=$(git rev-parse --show-toplevel)\nexec python \"$root/.github/relkit.pyz\" audit --staged\n"
+executable = true
+
+[fixture.git_dir."hooks/commit-msg"]
+text = "#!/bin/sh\nroot=$(git rev-parse --show-toplevel)\nexec python \"$root/.github/relkit.pyz\" audit --commit-msg \"$1\"\n"
+executable = true
+
+[fixture.git_dir."hooks/post-merge"]
+text = "#!/bin/sh\necho merged\n"
+executable = true
+
+# The receipt names no inputs, so the reference's update refuses it before it asks GitHub
+# for the release, which no case serves.
+[fixture.git_dir."relkit-update.json"]
+text = '{"schema": 1, "state": "installed"}'
+
+[[steps]]
+args = ["update", "--release", "v${relkit_version}", "--yes", "--json"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 2
+stderr = [
+  "relkit update: hooks release-kit does not manage call the zipapp the move removes: ${root}/.git/hooks/commit-msg, ${root}/.git/hooks/pre-commit; make them run `.github/relkit` instead, or remove them, then move the tree",
+]
+stderr_absent = ["post-merge", "hooks/pre-push"]
+json = """
+{"command": ["update"], "status": "refused", "errors": [{"code": "update_error"}]}
+"""
+staged = []
+mirror_requests = []
+files_absent = [".github/relkit.pin", ".github/relkit", ".git/relkit-pyz-layout", ".git/hooks/relkit-guard"]
+
+[steps.expect.files]
+".git/hooks/pre-commit" = "#!/bin/sh\nroot=$(git rev-parse --show-toplevel)\nexec python \"$root/.github/relkit.pyz\" audit --staged\n"
+".git/hooks/pre-push" = { contains = ["# managed by release-kit: owner publication guard v1"] }
