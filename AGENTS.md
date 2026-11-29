@@ -201,7 +201,7 @@ integrated head; the release session runs `release`.
 
 | Level | Command | Covers |
 |---|---|---|
-| `edit` | `python -m unittest discover -s tests -p "test_<module>.py"` with `PYTHONPATH=src`; `cargo test -p conformance --test cases -- <word>` with `RELKIT_UNDER_TEST` set | the test module or conformance cases you changed |
+| `edit` | `python -m unittest discover -s tests -p "test_<module>.py"` with `PYTHONPATH=src`; `cargo test -p relkit --lib -- <module>::`; `cargo test -p conformance --test cases -- <word>` with `RELKIT_UNDER_TEST` set | the test module, the module of the Rust `relkit` or the conformance cases you changed |
 | `handoff` | the `edit` tests of what changed, `python -m ruff check` and `python -m ruff format --check` of the changed Python files, and `python tools/check.py --rust` when Rust changed | what the task changed; for a change that touches no Python, the Rust gates alone |
 | `integration` | `python tools/check.py`, or `python tools/check.py --rust` when the integrated work touches no Python | every gate of the base runner |
 | `release` | `python tools/check_distribution.py` and the publication audit | the distribution checks under Verification commands |
