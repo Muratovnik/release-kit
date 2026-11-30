@@ -400,20 +400,50 @@ fn an_entry_published_during_a_download_is_kept_and_run(shell: &Shell) -> Outcom
     })
 }
 
+/// The signal a shell that crashed ends with.
+const SIGSEGV: i32 = 11;
+
 fn twelve_runs_race_to_one_entry(shell: &Shell) -> Outcome {
-    for round in 0..10 {
+    // A shell that crashes before the wrapper says anything fails as a shell, not as a
+    // wrapper: on a hosted macOS arm64 runner PowerShell 7 has ended one of a case's 120
+    // racing starts with SIGSEGV and no output, in two runs of two. Such a round runs
+    // again, once per case, and says so; a second crash fails the case.
+    let mut crashed = false;
+    let mut round = 0;
+    while round < 10 {
         let tree = host_tree()?;
         let runs: Vec<_> = (0..12)
             .map(|_| tree.spawn_capturing(shell, &["race"]))
             .collect::<Result<_, _>>()?;
+        let mut finished = Vec::new();
         for (index, run) in runs.into_iter().enumerate() {
             let run = run
                 .finish()
                 .map_err(|problem| format!("round {round}, run {index}: {problem}"))?;
+            finished.push(run);
+        }
+        let crash = finished.iter().position(|run| {
+            run.signal == Some(SIGSEGV) && run.stdout.is_empty() && run.stderr.is_empty()
+        });
+        if let Some(index) = crash {
+            let run = &finished[index];
+            if crashed {
+                return Err(format!(
+                    "round {round}, run {index}: the shell crashed again: {run}"
+                ));
+            }
+            eprintln!(
+                "round {round}, run {index}: the shell crashed before the wrapper spoke ({run}); \
+                 the round runs again"
+            );
+            crashed = true;
+            continue;
+        }
+        for (index, run) in finished.iter().enumerate() {
             ensure(run.code == Some(0), || {
                 format!("round {round}, run {index}: {run}")
             })?;
-            ran_entry(&run, &tree.entry(), &["race"])
+            ran_entry(run, &tree.entry(), &["race"])
                 .map_err(|problem| format!("round {round}, run {index}: {problem}"))?;
         }
         let mut names: Vec<String> = std::fs::read_dir(tree.cache())
@@ -434,6 +464,7 @@ fn twelve_runs_race_to_one_entry(shell: &Shell) -> Outcome {
         ensure((1..=12).contains(&requests), || {
             format!("round {round}: {requests} requests")
         })?;
+        round += 1;
     }
     Ok(())
 }
