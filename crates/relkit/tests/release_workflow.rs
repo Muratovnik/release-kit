@@ -160,3 +160,93 @@ fn every_dist_target_is_built_and_smoked_on_a_runner_of_its_own() {
         assert!(targets.contains(target.as_str()), "{image} smokes {target}");
     }
 }
+
+/// The workflow's lines that run something, without comments.
+fn commands(workflow: &str) -> Vec<&str> {
+    workflow
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect()
+}
+
+#[test]
+fn the_tag_run_only_ever_creates_a_draft_for_the_coordinator_to_check() {
+    // `release run` publishes after it has held the draft to the candidate; a release
+    // CI published first is accepted as it stands, and on an immutable release that
+    // cannot be undone.
+    let workflow = read(&release().workflow);
+    let lines = commands(&workflow);
+    let calls: Vec<&&str> = lines
+        .iter()
+        .filter(|line| line.contains("gh release"))
+        .collect();
+    assert_eq!(calls.len(), 1, "{calls:#?}");
+    assert!(calls[0].starts_with("gh release create "), "{}", calls[0]);
+    assert!(
+        calls[0].split_whitespace().any(|word| word == "--draft"),
+        "{}",
+        calls[0]
+    );
+    for line in &lines {
+        assert!(!line.contains("--draft=false"), "{line}");
+        assert!(
+            !(line.contains("gh api") && line.contains("releases")),
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn dist_is_installed_by_the_guarded_workflow_at_the_version_and_digests_it_records() {
+    // The guard pins the workflow, not the local actions it calls: the tool that builds
+    // every archive is installed here, where a change to it needs the guard's consent.
+    let workflow = read(&release().workflow);
+    let dist: toml::Table = toml::from_str(&read("dist-workspace.toml")).expect("dist's TOML");
+    let version = dist["dist"]["cargo-dist-version"]
+        .as_str()
+        .expect("cargo-dist-version");
+    let lines = commands(&workflow);
+    assert!(
+        !lines
+            .iter()
+            .any(|line| line.starts_with("- uses: ./") && line.contains("dist")),
+        "dist is installed by a local action"
+    );
+    let marker = "cargo-dist/releases/download/v";
+    let downloads: Vec<&str> = lines
+        .iter()
+        .filter_map(|line| Some(line.split_once(marker)?.1))
+        .collect();
+    assert!(!downloads.is_empty(), "the workflow installs no dist");
+    for rest in &downloads {
+        assert!(
+            rest.starts_with(&format!("{version}/")),
+            "dist v{rest}, not {version}"
+        );
+    }
+    // Each archive has one recorded digest wherever a job installs it.
+    let mut digests: Vec<(&str, &str)> = Vec::new();
+    for line in &lines {
+        let Some((host, rest)) = line.split_once(") sha=") else {
+            continue;
+        };
+        let digest = rest.trim_end_matches(";;").trim();
+        assert_eq!(digest.len(), 64, "{line}");
+        match digests.iter().find(|(known, _)| *known == host) {
+            Some((_, known)) => assert_eq!(known, &digest, "two digests for {host}"),
+            None => digests.push((host, digest)),
+        }
+    }
+    let targets: BTreeSet<&str> = dist["dist"]["targets"]
+        .as_array()
+        .expect("dist.targets")
+        .iter()
+        .map(|target| target.as_str().expect("a target triple"))
+        .collect();
+    let recorded: BTreeSet<&str> = digests.iter().map(|(host, _)| *host).collect();
+    assert_eq!(
+        recorded, targets,
+        "a build runner without a recorded dist archive"
+    );
+}

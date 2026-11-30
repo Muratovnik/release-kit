@@ -55,9 +55,57 @@ jobs:
       - name: Install the toolchain of rust-toolchain.toml
         shell: bash
         run: rustup toolchain install --profile minimal --no-self-update
-      - uses: ./.github/actions/dist
-        with:
-          host: ${{ matrix.target }}
+      # dist 0.34.0 from its official release archive for this runner, refused unless
+      # the archive has the digest recorded here. It lives in this guarded file, not in
+      # a local action, so changing the tool that builds every archive needs the guard's
+      # consent like any other change to the release.
+      - name: Install dist from its verified release archive
+        shell: bash
+        env:
+          HOST: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          # The digests of dist's own sha256.sum for v0.34.0, which the release's
+          # per-archive .sha256 files and GitHub's asset digests repeat.
+          case "$HOST" in
+            x86_64-unknown-linux-gnu) sha=7fee44ff3ff71ed0064b32d4ec62fee6b58bd37c5887b12a86aedddc5af0c7b5 ;;
+            aarch64-unknown-linux-gnu) sha=58efb33edf01342875bfd0c3ce2befa9d73075579ca1b3e5dd75b98c88f92e83 ;;
+            x86_64-apple-darwin) sha=6aa89bb1e7c18f51ae8b148ce2fc6ab00ac46ed8173d4f2ed9afa12101218773 ;;
+            aarch64-apple-darwin) sha=d1eec30e63eed23e5a5bd48fe96eae314799811bffca254ec1d2264638ba1890 ;;
+            x86_64-pc-windows-msvc) sha=7bb53fbc998321f77a3bbb044084a52747c8ed041cf6d6a604802aa57b9c80c6 ;;
+            *) echo "no recorded dist archive for $HOST" >&2; exit 1 ;;
+          esac
+          case "$HOST" in
+            *-windows-*) archive="cargo-dist-$HOST.zip" ;;
+            *) archive="cargo-dist-$HOST.tar.xz" ;;
+          esac
+          temporary=$RUNNER_TEMP
+          # Git Bash on Windows: one spelling every tool below and GITHUB_PATH read alike.
+          if command -v cygpath >/dev/null; then temporary=$(cygpath -m "$temporary"); fi
+          directory="$temporary/dist"
+          mkdir -p "$directory"
+          curl --fail --silent --show-error --location --retry 3 --output "$directory/$archive" \
+            "https://github.com/axodotdev/cargo-dist/releases/download/v0.34.0/$archive"
+          if command -v sha256sum >/dev/null; then
+            actual=$(sha256sum "$directory/$archive" | cut -d ' ' -f 1)
+          else
+            actual=$(shasum -a 256 "$directory/$archive" | cut -d ' ' -f 1)
+          fi
+          if [ "$actual" != "$sha" ]; then
+            echo "$archive has digest $actual, not the recorded $sha" >&2
+            exit 1
+          fi
+          case "$archive" in
+            *.zip)
+              unzip -q "$directory/$archive" -d "$directory/bin"
+              ;;
+            *)
+              mkdir -p "$directory/bin"
+              tar -xJf "$directory/$archive" -C "$directory/bin" --strip-components 1
+              ;;
+          esac
+          echo "$directory/bin" >> "$GITHUB_PATH"
+          "$directory/bin/dist" --version
       # dist builds without --locked: a stale Cargo.lock fails here instead of being
       # rewritten silently.
       - name: Fetch the locked dependencies
@@ -108,9 +156,31 @@ jobs:
       - name: Install the toolchain of rust-toolchain.toml
         shell: bash
         run: rustup toolchain install --profile minimal --no-self-update
-      - uses: ./.github/actions/dist
-        with:
-          host: x86_64-unknown-linux-gnu
+      # The build job's dist, for this job's Linux x64 runner: the same archive and the
+      # same recorded digest.
+      - name: Install dist from its verified release archive
+        shell: bash
+        env:
+          HOST: x86_64-unknown-linux-gnu
+        run: |
+          set -euo pipefail
+          case "$HOST" in
+            x86_64-unknown-linux-gnu) sha=7fee44ff3ff71ed0064b32d4ec62fee6b58bd37c5887b12a86aedddc5af0c7b5 ;;
+            *) echo "no recorded dist archive for $HOST" >&2; exit 1 ;;
+          esac
+          archive="cargo-dist-$HOST.tar.xz"
+          directory="$RUNNER_TEMP/dist"
+          mkdir -p "$directory/bin"
+          curl --fail --silent --show-error --location --retry 3 --output "$directory/$archive" \
+            "https://github.com/axodotdev/cargo-dist/releases/download/v0.34.0/$archive"
+          actual=$(sha256sum "$directory/$archive" | cut -d ' ' -f 1)
+          if [ "$actual" != "$sha" ]; then
+            echo "$archive has digest $actual, not the recorded $sha" >&2
+            exit 1
+          fi
+          tar -xJf "$directory/$archive" -C "$directory/bin" --strip-components 1
+          echo "$directory/bin" >> "$GITHUB_PATH"
+          "$directory/bin/dist" --version
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           pattern: build-*
