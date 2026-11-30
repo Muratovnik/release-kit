@@ -71,8 +71,15 @@ class StageLogTests(unittest.TestCase):
         with log.stage("policy-rules"):
             clock.value += 2.34
         start, done = lines(sink)
-        self.assertEqual("[2026-10-16T12:34:56+03:00] stage policy-rules: start", start)
-        self.assertEqual("[2026-10-16T12:34:56+03:00] stage policy-rules: done (2.3s)", done)
+        # The line shows the moment in this machine's local time, so its digits depend
+        # on the machine's zone; the instant, the offset and the second do not.
+        for line, what in ((start, "start"), (done, "done (2.3s)")):
+            match = LINE.match(line)
+            self.assertIsNotNone(match, line)
+            self.assertEqual(("policy-rules", what), (match["name"], match["what"]))
+            shown = datetime.fromisoformat(match["time"])
+            self.assertEqual(moment.replace(microsecond=0), shown)
+            self.assertEqual(moment.astimezone().utcoffset(), shown.utcoffset())
 
     def test_default_timestamps_are_local_time_with_an_offset_to_the_second(self):
         sink = io.StringIO()

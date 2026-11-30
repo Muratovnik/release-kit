@@ -501,6 +501,9 @@ class CommitGuardTests(CommitRepository):
         fresh = self.base / "fresh"
         fresh.mkdir()
         self.git("init", "-q", "-b", "main", root=fresh)
+        # Without an identity Git refuses the commit before the guard judges it.
+        self.git("config", "user.name", "Example Writer", root=fresh)
+        self.git("config", "user.email", "writer@example.invalid", root=fresh)
         self.git("config", "core.hooksPath", str(fresh / ".git" / "hooks"), root=fresh)
         self.git("config", "--local", owner.PRIVATE_ROOT_CONFIG, str(self.private), root=fresh)
         self.write("relkit.toml", POLICY, root=fresh)
@@ -549,6 +552,8 @@ class CommitGuardInstallTests(CommitRepository):
         own = "#!/bin/sh\nexit 0\n"
         self.hook().parent.mkdir(parents=True, exist_ok=True)
         self.hook().write_text(own, encoding="utf-8", newline="\n")
+        # A hook of the project's own is executable, or Git would not run it at all.
+        os.chmod(self.hook(), 0o755)
 
         plan = protection.install_plan(self.root)
         protection.install(self.root)
