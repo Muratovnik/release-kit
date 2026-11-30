@@ -392,10 +392,10 @@ class RatchetTests(unittest.TestCase):
         self.assertEqual(["config.toml: escapes-repository"], report.failures)
 
     def test_owner_privacy_cannot_be_accepted_as_baseline_debt(self) -> None:
-        with _repository({"notes.txt": "OwnerWorkbench instructions\n"}) as name:
+        with _repository({"notes.txt": "OwnerTracker instructions\n"}) as name:
             report = audit.scan(
                 Path(name),
-                owner_workflows=("OwnerWorkbench",),
+                owner_workflows=("OwnerTracker",),
                 baseline={"notes.txt": [rules.OWNER_WORKFLOW]},
             )
 
@@ -537,11 +537,11 @@ class ExclusionTests(unittest.TestCase):
             kind=rules.PERSONAL_DATA,
             expression=r"rec_[0-9]+",
         )
-        with _repository({"tests/fixture.txt": "OwnerWorkbench uses rec_1234\n"}) as name:
+        with _repository({"tests/fixture.txt": "OwnerTracker uses rec_1234\n"}) as name:
             report = audit.scan(
                 Path(name),
                 exclude=["tests/*"],
-                owner_workflows=("OwnerWorkbench",),
+                owner_workflows=("OwnerTracker",),
                 private_patterns=(pattern,),
             )
 
@@ -1339,7 +1339,7 @@ class HistoryTests(unittest.TestCase):
         with _repository({"kept.md": "clean\n"}) as name:
             payload = (
                 b"tree 0000000000000000000000000000000000000000\n"
-                b"x-owner-workflow OwnerWorkbench\n\nclean message\n"
+                b"x-owner-workflow OwnerTracker\n\nclean message\n"
             )
             with patch.object(
                 audit,
@@ -1350,7 +1350,7 @@ class HistoryTests(unittest.TestCase):
                     Path(name),
                     ("a" * 40,),
                     names=(),
-                    owner_workflows=("OwnerWorkbench",),
+                    owner_workflows=("OwnerTracker",),
                     private_patterns=(),
                     allowed_users=(),
                     forbid_ai_attribution=False,
@@ -1672,19 +1672,19 @@ class HistoryTests(unittest.TestCase):
             root = Path(name)
             _commit(root)
             subprocess.run(
-                ["git", "branch", "OwnerWorkbench-private"],
+                ["git", "branch", "OwnerTracker-private"],
                 cwd=root,
                 check=True,
             )
             subprocess.run(
-                ["git", "tag", "-a", "v1", "-m", "OwnerWorkbench release instructions"],
+                ["git", "tag", "-a", "v1", "-m", "OwnerTracker release instructions"],
                 cwd=root,
                 check=True,
             )
 
             failures = audit.history_failures(
                 root,
-                owner_workflows=("OwnerWorkbench",),
+                owner_workflows=("OwnerTracker",),
             )
 
         self.assertTrue(any("history ref" in item for item in failures), failures)
@@ -1722,13 +1722,13 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual([], failures)
 
     def test_history_exclusions_never_suppress_private_owner_rules(self) -> None:
-        with _repository({"tests/fixture.txt": "OwnerWorkbench internal workflow\n"}) as name:
+        with _repository({"tests/fixture.txt": "OwnerTracker internal workflow\n"}) as name:
             root = Path(name)
             _commit(root)
             failures = audit.history_failures(
                 root,
                 exclude=["tests/*"],
-                owner_workflows=("OwnerWorkbench",),
+                owner_workflows=("OwnerTracker",),
             )
 
         self.assertTrue(any("owner-workflow" in item for item in failures), failures)

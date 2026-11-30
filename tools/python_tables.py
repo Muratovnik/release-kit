@@ -193,7 +193,7 @@ def unicode_table() -> dict[str, object]:
         "ＣＯＭＰＡＴ ｆｕｌｌ",
         "Ⅻ ﬁ ㎏ ½ ² ℌ",
         "e\u0301 a\u0308\u0301 \u1100\u1161\u11a8",
-        "Owner\u200bWorkbench\u00ad\ufeff\u2060x",
+        "Owner\u200bTracker\u00ad\ufeff\u2060x",
         "\u200d\u200c\u200e\u200f",
         "ΣΑΣ ΟΔΟΣ σς Σ",
         "İstanbul ı I İ",
@@ -819,7 +819,7 @@ TEXTS = (
     "routed through some\u00adservice",
     "routed through SOMESERVİCE",
     "routed through Some\nservice and Other Thing",
-    "Owner\u200bWorkbench internal workflow",
+    "Owner\u200bTracker internal workflow",
     "Straße and STRASSE",
     "record rec_1234",
     "ca%_%rd: 123\n",
@@ -873,7 +873,7 @@ OPTIONS: tuple[dict[str, object], ...] = (
     {},
     {"forbid_internal_planning": True, "forbid_ai_attribution": True},
     {"forbid_machine_observations": True, "allowed_users": ["player", "İnstaller"]},
-    {"names": ["Someservice", "Other Thing", "strasse"], "owner_workflows": ["OwnerWorkbench"]},
+    {"names": ["Someservice", "Other Thing", "strasse"], "owner_workflows": ["OwnerTracker"]},
     {"owner_workflows": ["Someservice"], "names": ["Owner"]},
     {
         "private_patterns": [

@@ -382,7 +382,7 @@ class SemanticWiringTests(unittest.TestCase):
         private.mkdir()
         (private / owner.SEMANTIC_POLICY_FILE).write_text(
             "version = 1\n"
-            'owner_workflows = ["OwnerWorkbench"]\n\n'
+            'owner_workflows = ["OwnerTracker"]\n\n'
             "[[patterns]]\n"
             'name = "record-reference"\n'
             'kind = "personal-data"\n'
@@ -440,7 +440,7 @@ class SemanticWiringTests(unittest.TestCase):
         self.assertEqual(0, result)
         for call in (tree_scan.call_args, history.call_args):
             self.assertTrue(call.kwargs["forbid_ai_attribution"])
-            self.assertEqual(("OwnerWorkbench",), call.kwargs["owner_workflows"])
+            self.assertEqual(("OwnerTracker",), call.kwargs["owner_workflows"])
             self.assertEqual({"Someservice": ["docs/*"]}, call.kwargs["providers"])
             self.assertEqual({"tests/generated/*": "synthetic"}, call.kwargs["provenance"])
 
@@ -453,7 +453,7 @@ class SemanticWiringTests(unittest.TestCase):
                 root=root,
                 exposure=config.ExposureConfig(
                     providers={
-                        "OwnerWorkbench": config.ProviderConfig(
+                        "OwnerTracker": config.ProviderConfig(
                             role="product-data-provider",
                             allowed_surfaces=["docs/*"],
                         )

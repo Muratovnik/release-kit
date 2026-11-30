@@ -8,7 +8,7 @@ each, with exit 1, and the trace of every Git command it ran holds neither."""
 ".publication-private-values" = "Someservice\n"
 ".publication-owner.toml" = '''
 version = 1
-owner_workflows = ["OwnerWorkbench"]
+owner_workflows = ["OwnerTracker"]
 '''
 
 [[fixture.commits]]
@@ -19,7 +19,7 @@ message = "docs: an early draft"
 [exposure]
 """
 "README.md" = "# Example\n"
-"docs/notes.md" = "An early draft about Someservice.\nHanded over through OwnerWorkbench.\n"
+"docs/notes.md" = "An early draft about Someservice.\nHanded over through OwnerTracker.\n"
 
 [[fixture.commits]]
 message = "docs: rewrite the notes"
@@ -53,4 +53,4 @@ json = """
 """
 
 [expect.files_text_absent]
-"${scratch}/git-trace.log" = ["Someservice", "OwnerWorkbench"]
+"${scratch}/git-trace.log" = ["Someservice", "OwnerTracker"]

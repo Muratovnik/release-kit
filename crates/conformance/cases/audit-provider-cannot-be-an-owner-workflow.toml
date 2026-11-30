@@ -6,7 +6,7 @@ contradiction the audit refuses with exit 2."""
 ".publication-private-values" = "# no exact values\n"
 ".publication-owner.toml" = '''
 version = 1
-owner_workflows = ["OwnerWorkbench"]
+owner_workflows = ["OwnerTracker"]
 '''
 
 [[fixture.commits]]
@@ -16,7 +16,7 @@ message = "docs: start the project"
 "relkit.toml" = """
 [exposure]
 
-[exposure.providers.OwnerWorkbench]
+[exposure.providers.OwnerTracker]
 role = "product-data-provider"
 allowed_surfaces = ["docs/*"]
 """

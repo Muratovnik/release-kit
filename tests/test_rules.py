@@ -188,8 +188,8 @@ class SemanticPolicyTests(unittest.TestCase):
 
     def test_invisible_formatting_cannot_split_an_owner_workflow(self) -> None:
         found = rules.kinds_in_text(
-            "Owner\u200bWorkbench internal workflow",
-            owner_workflows=("OwnerWorkbench",),
+            "Owner\u200bTracker internal workflow",
+            owner_workflows=("OwnerTracker",),
         )
 
         self.assertIn(rules.OWNER_WORKFLOW, found)

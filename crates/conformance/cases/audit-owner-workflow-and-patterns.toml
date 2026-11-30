@@ -7,7 +7,7 @@ personal-data pattern and a machine-observation pattern each report their own ki
 ".publication-private-values" = "# no exact values\n"
 ".publication-owner.toml" = '''
 version = 1
-owner_workflows = ["OwnerWorkbench"]
+owner_workflows = ["OwnerTracker"]
 
 [[patterns]]
 name = "private-record-reference"
@@ -27,7 +27,7 @@ message = "docs: add notes"
 "relkit.toml" = """
 [exposure]
 """
-"AGENTS.md" = "Owner​Workbench internal workflow\n"
+"AGENTS.md" = "Owner​Tracker internal workflow\n"
 "docs/record.md" = "record rec_1234\n"
 "notes/observed.md" = "This was observed on the maintainer's machine.\n"
 "README.md" = "# Example\n"

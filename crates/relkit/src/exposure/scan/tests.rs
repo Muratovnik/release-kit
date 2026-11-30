@@ -47,12 +47,12 @@ fn a_file_is_judged_by_its_path_and_its_content_with_its_kinds_sorted() {
     let (directory, inventory) = worktree(&[
         (
             "internalservice/AGENTS.md",
-            concat!("OwnerWorkbench on /ho", "me/someone/src\n").as_bytes(),
+            concat!("OwnerTracker on /ho", "me/someone/src\n").as_bytes(),
         ),
         ("clean.md", b"# Example\n"),
     ]);
     let rules = OwnerRules {
-        owner_workflows: vec!["OwnerWorkbench".into()],
+        owner_workflows: vec!["OwnerTracker".into()],
         ..values(&["InternalService"])
     };
     let policy = policy(directory.path(), "", rules);

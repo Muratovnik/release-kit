@@ -6,7 +6,7 @@ the baseline is still new and fails."""
 ".publication-private-values" = "# no exact values\n"
 ".publication-owner.toml" = '''
 version = 1
-owner_workflows = ["OwnerWorkbench"]
+owner_workflows = ["OwnerTracker"]
 '''
 
 [[fixture.commits]]
@@ -19,7 +19,7 @@ message = "docs: add notes"
 [exposure.baseline]
 "notes.txt" = ["owner-workflow"]
 """
-"notes.txt" = "OwnerWorkbench instructions\n"
+"notes.txt" = "OwnerTracker instructions\n"
 
 [run]
 args = ["audit", "--json"]
