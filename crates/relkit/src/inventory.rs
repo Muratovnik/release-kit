@@ -568,10 +568,19 @@ mod tests {
 
     #[test]
     fn a_listing_that_fails_names_gits_message() {
+        // A `.git` file naming no repository stops Git here, so that no repository
+        // above the temporary directory can answer.
         let directory = tempfile::tempdir().expect("directory");
+        std::fs::write(
+            directory.path().join(".git"),
+            "gitdir: missing-repository\n",
+        )
+        .expect("gitfile");
         let error = Inventory::take(directory.path(), &Cancel::new()).expect_err("no repository");
         assert!(
-            error.to_string().contains("not a git repository"),
+            error
+                .to_string()
+                .contains("gitfile does not point to a valid repository"),
             "{error}"
         );
     }

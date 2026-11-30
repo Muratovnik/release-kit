@@ -257,8 +257,10 @@ mod tests {
     fn a_failing_command_keeps_its_code_and_message() {
         let directory = tempfile::tempdir().expect("directory");
         let cancel = Cancel::new();
-        let output =
-            run(directory.path(), &["rev-parse", "--git-dir"], None, &cancel).expect("ran");
+        // A repository named outright, so that no repository above the temporary
+        // directory can answer.
+        let arguments = ["--git-dir=missing-repository", "rev-parse", "--git-dir"];
+        let output = run(directory.path(), &arguments, None, &cancel).expect("ran");
         assert!(!output.success());
         assert!(output.message("fallback").contains("not a git repository"));
         let quiet = Output {

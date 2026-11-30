@@ -82,7 +82,11 @@ impl Scratch {
                     || name.starts_with(UNDER_TEST_PREFIX)
             })
             .collect();
-        let isolated: [(&str, &Path); 9] = [
+        // Git finds no repository above the scratch directory, and so no pin a relkit
+        // there would hand the command to: a check may keep its temporary files inside a
+        // repository, as one that keeps service files inside its project does.
+        let isolated: [(&str, &Path); 10] = [
+            ("GIT_CEILING_DIRECTORIES", &temporary),
             ("HOME", &home),
             ("USERPROFILE", &home),
             ("APPDATA", &home),

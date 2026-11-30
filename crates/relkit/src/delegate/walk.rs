@@ -33,13 +33,15 @@ const INCLUDE: &[u8] = b"include";
 /// Whether a pin may decide an invocation that names `start` as its repository, so that
 /// Git has to be asked for the top. `variable` reads the environment.
 pub fn may_be_pinned(start: &Path, variable: &dyn Fn(&str) -> Option<OsString>) -> bool {
-    walk(start, variable, names_another_tree)
+    walk(start, None, variable, names_another_tree)
 }
 
 /// [`may_be_pinned`] with `names` deciding whether a configuration's text may name a
-/// working tree elsewhere.
+/// working tree elsewhere. Given `within`, the walk stops at the first level outside it:
+/// a test's fixture decides what lies inside its own directory, not what lies above it.
 pub fn walk(
     start: &Path,
+    within: Option<&Path>,
     variable: &dyn Fn(&str) -> Option<OsString>,
     names: fn(&[u8]) -> bool,
 ) -> bool {
@@ -52,6 +54,7 @@ pub fn walk(
     chains.iter().any(|chain| {
         chain
             .ancestors()
+            .take_while(|directory| within.is_none_or(|within| directory.starts_with(within)))
             .any(|directory| level_may_be_pinned(directory, names))
     })
 }
