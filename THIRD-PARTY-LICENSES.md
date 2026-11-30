@@ -2635,7 +2635,7 @@ DEALINGS IN THE SOFTWARE.
 
 Used by:
 
-- sha2 0.11.2 (https://github.com/RustCrypto/hashes)
+- sha2 0.11.3 (https://github.com/RustCrypto/hashes)
 
 ````text
 Copyright (c) 2016-2026 The RustCrypto Project Developers
