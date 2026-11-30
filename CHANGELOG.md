@@ -2,6 +2,32 @@
 
 ## [Unreleased]
 
+## [0.37.1](https://github.com/Muratovnik/release-kit/compare/v0.37.0...v0.37.1) (2026-11-30)
+
+### Highlights
+
+Fixes only, in the Python implementation that `relkit.pyz` and the wheel ship. The
+credentials in a remote's URL no longer reach a refused release, a failed check's
+message or the release log, and the history search no longer puts owner-policy values
+on the Git command line, where any process on the machine can read them. Path globs in
+`relkit.toml` give the same verdict on every platform.
+
+### Bug Fixes
+
+- **audit:** match path globs case-sensitively on every platform ([9bd5461](https://github.com/Muratovnik/release-kit/commit/9bd546144457305ed0267ca26e5b38f7254a0142))
+- **owner:** refuse an owner policy file that is not UTF-8 ([e1abcfc](https://github.com/Muratovnik/release-kit/commit/e1abcfc6c4ee5df69a04d657dbfc531d9cfb5831))
+- **exposure:** read text that a byte order mark or a few invalid bytes made empty ([0620efe](https://github.com/Muratovnik/release-kit/commit/0620efefdb73049a333e88d88d252e127b808767))
+- **owner:** refuse an owner policy file that is not a regular file ([6a6acd5](https://github.com/Muratovnik/release-kit/commit/6a6acd5da59810dc37d7a6600755ba2c921f7c05))
+- **audit:** judge a commit message with the cleanup Git will apply ([721f245](https://github.com/Muratovnik/release-kit/commit/721f245896a03d29f6459783592c72b0b173fc2e))
+- **notes:** read the git-cliff override as RELKIT_GIT_CLIFF ([6bf81a9](https://github.com/Muratovnik/release-kit/commit/6bf81a9ba3a3ff387727fef2a31d087ecf688f08))
+- **notes:** draft offline with the project's own git-cliff template too ([833bb92](https://github.com/Muratovnik/release-kit/commit/833bb92f53abd43d73835df2a971dd8b9d981f6f))
+- **release:** mask the user information of a refused remote URL ([23ef9e9](https://github.com/Muratovnik/release-kit/commit/23ef9e952fd013c28ec0204c33c0c68875128dab))
+- **release:** read a release's receipts whatever the spelling of --root ([67658e7](https://github.com/Muratovnik/release-kit/commit/67658e7cbf79329ca346221e667f7e0f1192bd5b))
+- **audit:** keep private values off the Git command line in the history search ([f6bdd16](https://github.com/Muratovnik/release-kit/commit/f6bdd16730795cc7c11d61118d6855ae5d9ae9d7))
+- **release:** keep the credentials of URLs out of the release log ([6001173](https://github.com/Muratovnik/release-kit/commit/60011731271c9c2398ea24241dabd5a2ddb6bde2))
+- **release:** keep the credentials of URLs out of a failed check's refusal ([b85c786](https://github.com/Muratovnik/release-kit/commit/b85c786d5a65f3ce870012adf053623254fe19f9))
+- **release:** keep the credentials of URLs an audit engine prints out of the release log ([5b12404](https://github.com/Muratovnik/release-kit/commit/5b1240420c17116c41848520794e57ae3b2f3b89))
+
 ## [0.37.0](https://github.com/Muratovnik/release-kit/compare/v0.36.0...v0.37.0) (2026-11-26)
 
 ### Highlights
