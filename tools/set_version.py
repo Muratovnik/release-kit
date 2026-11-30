@@ -1,10 +1,10 @@
-"""Declare the release version once and propagate it to the files that must carry it.
+"""Declare the release version once, in the one file that must carry it.
 
 `src/releasekit/__init__.py` is the declaration: `distribution.source_version` parses it
 and requires exactly one literal, and every builder already reads the version from there.
 Packaging metadata takes the version from that declaration rather than repeating it. The
-only other places that must carry the number are the READMEs, because each installs a
-specific release; this writes the declaration and retargets them in one transaction.
+READMEs install from the release host's `latest/download/` address and name no release,
+so nothing else carries the number.
 """
 
 from __future__ import annotations
@@ -25,10 +25,6 @@ from releasekit import distribution, storage
 # Required to match exactly once. A second match would mean the file gained another
 # version and this tool no longer knows which one is the number.
 DECLARED = re.compile(rb'(?m)^(__version__ = ")[^"]+(")$')
-# A README installs a specific release, so its references are the version too.
-# Unlike the carriers above there are several of them and they must all move,
-# which is why they are rewritten by a separate pass rather than by `rewrite`.
-RELEASE_REFERENCE = re.compile(rb"(\bv|release_kit-)([0-9]+\.[0-9]+\.[0-9]+)")
 
 
 def declaration(root: Path) -> Path:
@@ -45,30 +41,6 @@ def rewrite(path: Path, pattern: re.Pattern[bytes], version: str) -> bool:
     replaced, count = pattern.subn(rb"\g<1>" + version.encode() + rb"\g<2>", original)
     if count != 1:
         raise SystemExit(f"set-version: expected exactly one version in {path}, found {count}")
-    if replaced == original:
-        return False
-    path.write_bytes(replaced)
-    return True
-
-
-def readmes(root: Path) -> tuple[Path, ...]:
-    """Every README, found rather than listed.
-
-    A translated quick start installs a release exactly as the English one does, so a
-    translation left behind pins an old tool. Discovering the pages means adding a
-    language cannot forget this step; naming them would have to be remembered.
-    """
-    return tuple(sorted(root.glob("README*.md")))
-
-
-def retarget_readme(path: Path, version: str) -> bool:
-    """Point every release reference in one README at the version being declared."""
-    original = path.read_bytes()
-    replaced, count = RELEASE_REFERENCE.subn(
-        lambda match: match.group(1) + version.encode(), original
-    )
-    if not count and path.name == "README.md":
-        raise SystemExit("set-version: the README names no release to install")
     if replaced == original:
         return False
     path.write_bytes(replaced)
@@ -149,15 +121,14 @@ def main(argv: list[str] | None = None) -> int:
     version = parser.parse_args(argv).version
     distribution.version_tuple(version)
     root = storage.checked(ROOT)
-    paths = [*(path for path, _ in carriers(root)), *readmes(root)]
-    # A malformed later carrier must not leave a half-bumped release. Preserve the
-    # bytes, including line endings, until the whole transaction is known.
+    paths = [path for path, _ in carriers(root)]
+    # A write the declaration check then rejects must not leave a half-bumped release.
+    # Preserve the bytes, including line endings, until the whole transaction is known.
     before = {storage.inside(root, path): path.read_bytes() for path in paths}
     recovery = preserve(root, before, version)
     discard = False
     try:
         written = [path for path, pattern in carriers(root) if rewrite(path, pattern, version)]
-        written.extend(path for path in readmes(root) if retarget_readme(path, version))
         if distribution.source_version(declaration(root).read_text(encoding="utf-8")) != version:
             raise SystemExit("set-version: the runtime declaration did not take the new version")
         discard = True
@@ -183,7 +154,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"set-version: recovery retained at {recovery.path}", file=sys.stderr)
     for path in written:
         print(f"set-version: wrote {path.relative_to(root).as_posix()}")
-    print(f"set-version: declaration and READMEs agree on {version}")
+    print(f"set-version: the declaration names {version}")
     return 0
 
 

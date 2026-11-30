@@ -2,7 +2,6 @@
 
 [![Release](https://img.shields.io/github/v/release/Muratovnik/release-kit?label=release&color=blue)](https://github.com/Muratovnik/release-kit/releases)
 [![License](https://img.shields.io/github/license/Muratovnik/release-kit?color=blue)](LICENSE)
-[![Python](https://img.shields.io/badge/python-3.11%2B-blue)](https://www.python.org/downloads/)
 [![Downloads](https://img.shields.io/github/downloads/Muratovnik/release-kit/total?label=downloads)](https://github.com/Muratovnik/release-kit/releases)
 
 **English** · [Русский](README.ru.md) · [简体中文](README.zh-CN.md)
@@ -34,8 +33,10 @@ relkit audit: fail (exit 1, 5.8s)
 
 Exit `0` means the configured checks passed for that scope. Exit `1` means findings:
 read the paths and fix or review them. Exit `2` means configuration or execution
-failed, which is not a clean security result. For automation use `audit --json` and
-the [result contract](docs/cli-json.md).
+failed, which is not a clean security result. Exit `3` means a release step is still
+pending, or that the relkit a repository pins could not be started; see
+[exit code 3](#exit-code-3). For automation use `audit --json` and the
+[result contract](docs/cli-json.md).
 
 Every command ends with one line, `relkit <command>: <status> (exit N, X.Xs)`, where
 the status is `pass`, `fail`, `refused`, `pending` or `error` and `N` is the exit code
@@ -47,70 +48,138 @@ while they run, to standard error.
 
 ## Install
 
-One tool, one configuration per project — the same shape as any other linter. Pick
-the form that matches who runs it.
+`relkit` is a single executable. It needs Git on PATH and does not need Python. The
+installers take it from the latest release.
 
-| Form | Install | Version comes from |
-| --- | --- | --- |
-| On your machine | `uv tool install <wheel URL>` | your machine, unless the repository pins a zipapp |
-| Pinned in a repository | the zipapp, committed to the project | the committed bytes |
-| A Python project's dev group | `uv add --dev "release-kit @ <wheel URL>"` | that project's lockfile |
+On Linux, macOS, or in Git Bash on Windows:
 
-**For CI and Git hooks the project form is authoritative.** A machine-level install is
-a convenience; it is not what makes a clone reproducible.
-
-### On your machine
-
-```text
-gh release download --repo Muratovnik/release-kit --pattern 'release_kit-*' --dir .cache/relkit-download
-python -c "import glob,hashlib,pathlib,subprocess,sys; w=glob.glob('.cache/relkit-download/*.whl')[0]; e=pathlib.Path(w+'.sha256').read_text().split()[0]; a=hashlib.sha256(pathlib.Path(w).read_bytes()).hexdigest(); sys.exit('checksum mismatch') if a!=e else subprocess.run(['uv','tool','install',w],check=True)"
+```sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Muratovnik/release-kit/releases/latest/download/relkit-installer.sh | sh
 ```
 
-`gh release download` without a tag takes the latest release, so neither command names
-a version. The second verifies the file against its published checksum before handing
-it to `uv`; `pipx` works the same way in its place.
+On Windows, from PowerShell or Command Prompt:
 
-To install without `gh`, name the release in the URL:
-
-```text
-uv tool install https://github.com/Muratovnik/release-kit/releases/download/v0.37.1/release_kit-0.37.1-py3-none-any.whl
+```powershell
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/Muratovnik/release-kit/releases/latest/download/relkit-installer.ps1 | iex"
 ```
 
-That one command cannot say `latest`: a wheel's filename must carry its version, and
-`releases/latest/download/` only serves assets of whichever release is newest. It also
-skips the checksum. Prefer the two commands above unless you are deliberately pinning.
-
-A checksum published beside a file detects corruption; it is not independent publisher
-authentication. Where available, verify the immutable release with `gh release verify`
-and `gh release verify-asset`. See [trust boundaries](docs/distribution.md#integrity-and-trust).
-
-Inside a repository that pins `.github/relkit.pyz`, the installed `relkit` runs that
-zipapp with the same arguments, so the terminal gets the verdict the repository's
-hooks and CI get. From any subdirectory it finds the repository through Git and runs
-from its root, as the hooks do; an explicit `--root` is used as given. The pinned zipapp is the repository's code, and it runs
-unreviewed, the way a Gradle wrapper does: before running `relkit` in a checkout you
-do not trust, set `RELKIT_DELEGATE=0` to keep the installed version.
-
-### Pinned in a repository
-
-The zipapp needs only Python on PATH, so it suits any repository, including ones with
-no Python packaging at all. Its filename never changes, so it can be fetched from the
-latest release directly, verified and placed with one command that works in every shell:
+The installer downloads the archive for your system, puts `relkit` in `$CARGO_HOME/bin`
+(by default `~/.cargo/bin`, where Rust's tools also live) and adds that directory to
+PATH: the sh installer through your shell's startup files, the
+PowerShell installer in your user `Path`. It records the installation in a receipt,
+`relkit-receipt.json`. Open a new terminal so it reads the new PATH, then check:
 
 ```text
-curl -fLO --output-dir .cache/relkit-download --create-dirs https://github.com/Muratovnik/release-kit/releases/latest/download/relkit.pyz
-curl -fLO --output-dir .cache/relkit-download https://github.com/Muratovnik/release-kit/releases/latest/download/relkit.pyz.sha256
-python -c "import hashlib,pathlib,shutil,sys; s=pathlib.Path('.cache/relkit-download'); t=pathlib.Path('.github/relkit.pyz'); e=(s/'relkit.pyz.sha256').read_text().split()[0]; a=hashlib.sha256((s/'relkit.pyz').read_bytes()).hexdigest(); sys.exit('checksum mismatch') if a!=e else None; sys.exit('already installed: use the update guide') if t.exists() else None; t.parent.mkdir(parents=True,exist_ok=True); shutil.copy(s/'relkit.pyz',t)"
+relkit --version
 ```
 
-Both files must come from the same release, which `latest` gives them as long as no
-release is published between the two downloads. `gh release download --pattern
-'relkit.pyz*'` fetches them in one request if you would rather not depend on that.
+Each release's installer installs that release. To install a particular release,
+replace `latest/download` with `download/vX.Y.Z` in the address. To update the
+installed command, run the installer again: `relkit update` moves a repository's pin,
+not the installed command.
 
-Run it as `python .github/relkit.pyz audit`, or as `relkit audit` where release-kit is
-also installed on the machine. Commit the file; each project tracks its
-own copy, and updating one does not update the others. Later changes go through the
-[update guide](docs/updates.md), never an overwrite.
+The installers read these variables, set for the installer's own process, as in
+`… | RELKIT_NO_MODIFY_PATH=1 sh`:
+
+| Variable | Effect |
+| --- | --- |
+| `RELKIT_INSTALL_DIR=<dir>` | Install into `<dir>/bin` instead of `$CARGO_HOME/bin` |
+| `RELKIT_NO_MODIFY_PATH=1` | Leave PATH unchanged |
+| `RELKIT_UNMANAGED_INSTALL=<dir>` | Install into `<dir>` itself, without a receipt or a PATH change, for example in CI |
+| `RELKIT_DOWNLOAD_URL=<url>` | Download the archives from this mirror of the release's files |
+
+The installers check little beyond the connection. The sh installer compares the
+archive with its SHA-256 digest only when `sha256sum` is available, and the PowerShell
+installer compares nothing. Both rely on HTTPS and on the published release being
+immutable. To check the files yourself, use the [verified install](#verified-install).
+
+### Platforms
+
+| System | Target |
+| --- | --- |
+| Linux on x64 | `x86_64-unknown-linux-gnu` |
+| Linux on arm64 | `aarch64-unknown-linux-gnu` |
+| macOS on Intel | `x86_64-apple-darwin` |
+| macOS on Apple silicon | `aarch64-apple-darwin` |
+| Windows on x64 or arm64 | `x86_64-pc-windows-msvc` |
+
+The release carries one archive per target: `relkit-<target>.tar.gz`, or
+`relkit-x86_64-pc-windows-msvc.zip` for Windows. Windows on arm64 has no build of its
+own: it runs the x64 build under Windows' x64 emulation, which the PowerShell installer
+chooses there, and that build uses the x64 scanners. The Linux builds need glibc 2.35 or
+newer. There is no musl build, so Alpine and other musl-based systems are not
+supported.
+
+### Verified install
+
+Beside the archives, the release publishes `sha256.sum`, which lists their SHA-256
+digests, and a GitHub attestation for each of its files. With the
+[GitHub CLI](https://cli.github.com/), in an empty directory, and with `target` set to
+your system's target from the table above:
+
+```sh
+target=x86_64-unknown-linux-gnu
+gh release download --repo Muratovnik/release-kit --pattern "relkit-$target.tar.gz" --pattern sha256.sum
+grep " \*relkit-$target.tar.gz\$" sha256.sum | sha256sum --check
+gh release verify-asset --repo Muratovnik/release-kit "relkit-$target.tar.gz"
+gh attestation verify "relkit-$target.tar.gz" --repo Muratovnik/release-kit --signer-workflow Muratovnik/release-kit/.github/workflows/release.yml
+tar -xzf "relkit-$target.tar.gz"
+```
+
+On Windows, in PowerShell:
+
+```powershell
+$zip = "relkit-x86_64-pc-windows-msvc.zip"
+gh release download --repo Muratovnik/release-kit --pattern $zip --pattern sha256.sum
+$line = (Get-Content sha256.sum) -match [regex]::Escape(" *$zip")
+if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne ($line -split " ")[0]) { throw "checksum mismatch" }
+gh release verify-asset --repo Muratovnik/release-kit $zip
+gh attestation verify $zip --repo Muratovnik/release-kit --signer-workflow Muratovnik/release-kit/.github/workflows/release.yml
+Expand-Archive $zip -DestinationPath relkit
+```
+
+The digest check prints `OK` (on macOS, use `shasum -a 256 --check` in place of
+`sha256sum --check`). `gh release verify-asset` checks the file against the release's
+own attestation, and `gh attestation verify` checks that this repository's release
+workflow built it. Without a tag, `gh release download` and `gh release verify-asset`
+use the latest release; give both the same tag, such as `vX.Y.Z`, to verify another.
+Then move `relkit-<target>/relkit`, or `relkit\relkit.exe` on Windows, into a directory
+on your PATH.
+
+### In a repository that pins relkit
+
+A repository can pin the relkit its hooks and CI run. `.github/relkit.pin` names a
+release and the size and SHA-256 digest of each of its archives, and the wrappers
+`.github/relkit` (sh) and `.github/relkit.ps1` (PowerShell) run that build. Inside such
+a repository the installed `relkit` hands every command except `update` to the pinned
+build, so the terminal gets the verdict the hooks and CI get. It downloads that build
+once into a per-user cache, checks its size and digest against the pin, and runs it
+with the same arguments; without `--root`, from the repository's top directory, as the
+hooks run it. `relkit update` always runs the installed build; the
+[update guide](docs/updates.md) describes the pin, the wrappers and moving a repository
+to another release.
+
+The pinned build is the repository's code, and it runs unreviewed, the way a Gradle
+wrapper does: before running `relkit` in a checkout you do not trust, set
+`RELKIT_DELEGATE=0` to keep the installed build.
+
+### Moving from the Python release-kit
+
+Releases before 1.0.0 were a Python package: a wheel installed with
+`uv tool install` or `pipx`, or a zipapp a repository committed as
+`.github/relkit.pyz`. Releases from 1.0.0 on publish neither.
+
+- Remove the old command with `uv tool uninstall release-kit`, or
+  `pipx uninstall release-kit` if pipx installed it, before or after installing
+  relkit. Until then, whichever `relkit` comes first on PATH answers.
+- The installed relkit does not run a repository's `.github/relkit.pyz`: it runs itself
+  there, and `python .github/relkit.pyz` still runs the zipapp. Move each such
+  repository once, with the installed relkit: review the plan with
+  `relkit update --dry-run`, then run `relkit update`. It writes the pin and the
+  wrappers, removes `.github/relkit.pyz` and replaces an installed guard with hooks that
+  start no Python. The [update guide](docs/updates.md) gives the details and how to undo
+  the move. CI steps that ran `python .github/relkit.pyz` then run `.github/relkit`, or
+  `.github/relkit.ps1` in PowerShell, with the same arguments.
 
 ## First check in an existing project
 
@@ -141,11 +210,11 @@ Name another path with `betterleaks_config`; a configured file that does not exi
 means the same default.
 
 Add `.cache/` to the project's `.gitignore` **before running the audit**, keeping any
-existing rules, and create the directory so the first audit validates the directory-only
-ignore before any scanner writes to it:
+existing rules, and create the directory, unless it exists, so the first audit
+validates the directory-only ignore before any scanner writes to it:
 
 ```text
-python -c "from pathlib import Path; Path('.cache').mkdir(exist_ok=True)"
+mkdir .cache
 ```
 
 The starter lives in [examples/minimal](examples/minimal/relkit.toml): one file, which
@@ -176,31 +245,32 @@ owner-approved response; do not rewrite history just to obtain a pass.
 
 | Use | Requirements |
 | --- | --- |
-| CLI | Python 3.11+ and Git on PATH |
-| Machine install | `uv` or `pipx`; the wheel itself has no runtime dependencies |
+| `relkit` | Git on PATH; no Python |
+| sh installer | `curl` or `wget`, `tar`, `mktemp` and `uname`; `unzip` in Git Bash, which installs the Windows zip |
+| Verified install | GitHub CLI (`gh`) |
 | Full audit | Pinned Betterleaks and Lychee executables; the first audit downloads and verifies them |
-| Full audit platforms | Linux x64/arm64 (GNU builds), macOS x64/arm64, Windows x64 |
-| GitHub delivery or updates | GitHub CLI; delivery needs `gh` 2.98.0+, authentication and the documented repository permissions |
+| Platforms | Linux x64/arm64 with glibc 2.35 or newer, macOS x64/arm64, Windows x64, and Windows arm64 through x64 emulation; see [platforms](#platforms) |
+| GitHub delivery | `gh` 2.98.0+, authentication and the documented repository permissions |
 
-The Python CLI and the external scanners have different platform requirements. There is
-no pinned native Windows arm64 Lychee asset. Unknown or unpinned scanner platforms
-refuse rather than select an unverified binary. See
+relkit picks the scanner builds for the platform it was built for, so the x64 build
+under emulation on Windows arm64 runs the x64 scanners. Unknown or unpinned scanner
+platforms refuse rather than select an unverified binary. See
 [distribution and platform details](docs/distribution.md).
 
 The audit is not a general security assessment or proof that a project is safe to
 publish. Private names must be declared by their owner. Built-in text rules use specific
 patterns, not general language understanding. The audit does not inspect GitHub issues,
 Actions logs or un-fetched history. LFS pointers, submodules and unsupported compressed
-archives fail the relevant inspection. Linked worktrees are not supported by the updater,
-release coordinator. Read the [scope and exclusions](docs/audit.md#scopes)
-before adopting the gate.
+archives fail the relevant inspection. Linked worktrees are not supported by the release
+coordinator. Read the [scope and exclusions](docs/audit.md#scopes) before adopting the
+gate.
 
 ## Choose the next capability
 
 | Task | Guide |
 | --- | --- |
 | Configure private paths, baselines, owner rules or overlays | [Audit policy and scopes](docs/audit.md) |
-| Update a project's pinned CLI, refresh its guard or roll back | [Updates and recovery](docs/updates.md) |
+| Update a repository's pinned relkit, refresh its guard or undo an update | [Updates and recovery](docs/updates.md) |
 | Validate and export curated release notes | [Release notes](docs/notes.md) |
 | Build locally and deliver to a directory or GitHub | [Local releases](docs/local-releases.md) |
 | Keep a GitHub Actions publisher | [Actions adapter](docs/release-coordinator.md) |
@@ -220,16 +290,76 @@ names and configuration keys are never translated.
 
 ## Troubleshooting
 
+### Which relkit runs
+
+`relkit --version` names the version that answered. Inside a repository that pins
+relkit, that is the pinned build; `RELKIT_DELEGATE=0 relkit --version` shows the
+installed one (in PowerShell, set `$env:RELKIT_DELEGATE = "0"` first).
+
+If the installed version is not the one you expect, another `relkit` comes earlier on
+PATH, often the Python release-kit. List them with `type -a relkit` in bash or zsh,
+`Get-Command relkit -All` in PowerShell, or `where.exe relkit` on Windows. Remove the
+older one or put the installer's directory before it. The sh installer warns at its end
+when another `relkit` comes before the one it installed. A changed PATH reaches only
+terminals opened afterwards.
+
+The installers, the wrappers, the installed relkit fetching a pinned build and
+`relkit update` all read `RELKIT_DOWNLOAD_URL` as a mirror of a release's files. Left
+set, it makes the next installer or `relkit update` take whatever release that mirror
+holds. Unset it when the mirrored work is done.
+
+### Exit code 3
+
+The output tells the two causes apart:
+
+- A message starting `relkit wrapper:` on standard error, nothing on standard output
+  and no summary line: relkit did not run, because the build the repository pins could
+  not be prepared. The message says why, such as an unreadable pin, no build pinned for
+  this system, a download that failed three times, or a size or digest that does not
+  match the pin. The wrappers `.github/relkit` and `.github/relkit.ps1` fail the same
+  way. Check the network and `RELKIT_DOWNLOAD_URL`; `RELKIT_DELEGATE=0` runs the
+  installed build instead, whose verdict may differ from the pinned one.
+- A summary line with `pending (exit 3, …)`: a `relkit release` step is still waiting,
+  for example on a hosting call that timed out or a CI run that has not finished. Its
+  output names the command that continues it; see [local releases](docs/local-releases.md).
+
+### Windows Defender and SmartScreen
+
+`relkit.exe` is not code-signed. SmartScreen can warn ("Windows protected your PC")
+when you start a copy downloaded with a browser, and Microsoft Defender can delay or
+block the first run of an executable it has not seen before, the installed one or a
+pinned build in the cache. Check the archive as under [verified install](#verified-install)
+before you allow it; `Unblock-File` removes the download mark from a file you have
+checked.
+
+### Other symptoms
+
 | Symptom | Next check |
 | --- | --- |
-| `No module`, unsupported Python or missing `python` | Check `python --version`; use the intended interpreter, not an application's older environment |
 | Scanner download or cache error | Check network access and the `.cache/` ignore; `--no-download` only works with complete verified caches |
 | Missing `relkit.toml` or secret policy | Run from the intended project root; check both files from the starter example |
 | History refuses local changes | Use `audit` or `audit --staged` while editing; commit reviewed changes before `--history` |
 | A push is refused over local changes or another branch (older owner guard) | Run `relkit protect check`; `relkit protect install` adopts the guard that checks only the pushed commits |
 | A commit is refused over a private value | Remove it from the staged lines, path or message the output names; the [commit guard](docs/audit.md#repository-guard) judges only what the commit adds |
-| A machine install and a project pin disagree | Prefer the project form for CI and hooks; compare `relkit --version` with the pinned copy |
-| Existing projection or guard drift | Use the [update guide](docs/updates.md), not an overwrite or `--no-verify` |
+| The pin, a wrapper or the guard drifted | Use the [update guide](docs/updates.md), not an overwrite or `--no-verify` |
+
+## Remove relkit
+
+1. Delete the executable: `~/.cargo/bin/relkit`, or `%USERPROFILE%\.cargo\bin\relkit.exe`
+   on Windows (`<dir>/bin` when you installed with `RELKIT_INSTALL_DIR`).
+2. Delete the receipt: `~/.config/relkit/relkit-receipt.json` (below `$XDG_CONFIG_HOME`
+   when it is set), or `%LOCALAPPDATA%\relkit\relkit-receipt.json` on Windows, Git Bash
+   included.
+3. Take the directory off PATH unless Rust's tools use it too. The sh installer added a
+   line that runs `~/.cargo/env` to `.profile` and to the bash and zsh startup files it
+   found, and wrote `~/.config/fish/conf.d/relkit.env.fish`; rustup, Rust's installer,
+   writes the same `~/.cargo/env` line. The PowerShell installer added the directory to
+   the `Path` of your user account; remove it there with "Edit environment variables for
+   your account" in Windows.
+4. Optionally delete the cache of pinned builds: `~/.cache/relkit/bin` on Linux (below
+   `$XDG_CACHE_HOME` when it is set), `~/Library/Caches/relkit/bin` on macOS, or
+   `%LOCALAPPDATA%\relkit\bin` on Windows. On Windows the cache and the receipt share
+   `%LOCALAPPDATA%\relkit`; deleting one leaves the other.
 
 ## Contributing and reporting problems
 

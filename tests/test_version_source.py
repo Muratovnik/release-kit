@@ -1,4 +1,4 @@
-"""One declared version, mechanically propagated to the files that must carry it."""
+"""One declared version, written in one transaction, and READMEs that name no release."""
 
 import contextlib
 import hashlib
@@ -18,10 +18,13 @@ import set_version
 
 from releasekit import distribution
 
-DECLARATION = (ROOT / "src/releasekit/__init__.py").read_text(encoding="utf-8")
-
 SOURCE = b'"""Example."""\n\n__version__ = "0.1.0"\n'
-UNREADABLE = b"this page forgot to say what to install\n"
+# A second declaration the line pattern does not see, so the rewrite succeeds and the
+# check of the written declaration then refuses the transaction.
+UNCHECKED = SOURCE + b"__version__ = '0.1.0'\n"
+
+LATEST = "https://github.com/Muratovnik/release-kit/releases/latest/download"
+NAMED_RELEASE = re.compile(r"/releases/download/v?[0-9]+\.[0-9]+\.[0-9]+")
 
 
 def build(root: Path) -> Path:
@@ -55,43 +58,25 @@ class VersionSourceTests(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "exactly one version"):
             set_version.rewrite(declaration, set_version.DECLARED, "9.9.9")
 
-    def test_every_readme_installs_the_current_version(self):
-        """A quick start that pins an old release installs an old tool.
+    def test_every_readme_installs_the_latest_release(self):
+        """A quick start that names a release installs an old tool once a newer one ships.
 
         The README stated v0.21.1 while v0.23.2 was published, so anyone following it
-        got a CLI three releases behind. Nothing noticed, because nothing compared the
-        two. A translated quick start installs the same way, so this holds every README
-        to the declared version rather than only the English page.
+        got a CLI three releases behind. The READMEs now install from the release host's
+        `latest/download/` address and nothing retargets them, so a named release in any
+        of them, a translation as much as the English page, would fall behind the same way.
         """
-        declared = distribution.source_version(DECLARATION)
-        for path in set_version.readmes(ROOT):
+        # Found rather than listed, so a new translation is held to this too.
+        readmes = sorted(ROOT.glob("README*.md"))
+        self.assertLessEqual(
+            {"README.md", "README.ru.md", "README.zh-CN.md"}, {path.name for path in readmes}
+        )
+        for path in readmes:
             with self.subTest(readme=path.name):
                 text = path.read_text(encoding="utf-8")
-                found = set(re.findall(r"(?:\bv|release_kit-)([0-9]+\.[0-9]+\.[0-9]+)", text))
-                self.assertTrue(found, "this README names no release to install")
-                self.assertEqual({declared}, found)
-
-    def test_a_translation_is_retargeted_with_the_page_it_translates(self):
-        # A translation that keeps the previous release installs an old tool just as
-        # effectively as the English page did, and nobody reads it in review.
-        pinned = b"uv tool install .../v0.1.0/release_kit-0.1.0-py3-none-any.whl\n"
-        for name in ("README.md", "README.ru.md", "README.zh-CN.md"):
-            (self.root / name).write_bytes(pinned)
-        written = [
-            path.name
-            for path in set_version.readmes(self.root)
-            if set_version.retarget_readme(path, "9.9.9")
-        ]
-        self.assertEqual(["README.md", "README.ru.md", "README.zh-CN.md"], sorted(written))
-        for name in written:
-            retargeted = (self.root / name).read_bytes()
-            self.assertIn(b"/v9.9.9/release_kit-9.9.9-py3-none-any.whl", retargeted)
-
-    def test_a_canonical_readme_naming_no_release_refuses(self):
-        path = self.root / "README.md"
-        path.write_bytes(UNREADABLE)
-        with self.assertRaisesRegex(SystemExit, "names no release"):
-            set_version.retarget_readme(path, "9.9.9")
+                for installer in ("relkit-installer.sh", "relkit-installer.ps1"):
+                    self.assertIn(f"{LATEST}/{installer}", text)
+                self.assertEqual([], NAMED_RELEASE.findall(text))
 
     def test_package_metadata_declares_no_second_version(self):
         project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
@@ -105,10 +90,7 @@ class VersionSourceTests(unittest.TestCase):
         self.assertNotIn("mcp", project.get("optional-dependencies", {}))
 
     def transaction_files(self):
-        return [
-            *(path for path, _ in set_version.carriers(self.root)),
-            *set_version.readmes(self.root),
-        ]
+        return [path for path, _ in set_version.carriers(self.root)]
 
     def invoke_main(self):
         with (
@@ -121,12 +103,11 @@ class VersionSourceTests(unittest.TestCase):
         return list((self.root / ".cache").glob("version-recovery-*"))
 
     def test_refused_version_bump_restores_every_owned_file_exactly(self):
-        # The declaration is written first; a README that names no release then refuses
-        # the transaction, which must give the declaration back byte for byte.
-        (self.root / "README.md").write_bytes(UNREADABLE.replace(b"\n", b"\r\n"))
-        (self.root / "README.ru.md").write_bytes(b"/v0.1.0/\r\n")
+        # The declaration is written first; its check then refuses the transaction,
+        # which must give the declaration back byte for byte.
+        set_version.declaration(self.root).write_bytes(UNCHECKED)
         before = {path: path.read_bytes() for path in self.transaction_files()}
-        with self.assertRaisesRegex(SystemExit, "names no release"):
+        with self.assertRaisesRegex(distribution.DistributionError, "exactly one literal"):
             self.invoke_main()
         self.assertEqual(before, {path: path.read_bytes() for path in before})
         self.assertEqual([], self.recoveries())
@@ -134,20 +115,15 @@ class VersionSourceTests(unittest.TestCase):
     def test_a_second_version_in_the_declaration_changes_nothing(self):
         declaration = set_version.declaration(self.root)
         declaration.write_bytes(SOURCE + b'__version__ = "0.1.0"\n')
-        (self.root / "README.md").write_bytes(b"/v0.1.0/\n")
         before = {path: path.read_bytes() for path in self.transaction_files()}
         with self.assertRaisesRegex(SystemExit, "exactly one version"):
             self.invoke_main()
         self.assertEqual(before, {path: path.read_bytes() for path in before})
 
     def test_successful_version_bump_commits_the_validated_carriers(self):
-        (self.root / "README.md").write_bytes(b"Install /v0.1.0/release_kit-0.1.0.whl\r\n")
         self.assertEqual(0, self.invoke_main())
         self.assertEqual(
             "9.9.9", distribution.source_version(set_version.declaration(self.root).read_text())
-        )
-        self.assertEqual(
-            b"Install /v9.9.9/release_kit-9.9.9.whl\r\n", (self.root / "README.md").read_bytes()
         )
         self.assertEqual([], self.recoveries())
 
@@ -168,7 +144,7 @@ class VersionSourceTests(unittest.TestCase):
         return saved[0]
 
     def test_failed_restore_retains_original_bytes_for_every_owned_file(self):
-        (self.root / "README.md").write_bytes(UNREADABLE)
+        set_version.declaration(self.root).write_bytes(UNCHECKED)
         before = {path: path.read_bytes() for path in self.transaction_files()}
         blocked = set_version.declaration(self.root)
         write = Path.write_bytes

@@ -2,7 +2,6 @@
 
 [![Релиз](https://img.shields.io/github/v/release/Muratovnik/release-kit?label=release&color=blue)](https://github.com/Muratovnik/release-kit/releases)
 [![Лицензия](https://img.shields.io/github/license/Muratovnik/release-kit?color=blue)](LICENSE)
-[![Python](https://img.shields.io/badge/python-3.11%2B-blue)](https://www.python.org/downloads/)
 [![Загрузки](https://img.shields.io/github/downloads/Muratovnik/release-kit/total?label=downloads)](https://github.com/Muratovnik/release-kit/releases)
 
 [English](README.md) · **Русский** · [简体中文](README.zh-CN.md)
@@ -34,9 +33,10 @@ relkit audit: fail (exit 1, 5.8s)
 
 Код `0` означает, что настроенные проверки прошли для этой области. Код `1` означает
 находки: прочитайте пути и исправьте или разберите их. Код `2` означает сбой
-конфигурации или выполнения — это не чистый результат проверки безопасности. Для
-автоматизации используйте `audit --json` и
-[контракт результата](docs/cli-json.md) (English).
+конфигурации или выполнения — это не чистый результат проверки безопасности. Код `3`
+означает, что шаг релиза ещё ждёт или что relkit, закреплённый в репозитории, не удалось
+запустить; см. [код выхода 3](#код-выхода-3). Для автоматизации используйте
+`audit --json` и [контракт результата](docs/cli-json.md) (English).
 
 Каждая команда заканчивается одной строкой `relkit <command>: <status> (exit N, X.Xs)`;
 статус — `pass`, `fail`, `refused`, `pending` или `error`, а `N` — код возврата процесса.
@@ -48,73 +48,139 @@ relkit audit: fail (exit 1, 5.8s)
 
 ## Установка
 
-Один инструмент, одна конфигурация на проект — та же схема, что у любого другого
-линтера. Выберите форму по тому, кто его запускает.
+`relkit` — один исполняемый файл. Ему нужен Git в PATH, а Python не нужен. Установщики
+берут его из последнего релиза.
 
-| Форма | Установка | Откуда берётся версия |
-| --- | --- | --- |
-| На вашей машине | `uv tool install <URL wheel>` | с вашей машины, если репозиторий не закрепляет zipapp |
-| Закреплена в репозитории | zipapp, закоммиченный в проект | из закоммиченных байтов |
-| Dev-группа Python-проекта | `uv add --dev "release-kit @ <URL wheel>"` | из lock-файла этого проекта |
+В Linux, macOS или в Git Bash на Windows:
 
-**Для CI и Git-хуков авторитетна проектная форма.** Установка на уровне машины — это
-удобство; воспроизводимость клона обеспечивает не она.
-
-### На вашей машине
-
-```text
-gh release download --repo Muratovnik/release-kit --pattern 'release_kit-*' --dir .cache/relkit-download
-python -c "import glob,hashlib,pathlib,subprocess,sys; w=glob.glob('.cache/relkit-download/*.whl')[0]; e=pathlib.Path(w+'.sha256').read_text().split()[0]; a=hashlib.sha256(pathlib.Path(w).read_bytes()).hexdigest(); sys.exit('checksum mismatch') if a!=e else subprocess.run(['uv','tool','install',w],check=True)"
+```sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Muratovnik/release-kit/releases/latest/download/relkit-installer.sh | sh
 ```
 
-`gh release download` без тега берёт последний релиз, поэтому ни одна из команд не
-называет версию. Вторая сверяет файл с опубликованной контрольной суммой, прежде чем
-передать его `uv`; вместо `uv` так же работает `pipx`.
+В Windows, из PowerShell или командной строки:
 
-Чтобы установить без `gh`, назовите релиз в URL:
-
-```text
-uv tool install https://github.com/Muratovnik/release-kit/releases/download/v0.37.1/release_kit-0.37.1-py3-none-any.whl
+```powershell
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/Muratovnik/release-kit/releases/latest/download/relkit-installer.ps1 | iex"
 ```
 
-Эта единственная команда не может сказать `latest`: имя файла wheel обязано нести свою
-версию, а `releases/latest/download/` отдаёт только активы самого нового релиза. Она
-также пропускает проверку контрольной суммы. Предпочитайте две команды выше, если вы
-не закрепляете версию намеренно.
-
-Контрольная сумма, опубликованная рядом с файлом, обнаруживает повреждение; это не
-независимая аутентификация издателя. Где это доступно, проверяйте неизменяемый релиз
-через `gh release verify` и `gh release verify-asset`. См.
-[границы доверия](docs/distribution.md#integrity-and-trust) (English).
-
-В репозитории, который закрепляет `.github/relkit.pyz`, установленный `relkit` запускает
-этот zipapp с теми же аргументами, поэтому терминал получает тот же вердикт, что хуки и
-CI этого репозитория. Из любого подкаталога команда находит репозиторий через Git и
-выполняется из его корня, как хуки; явный `--root` используется как указан. Закреплённый zipapp — код самого репозитория, и он запускается
-без проверки, как Gradle Wrapper: прежде чем запускать `relkit` в клоне, которому вы не
-доверяете, задайте `RELKIT_DELEGATE=0`, чтобы осталась установленная версия.
-
-### Закреплена в репозитории
-
-Zipapp нужен только Python в PATH, поэтому он подходит любому репозиторию, в том числе
-без всякой упаковки Python. Его имя файла никогда не меняется, так что его можно взять
-прямо из последнего релиза, проверить и положить на место одной командой, работающей в
-любой оболочке:
+Установщик скачивает архив для вашей системы, кладёт `relkit` в `$CARGO_HOME/bin`
+(по умолчанию `~/.cargo/bin`, где живут и инструменты Rust) и добавляет каталог в PATH:
+установщик sh — через файлы запуска вашей оболочки, установщик PowerShell — в
+пользовательскую переменную `Path`. Установку он записывает в квитанцию
+`relkit-receipt.json`. Откройте новый терминал, чтобы он прочитал новый PATH, и
+проверьте:
 
 ```text
-curl -fLO --output-dir .cache/relkit-download --create-dirs https://github.com/Muratovnik/release-kit/releases/latest/download/relkit.pyz
-curl -fLO --output-dir .cache/relkit-download https://github.com/Muratovnik/release-kit/releases/latest/download/relkit.pyz.sha256
-python -c "import hashlib,pathlib,shutil,sys; s=pathlib.Path('.cache/relkit-download'); t=pathlib.Path('.github/relkit.pyz'); e=(s/'relkit.pyz.sha256').read_text().split()[0]; a=hashlib.sha256((s/'relkit.pyz').read_bytes()).hexdigest(); sys.exit('checksum mismatch') if a!=e else None; sys.exit('already installed: use the update guide') if t.exists() else None; t.parent.mkdir(parents=True,exist_ok=True); shutil.copy(s/'relkit.pyz',t)"
+relkit --version
 ```
 
-Оба файла должны происходить из одного релиза, что `latest` и обеспечивает — пока между
-двумя загрузками не будет опубликован новый релиз. `gh release download --pattern
-'relkit.pyz*'` забирает их одним запросом, если вы предпочитаете не зависеть от этого.
+Установщик каждого релиза ставит именно этот релиз. Чтобы поставить определённый
+релиз, замените в адресе `latest/download` на `download/vX.Y.Z`. Чтобы обновить
+установленную команду, запустите установщик ещё раз: `relkit update` переводит на
+другой релиз закрепление репозитория, а не установленную команду.
 
-Запускайте как `python .github/relkit.pyz audit` или как `relkit audit`, если release-kit
-установлен и на машину. Закоммитьте файл; каждый проект ведёт
-собственную копию, и обновление одной не обновляет остальные. Последующие изменения
-проходят через [руководство по обновлению](docs/ru/updates.md), а не через перезапись.
+Установщики читают эти переменные; задайте их для процесса самого установщика, как в
+`… | RELKIT_NO_MODIFY_PATH=1 sh`:
+
+| Переменная | Действие |
+| --- | --- |
+| `RELKIT_INSTALL_DIR=<dir>` | Ставить в `<dir>/bin` вместо `$CARGO_HOME/bin` |
+| `RELKIT_NO_MODIFY_PATH=1` | Не менять PATH |
+| `RELKIT_UNMANAGED_INSTALL=<dir>` | Ставить прямо в `<dir>`, без квитанции и без изменения PATH, например в CI |
+| `RELKIT_DOWNLOAD_URL=<url>` | Скачивать архивы с этого зеркала файлов релиза |
+
+Сверх соединения установщики почти ничего не проверяют. Установщик sh сверяет архив с
+его дайджестом SHA-256, только если доступен `sha256sum`, а установщик PowerShell не
+сверяет ничего. Оба полагаются на HTTPS и на неизменяемость опубликованного релиза.
+Чтобы проверить файлы самостоятельно, используйте
+[проверенную установку](#проверенная-установка).
+
+### Платформы
+
+| Система | Цель |
+| --- | --- |
+| Linux на x64 | `x86_64-unknown-linux-gnu` |
+| Linux на arm64 | `aarch64-unknown-linux-gnu` |
+| macOS на Intel | `x86_64-apple-darwin` |
+| macOS на Apple silicon | `aarch64-apple-darwin` |
+| Windows на x64 или arm64 | `x86_64-pc-windows-msvc` |
+
+В релизе по одному архиву на цель: `relkit-<target>.tar.gz`, а для Windows —
+`relkit-x86_64-pc-windows-msvc.zip`. Собственной сборки для Windows на arm64 нет: там
+работает сборка x64 под эмуляцией x64 в Windows, её же выбирает установщик PowerShell,
+и эта сборка использует сканеры x64. Сборкам для Linux нужен glibc 2.35 или новее.
+Сборки для musl нет, поэтому Alpine и другие системы на musl не поддерживаются.
+
+### Проверенная установка
+
+Рядом с архивами релиз публикует `sha256.sum` со списком их дайджестов SHA-256 и
+аттестацию GitHub для каждого своего файла. С [GitHub CLI](https://cli.github.com/), в
+пустом каталоге, задав в `target` цель вашей системы из таблицы выше:
+
+```sh
+target=x86_64-unknown-linux-gnu
+gh release download --repo Muratovnik/release-kit --pattern "relkit-$target.tar.gz" --pattern sha256.sum
+grep " \*relkit-$target.tar.gz\$" sha256.sum | sha256sum --check
+gh release verify-asset --repo Muratovnik/release-kit "relkit-$target.tar.gz"
+gh attestation verify "relkit-$target.tar.gz" --repo Muratovnik/release-kit --signer-workflow Muratovnik/release-kit/.github/workflows/release.yml
+tar -xzf "relkit-$target.tar.gz"
+```
+
+В Windows, в PowerShell:
+
+```powershell
+$zip = "relkit-x86_64-pc-windows-msvc.zip"
+gh release download --repo Muratovnik/release-kit --pattern $zip --pattern sha256.sum
+$line = (Get-Content sha256.sum) -match [regex]::Escape(" *$zip")
+if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne ($line -split " ")[0]) { throw "checksum mismatch" }
+gh release verify-asset --repo Muratovnik/release-kit $zip
+gh attestation verify $zip --repo Muratovnik/release-kit --signer-workflow Muratovnik/release-kit/.github/workflows/release.yml
+Expand-Archive $zip -DestinationPath relkit
+```
+
+Проверка дайджеста печатает `OK` (в macOS используйте `shasum -a 256 --check` вместо
+`sha256sum --check`). `gh release verify-asset` сверяет файл с аттестацией самого
+релиза, а `gh attestation verify` проверяет, что его собрал релизный workflow этого
+репозитория. Без тега `gh release download` и `gh release verify-asset` берут последний
+релиз; чтобы проверить другой, передайте обоим один и тот же тег, например `vX.Y.Z`.
+Затем переместите `relkit-<target>/relkit`, а в Windows — `relkit\relkit.exe`, в
+каталог из PATH.
+
+### В репозитории, который закрепляет relkit
+
+Репозиторий может закрепить relkit, который запускают его хуки и CI. Файл
+`.github/relkit.pin` называет релиз, а также размер и дайджест SHA-256 каждого его
+архива, а обёртки `.github/relkit` (sh) и `.github/relkit.ps1` (PowerShell) запускают
+эту сборку. Внутри такого репозитория установленный `relkit` передаёт закреплённой
+сборке любую команду, кроме `update`, поэтому терминал получает тот же вердикт, что
+хуки и CI. Он один раз скачивает эту сборку в пользовательский кэш, сверяет её размер и
+дайджест с закреплением и запускает её с теми же аргументами; без `--root` — из
+верхнего каталога репозитория, как её запускают хуки. `relkit update` всегда выполняет
+установленная сборка; [руководство по обновлению](docs/ru/updates.md) описывает
+закрепление, обёртки и перевод репозитория на другой релиз.
+
+Закреплённая сборка — код самого репозитория, и она запускается без проверки, как
+Gradle Wrapper: прежде чем запускать `relkit` в клоне, которому вы не доверяете,
+задайте `RELKIT_DELEGATE=0`, чтобы осталась установленная сборка.
+
+### Переход с release-kit на Python
+
+Релизы до 1.0.0 были пакетом Python: wheel, установленный через `uv tool install` или
+`pipx`, либо zipapp, закоммиченный в репозиторий как `.github/relkit.pyz`. Релизы
+начиная с 1.0.0 не публикуют ни то, ни другое.
+
+- Удалите старую команду через `uv tool uninstall release-kit` или
+  `pipx uninstall release-kit`, если её ставил pipx, — до или после установки relkit.
+  До тех пор отвечает тот `relkit`, который идёт в PATH первым.
+- Установленный relkit не запускает `.github/relkit.pyz` репозитория: там он
+  выполняется сам, а `python .github/relkit.pyz` по-прежнему запускает zipapp.
+  Переведите каждый такой репозиторий один раз, установленным relkit: просмотрите план
+  через `relkit update --dry-run`, затем выполните `relkit update`. Команда записывает
+  закрепление и обёртки, удаляет `.github/relkit.pyz` и заменяет установленную защиту
+  хуками, которые не запускают Python. Подробности и отмена перевода — в
+  [руководстве по обновлению](docs/ru/updates.md). Шаги CI, которые запускали
+  `python .github/relkit.pyz`, после этого запускают `.github/relkit`, а в PowerShell —
+  `.github/relkit.ps1`, с теми же аргументами.
 
 ## Первая проверка в существующем проекте
 
@@ -145,11 +211,11 @@ useDefault = true
 же значение по умолчанию.
 
 Добавьте `.cache/` в `.gitignore` проекта **до запуска аудита**, сохранив существующие
-правила, и создайте каталог, чтобы первый аудит проверил игнорирование только каталога
-раньше, чем в него запишет любой сканер:
+правила, и создайте каталог, если его ещё нет, чтобы первый аудит проверил
+игнорирование только каталога раньше, чем в него запишет любой сканер:
 
 ```text
-python -c "from pathlib import Path; Path('.cache').mkdir(exist_ok=True)"
+mkdir .cache
 ```
 
 Стартовый файл лежит в [examples/minimal](examples/minimal/relkit.toml): один файл, который
@@ -181,15 +247,16 @@ relkit audit --history
 
 | Применение | Требования |
 | --- | --- |
-| CLI | Python 3.11+ и Git в PATH |
-| Установка на машину | `uv` или `pipx`; у самого wheel нет зависимостей времени выполнения |
+| `relkit` | Git в PATH; Python не нужен |
+| Установщик sh | `curl` или `wget`, `tar`, `mktemp` и `uname`; `unzip` в Git Bash, который ставит zip для Windows |
+| Проверенная установка | GitHub CLI (`gh`) |
 | Полный аудит | Закреплённые исполняемые файлы Betterleaks и Lychee; первый аудит скачивает и проверяет их |
-| Платформы полного аудита | Linux x64/arm64 (сборки GNU), macOS x64/arm64, Windows x64 |
-| Доставка на GitHub или обновления | GitHub CLI; доставке нужны `gh` 2.98.0+, аутентификация и описанные права в репозитории |
+| Платформы | Linux x64/arm64 с glibc 2.35 или новее, macOS x64/arm64, Windows x64 и Windows arm64 через эмуляцию x64; см. [платформы](#платформы) |
+| Доставка на GitHub | `gh` 2.98.0+, аутентификация и описанные права в репозитории |
 
-У Python CLI и внешних сканеров разные требования к платформе. Закреплённого нативного
-актива Lychee для Windows arm64 не существует. Неизвестные или незакреплённые платформы
-сканеров получают отказ, а не непроверенный бинарный файл. См.
+relkit выбирает сборки сканеров для той платформы, для которой собран он сам, поэтому
+сборка x64 под эмуляцией на Windows arm64 запускает сканеры x64. Неизвестные или
+незакреплённые платформы сканеров получают отказ, а не непроверенный бинарный файл. См.
 [детали дистрибуции и платформ](docs/distribution.md) (English).
 
 Аудит не является общей оценкой безопасности и не доказывает, что проект безопасно
@@ -197,7 +264,7 @@ relkit audit --history
 используют конкретные шаблоны, а не понимание языка в общем виде. Аудит не смотрит в
 issues GitHub, журналы Actions и незабранную историю. Указатели LFS, подмодули и
 неподдерживаемые сжатые архивы проваливают соответствующую проверку. Связанные рабочие
-деревья не поддерживаются программой обновления и координатором релизов.
+деревья не поддерживаются координатором релизов.
 Прочитайте [области и исключения](docs/ru/audit.md#области), прежде чем принимать гейт.
 
 ## Выберите следующий шаг
@@ -205,7 +272,7 @@ issues GitHub, журналы Actions и незабранную историю. 
 | Задача | Руководство |
 | --- | --- |
 | Настроить приватные пути, базовые линии, правила владельца или overlay | [Политика и области аудита](docs/ru/audit.md) |
-| Обновить закреплённый CLI проекта, обновить его защиту или откатиться | [Обновления и восстановление](docs/ru/updates.md) |
+| Обновить закреплённый relkit репозитория, обновить его защиту или отменить обновление | [Обновления и восстановление](docs/ru/updates.md) |
 | Проверить и выгрузить курируемые заметки к релизу | [Release notes](docs/notes.md) (English) |
 | Собрать локально и доставить в каталог или на GitHub | [Local releases](docs/local-releases.md) (English) |
 | Поддерживать публикацию через GitHub Actions | [Actions adapter](docs/release-coordinator.md) (English) |
@@ -215,16 +282,79 @@ issues GitHub, журналы Actions и незабранную историю. 
 
 ## Устранение неполадок
 
+### Какой relkit выполняется
+
+`relkit --version` называет версию, которая ответила. Внутри репозитория, который
+закрепляет relkit, это закреплённая сборка; `RELKIT_DELEGATE=0 relkit --version`
+показывает установленную (в PowerShell сначала задайте `$env:RELKIT_DELEGATE = "0"`).
+
+Если установленная версия не та, которую вы ждёте, раньше в PATH стоит другой `relkit`,
+часто release-kit на Python. Перечислите их через `type -a relkit` в bash или zsh,
+`Get-Command relkit -All` в PowerShell или `where.exe relkit` в Windows. Удалите старый
+или поставьте каталог установщика перед ним. Установщик sh в конце предупреждает, если
+другой `relkit` стоит раньше установленного им. Изменённый PATH видят только терминалы,
+открытые после изменения.
+
+Установщики, обёртки, установленный relkit, когда он скачивает закреплённую сборку, и
+`relkit update` читают `RELKIT_DOWNLOAD_URL` как зеркало файлов релиза. Оставленная в
+окружении, переменная заставит следующий установщик или `relkit update` взять тот
+релиз, который лежит на зеркале. Удалите её, когда работа с зеркалом закончена.
+
+### Код выхода 3
+
+Две причины различаются по выводу:
+
+- Сообщение, начинающееся с `relkit wrapper:`, в стандартном потоке ошибок, пустой
+  стандартный вывод и нет итоговой строки: relkit не запускался, потому что не удалось
+  подготовить сборку, закреплённую в репозитории. Сообщение называет причину, например
+  нечитаемое закрепление, отсутствие закреплённой сборки для этой системы, загрузку,
+  которая не удалась три раза, или размер либо дайджест, не совпавший с закреплением.
+  Обёртки `.github/relkit` и `.github/relkit.ps1` отказывают так же. Проверьте сеть и
+  `RELKIT_DOWNLOAD_URL`; `RELKIT_DELEGATE=0` запускает вместо неё установленную сборку,
+  чей вердикт может отличаться от вердикта закреплённой.
+- Итоговая строка с `pending (exit 3, …)`: шаг `relkit release` ещё ждёт, например
+  вызов хостинга, который не дождался ответа, или незавершённый прогон CI. Его вывод
+  называет команду, которая продолжает работу; см.
+  [local releases](docs/local-releases.md) (English).
+
+### Защитник Windows и SmartScreen
+
+`relkit.exe` не подписан. SmartScreen может предупредить («Система Windows защитила
+ваш компьютер»), когда вы запускаете копию, скачанную браузером, а Microsoft Defender
+может задержать или заблокировать первый запуск незнакомого ему исполняемого файла —
+установленного или закреплённой сборки в кэше. Прежде чем разрешить запуск, проверьте
+архив, как описано в разделе [проверенная установка](#проверенная-установка);
+`Unblock-File` снимает отметку о загрузке с проверенного файла.
+
+### Другие симптомы
+
 | Симптом | Что проверить дальше |
 | --- | --- |
-| `No module`, неподдерживаемый Python или отсутствующий `python` | Проверьте `python --version`; используйте нужный интерпретатор, а не устаревшее окружение какого-нибудь приложения |
 | Ошибка загрузки сканера или кэша | Проверьте доступ к сети и игнорирование `.cache/`; `--no-download` работает только с полными проверенными кэшами |
 | Нет `relkit.toml` или политики секретов | Запускайте из нужного корня проекта; проверьте оба файла из стартового примера |
 | История отказывает из-за локальных изменений | Пока правите, используйте `audit` или `audit --staged`; коммитьте проверенные изменения перед `--history` |
 | Push отклоняется из-за локальных правок или другой ветки (старая защита владельца) | Выполните `relkit protect check`; `relkit protect install` принимает защиту, проверяющую только отправляемые коммиты |
 | Коммит отклоняется из-за личного значения | Уберите его из добавленных строк, пути или сообщения, которые названы в выводе; [защита коммита](docs/ru/audit.md#защита-репозитория) проверяет только то, что вносит коммит |
-| Машинная установка и проектное закрепление расходятся | Для CI и хуков предпочитайте проектную форму; сравните `relkit --version` с закреплённой копией |
-| Дрейф существующей проекции или защиты | Используйте [руководство по обновлению](docs/ru/updates.md), а не перезапись или `--no-verify` |
+| Закрепление, обёртка или защита разошлись с ожидаемыми | Используйте [руководство по обновлению](docs/ru/updates.md), а не перезапись или `--no-verify` |
+
+## Удаление relkit
+
+1. Удалите исполняемый файл: `~/.cargo/bin/relkit`, а в Windows —
+   `%USERPROFILE%\.cargo\bin\relkit.exe` (`<dir>/bin`, если вы ставили с
+   `RELKIT_INSTALL_DIR`).
+2. Удалите квитанцию: `~/.config/relkit/relkit-receipt.json` (внутри `$XDG_CONFIG_HOME`,
+   если переменная задана), а в Windows, включая Git Bash, —
+   `%LOCALAPPDATA%\relkit\relkit-receipt.json`.
+3. Уберите каталог из PATH, если его не используют и инструменты Rust. Установщик sh
+   добавил строку, которая выполняет `~/.cargo/env`, в `.profile` и в найденные файлы
+   запуска bash и zsh, а также записал `~/.config/fish/conf.d/relkit.env.fish`;
+   установщик Rust, rustup, пишет ту же строку с `~/.cargo/env`. Установщик PowerShell
+   добавил каталог в `Path` вашей учётной записи, который меняет пункт «Изменение
+   переменных среды текущего пользователя» в Windows.
+4. При желании удалите кэш закреплённых сборок: `~/.cache/relkit/bin` в Linux (внутри
+   `$XDG_CACHE_HOME`, если переменная задана), `~/Library/Caches/relkit/bin` в macOS или
+   `%LOCALAPPDATA%\relkit\bin` в Windows. В Windows кэш и квитанция лежат в одном
+   каталоге `%LOCALAPPDATA%\relkit`; удаление одного оставляет другое.
 
 ## Участие и сообщения о проблемах
 
