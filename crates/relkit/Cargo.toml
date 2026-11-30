@@ -7,6 +7,7 @@ description = "The relkit publication gate"
 # one of them. `[release] version_pattern` in relkit.toml matches only X.Y.Z, so a
 # release cannot be planned from the pre-release.
 version = "1.0.0-pilot"
+authors = ["Nikolai Muratov <el.muratovnik@gmail.com>"]
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
