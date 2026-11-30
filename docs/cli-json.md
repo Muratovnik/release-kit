@@ -72,8 +72,8 @@ Long stages write timestamped lines to stderr, never to the object:
 
 The time is local with its UTC offset, to the second; the outcome is `done` or
 `failed`; a heartbeat appears at least every 30 seconds while a stage runs. `audit`
-reports `policy-rules`, `history`, `overlay`, `provision`, `snapshot`, `betterleaks`
-and `lychee` as they run; the policy stages run beside the engine stages, so their
+reports `policy-rules`, `history`, `provision`, `snapshot`, `betterleaks` and `lychee`
+as they run; the policy stages run beside the engine stages, so their
 lines interleave and their times overlap. Once a stage has run, the audit ends its own
 output, before the summary line, with one line naming its elapsed time, each stage that
 ran in turn and, after `at the same time:`, the stages that overlapped them (on stdout,
@@ -110,7 +110,7 @@ Error codes include `invalid_arguments`, `configuration_error`, `io_error`,
 `check_error`, `check_failed`, `engine_error`, `protection_error`, `invalid_notes`,
 `missing_notes`, `write_refused`, `confirmation_required`, `update_error`, `release_error`,
 `release_pending`, `engine_cleanup_unconfirmed`, `generation_cleanup_unconfirmed`,
-`release_cleanup_unconfirmed`, `interrupted`,
+`release_cleanup_unconfirmed`, `interrupted`, `not_implemented`,
 `internal_error` and fallback `command_failed`.
 `lock_retained`, `guards_not_checked`, `already_published` and `guarded_input_changed`
 are warnings.
@@ -128,17 +128,16 @@ still needs reconciliation.
 
 `--version` returns `data.engines`, mapping engine names to version strings.
 
-`exposure` returns `data.exposure`: `new` and `baselined` findings with `path`,
-`kind`, `detail`, plus `stale`, `unreadable` and `excluded` string arrays.
-
-`audit` adds `scope` (`worktree`, `staged`, `history`, `push`, `commit`) and `engines`, mapping
+`audit` returns `data.exposure`: `new` and `baselined` findings with `path`,
+`kind`, `detail`, plus `stale`, `unreadable` and `excluded` string arrays. It adds
+`scope` (`worktree`, `staged`, `history`, `push`, `commit`) and `engines`, mapping
 engine names to native exit codes or `null` when not completed. Release-kit sets
 Betterleaks' findings exit code to `10`; Lychee uses `2` for link findings.
 Those codes produce audit exit `1`. Other nonzero engine codes mean an
 operational failure and produce audit exit `2`, even if another check found
 publication findings. History adds
 `untracked_present`: untracked entries do not by themselves violate the clean
-tracked-tree precondition; configured worktree candidate checks still apply.
+tracked-tree precondition; the worktree checks still judge them.
 History also adds `already_published`: `null` when no history counted as published
 (no owner policy, or a remote that is local, unconfigured or without remote-tracking
 refs), otherwise `remote`, `commits` (how many it holds) and `findings`, objects with
@@ -151,7 +150,7 @@ Worktree, staged and history scope add `timing` once a stage has run:
 stage times do not add up to `elapsed_seconds`). `--sandbox` adds `sandbox: true`
 and a `guards_not_checked` warning; push and commit scope refuse it.
 Native engine diagnostics are not invented structured findings. The top-level
-exit also includes history, guard and overlay failures. Push scope adds `remote`,
+exit also includes history and guard failures. Push scope adds `remote`,
 `pushed_commits` (commits the push publishes) and `already_published`, as history does,
 for the push's destination, and runs no link engine. Commit scope
 (`commit`) runs no engine and adds `changed_paths` (staged paths judged),
@@ -188,16 +187,10 @@ owned descendants could not be confirmed stopped. It does not export a draft;
 inspect the command and its retained state before retrying.
 See [notes validation and safe export](notes.md).
 
-`overlay` returns `verified_mounts` (number checked) and `skipped` (out-of-scope
-mounts). Inspect `errors` before concluding that checked mounts are valid.
-
 `protect` returns `guard` (`valid`, `invalid`, `installed`) and the installation
-`path`. A valid old template adds `guard_template_outdated`; its pins remain
-active. `install --dry-run` returns `data.plan` with exact before/after hook
+`path`. `install --dry-run` returns `data.plan` with exact before/after hook
 hashes, guarded inputs, dispatcher identity and `plan_sha256`, without writing a
-hook. Pass `install --plan-hash HASH` to reject drift. `install` and its dry run
-refuse (`protection_error`) when the pinned projection is older than 0.33.0, whose
-`audit --push` the guard calls; the message names the fix, `relkit update`.
+hook. Pass `install --plan-hash HASH` to reject drift.
 `protect` also returns `commit_guard`: `valid` or `invalid` from `check`, `installed`
 or `skipped` from `install`; an invalid or skipped commit guard adds a `commit_guard`
 warning naming the reason and does not change the exit code. The plan's `commit_guard`
