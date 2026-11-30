@@ -10,9 +10,9 @@ not change ownership; never stage it as an unintended gitlink in another reposit
 
 One publication gate other repositories adopt, plus focused diagnostics, curated
 release notes and an optional release coordinator.
-The gate composes maintained engines for secrets and links with the policy and
-overlay facts only an adopting repository can declare. Start reader onboarding with
-the standalone CLI; hooks, owner policy and release delivery are optional paths.
+The gate composes maintained engines for secrets and links with the policy facts
+only an adopting repository can declare. Start reader onboarding with the standalone
+CLI; hooks, owner policy and release delivery are optional paths.
 
 ## The rule that outranks the others
 

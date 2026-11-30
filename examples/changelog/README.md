@@ -57,18 +57,10 @@ section, with the migration explanation from `BREAKING CHANGE:` or `BREAKING-CHA
 when supplied. A different
 type such as `feature` does not become a `feat` entry by sharing its prefix.
 
-For headings in Russian or another language, change the group names in `cliff.toml`
-and declare their meanings in `relkit.toml`, for example:
-
-```toml
-[changelog.section_aliases]
-"Новое" = "features"
-"Исправлено" = "fixes"
-"Несовместимые изменения" = "breaking"
-```
-
-Existing English entries continue to work. See [heading aliases](../../docs/notes.md#headings-in-other-languages)
-for all section meanings and validation rules.
+Keep the English group names: the profile accepts only its own section names, and
+`[changelog.section_aliases]`, which mapped headings in other languages to them, is
+withdrawn. See the [conventional-changelog layout](../../docs/notes.md#conventional-changelog-layout)
+for the accepted sections.
 
 `relkit notes --draft` refuses a draft that loses any of them, which is the reason to
 generate through it rather than around it.

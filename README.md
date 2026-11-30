@@ -276,7 +276,7 @@ gate.
 
 | Task | Guide |
 | --- | --- |
-| Configure private paths, baselines, owner rules or overlays | [Audit policy and scopes](docs/audit.md) |
+| Configure private paths, baselines or owner rules | [Audit policy and scopes](docs/audit.md) |
 | Update a repository's pinned relkit, refresh its guard or undo an update | [Updates and recovery](docs/updates.md) |
 | Validate and export curated release notes | [Release notes](docs/notes.md) |
 | Build locally and deliver to a directory or GitHub | [Local releases](docs/local-releases.md) |

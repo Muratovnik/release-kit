@@ -248,7 +248,7 @@ relkit 按自身被构建的平台选择扫描器构建，因此在 Windows arm6
 
 | 任务 | 指南 |
 | --- | --- |
-| 配置私有路径、基线、所有者规则或 overlay | [审计策略与范围](docs/zh-CN/audit.md) |
+| 配置私有路径、基线或所有者规则 | [审计策略与范围](docs/zh-CN/audit.md) |
 | 更新仓库固定的 relkit、刷新其防护或撤销一次更新 | [更新与恢复](docs/zh-CN/updates.md) |
 | 校验并导出经过整理的发布说明 | [Release notes](docs/notes.md)（英文） |
 | 本地构建并投递到目录或 GitHub | [Local releases](docs/local-releases.md)（英文） |
