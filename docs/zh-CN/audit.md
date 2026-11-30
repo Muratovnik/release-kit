@@ -319,8 +319,10 @@ relkit protect check
 `audit --push --owner`，并强制使用私有所有者策略。基础 CLI 安装并不需要它。它的钩子不启动
 Python：它们运行 `<git-common-dir>/hooks/relkit-guard/` 中一份已复核的 sh 包装脚本拷贝，该拷贝
 再运行旁边那份固定文件拷贝所指定的构建。同一目录中的记录 `guard.toml` 固定受防护的输入：
-`relkit.toml`、所配置的密钥策略、基于 workflow 的发布配置所用的发布 workflow、固定文件以及两个
-包装脚本。对每个输入，它接受所有者复核时每个存活工作树所带的摘要，因此使用不同策略的工作树
+`relkit.toml`、所配置的密钥策略、`[release] workflow` 所指定的发布 workflow、固定文件以及两个
+包装脚本（在仍采用 zipapp 布局的分支上，以 zipapp 代替这三个文件）。它不固定这些输入所调用的
+代码：脚本、测试或 workflow 使用的本地 action 都可能改变而不构成漂移，因此请像审查其他代码
+一样审查它们。对每个输入，它接受所有者复核时每个存活工作树所带的摘要，因此使用不同策略的工作树
 可以在同一份防护下通过。`protect install` 还会写入工作树自己的包装脚本及其 `.gitattributes`
 行，然后把固定的构建放入缓存，使首次 push 无需下载；再次安装不会写入任何内容。
 

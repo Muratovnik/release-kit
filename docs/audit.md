@@ -389,9 +389,12 @@ policy. It is not required for the basic CLI installation. Its hooks start no Py
 they run a reviewed copy of the sh wrapper in `<git-common-dir>/hooks/relkit-guard/`,
 which runs the build named by the copy of the pin beside it. The record there,
 `guard.toml`, pins the guarded inputs: `relkit.toml`, the configured secret policy, the
-publishing workflow for a workflow-backed release configuration, the pin and both
-wrappers. For each input it accepts the digest every live worktree carried when the
-owner reviewed it, so worktrees on different policies pass under one guard.
+release workflow `[release] workflow` names, the pin and both wrappers (on a branch still
+on the zipapp layout, the zipapp in place of these three). It does not pin the code they
+call: a script, a test or a local action the workflow uses can change without drift, so
+review it like any other code. For each input it accepts the digest every live worktree
+carried when the owner reviewed it, so worktrees on different policies pass under one
+guard.
 `protect install` also writes the tree's wrappers with their `.gitattributes` lines,
 then puts the pinned build in the cache so the first push downloads nothing; a second
 installation writes nothing.
