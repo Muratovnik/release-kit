@@ -23,27 +23,55 @@ first_version = "0.6.0"
 [changelog.generator]
 engine = "git-cliff"
 
-# Build and qualify locally; GitHub is an explicit delivery adapter. This names
-# the tool's own publisher, never a project it guards. No hosted runner is needed.
+# GitHub Actions builds the candidate on each target's own runner and drafts the
+# release in the tag's run; `relkit release` checks both. This names the tool's own
+# publisher, never a project it guards. Each job name is the label release.yml gives
+# that job or matrix leg; change both together.
 [release]
 repository = "Muratovnik/release-kit"
-publisher = "github"
-build = [["{python}", "tools/build_release.py", "{assets}"]]
 branch = "main"
+publisher = "github-actions"
+workflow = ".github/workflows/release.yml"
+required_jobs = ["publish"]
+candidate_jobs = [
+    "build (ubuntu-22.04, x86_64-unknown-linux-gnu)",
+    "build (ubuntu-22.04-arm, aarch64-unknown-linux-gnu)",
+    "build (macos-15-intel, x86_64-apple-darwin)",
+    "build (macos-15, aarch64-apple-darwin)",
+    "build (windows-2022, x86_64-pc-windows-msvc)",
+    "global",
+    "test (ubuntu-22.04)",
+    "test (windows-2022)",
+    "test (macos-15)",
+    "smoke (ubuntu-22.04, x86_64-unknown-linux-gnu)",
+    "smoke (ubuntu-22.04-arm, aarch64-unknown-linux-gnu)",
+    "smoke (macos-15, aarch64-apple-darwin)",
+    "smoke (macos-15-intel, x86_64-apple-darwin)",
+    "smoke (windows-2022, x86_64-pc-windows-msvc)",
+    "smoke (windows-11-arm, x86_64-pc-windows-msvc)",
+    "candidate",
+]
 version_file = "crates/relkit/Cargo.toml"
 version_pattern = '^version = "([0-9]+\.[0-9]+\.[0-9]+)"$'
+# dist's release set. sha256.sum lists only the archives, so it is no checksum_file:
+# GitHub's digests cover every file, and the smoke and `update` read sha256.sum.
 assets = [
-    "relkit.pyz",
-    "relkit.pyz.sha256",
-    "release_kit-{version}-py3-none-any.whl",
-    "release_kit-{version}-py3-none-any.whl.sha256",
-    "release.json",
+    "relkit-x86_64-unknown-linux-gnu.tar.gz",
+    "relkit-aarch64-unknown-linux-gnu.tar.gz",
+    "relkit-x86_64-apple-darwin.tar.gz",
+    "relkit-aarch64-apple-darwin.tar.gz",
+    "relkit-x86_64-pc-windows-msvc.zip",
+    "sha256.sum",
+    "relkit-installer.sh",
+    "relkit-installer.ps1",
 ]
-# Source checks do not qualify a throwaway build as the release candidate.
-checks = [["{python}", "tools/check_distribution.py", "--source-only"]]
-# Runs from the committed Git-free snapshot against these exact candidate files.
-smoke = [["{python}", "tools/check_distribution.py", "--assets", "{assets}", "--version", "{version}", "--work-dir", "{temp}"]]
+checks = [["{python}", "tools/check.py", "--rust"]]
+# Runs from the committed Git-free snapshot against the candidate's exact files. The
+# snapshot has no target/, so this builds the smoke first.
+smoke = [["cargo", "run", "--locked", "--release", "-p", "conformance", "--bin", "relkit-candidate-smoke", "--", "{assets}", "{version}"]]
 smoke_platforms = ["linux", "darwin", "win32"]
-# The source command is the complete base suite, which dominates the gate's runtime.
+# The Rust gates and the smoke's build dominate the gate's runtime.
 command_timeout = 7200
-require_provenance = false
+require_provenance = true
+require_guard = true
+owner_audit = true

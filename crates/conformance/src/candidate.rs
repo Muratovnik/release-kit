@@ -1127,6 +1127,19 @@ mod tests {
                 "sha256.sum",
             ]
         );
+        // `release bundle` and `prepare` hold the candidate to `[release] assets`, so
+        // a set that differs fails only after a full CI run.
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../relkit.toml");
+        let text = std::fs::read_to_string(&path).expect("this repository's relkit.toml");
+        let policy: toml::Table = toml::from_str(&text).expect("a TOML policy");
+        let mut declared: Vec<String> = policy["release"]["assets"]
+            .as_array()
+            .expect("release.assets")
+            .iter()
+            .map(|asset| asset.as_str().expect("an asset name").to_owned())
+            .collect();
+        declared.sort();
+        assert_eq!(declared, names);
     }
 
     #[test]

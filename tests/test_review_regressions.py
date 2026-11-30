@@ -7,7 +7,6 @@ import os
 import subprocess
 import sys
 import tempfile
-import tomllib
 import unittest
 import zipfile
 from pathlib import Path
@@ -233,25 +232,6 @@ class ReleaseSetTests(unittest.TestCase):
 
 
 class CandidateWiringTests(unittest.TestCase):
-    def test_coordinator_checks_source_then_smokes_the_actual_assets(self):
-        settings = tomllib.loads((ROOT / "relkit.toml").read_text(encoding="utf-8"))["release"]
-        self.assertIn(
-            ["{python}", "tools/check_distribution.py", "--source-only"], settings["checks"]
-        )
-        self.assertIn(
-            [
-                "{python}",
-                "tools/check_distribution.py",
-                "--assets",
-                "{assets}",
-                "--version",
-                "{version}",
-                "--work-dir",
-                "{temp}",
-            ],
-            settings["smoke"],
-        )
-
     def test_source_only_does_not_build_a_substitute_candidate(self):
         commands = check_distribution.source_checks(ROOT)
         self.assertEqual(["base"], [name for name, _ in commands])

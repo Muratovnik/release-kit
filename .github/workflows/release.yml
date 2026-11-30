@@ -1,6 +1,13 @@
 name: release
 
-# Explicit supplementary checks only; this workflow never publishes a release.
+# Two runs of one workflow. A tagless dispatch with the version builds the release
+# files on every target's own runner, runs the gates and the candidate smoke, and
+# uploads the candidate `relkit release prepare --ci-run` downloads. The push of the
+# tag `relkit release run` creates promotes exactly that candidate into a draft; the
+# coordinator checks the draft and lifts it. Nothing here builds on the tag.
+#
+# relkit runs from source of the same commit: the committed pin names a build no
+# runner can download, so the wrapper is not used here and nothing delegates.
 on:
   workflow_dispatch:
     inputs:
@@ -8,77 +15,290 @@ on:
         description: Stable version to prepare (vX.Y.Z)
         required: true
         type: string
+  push:
+    tags:
+      - "v*"
 
 permissions: {}
 
+env:
+  RELKIT_DELEGATE: "0"
+  VERSION: ${{ inputs.version || github.ref_name }}
+
+# Job names are what `[release] candidate_jobs` and `required_jobs` in relkit.toml
+# name: a job id, and for a matrix GitHub's label `id (value, ...)` of its include
+# entry's values in order. Add, drop or reorder a leg there in the same change.
 jobs:
-  check:
-    runs-on: ${{ matrix.os }}
-    permissions:
-      contents: read
+  build:
+    if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: "3.11"
-      - run: python -m pip install --disable-pip-version-check --requirement requirements-dev.txt
-      # The conformance suite's engine cases need the official archives on every OS.
-      - run: python tools/provision_engines.py
-      # Check packages once, on the candidate below, not a throwaway build per OS.
-      - run: python tools/check_distribution.py --source-only
-
-  candidate:
-    needs: check
-    runs-on: ubuntu-latest
+        include:
+          - image: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - image: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+          - image: macos-15-intel
+            target: x86_64-apple-darwin
+          - image: macos-15
+            target: aarch64-apple-darwin
+          - image: windows-2022
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.image }}
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - name: Install the toolchain of rust-toolchain.toml
+        shell: bash
+        run: rustup toolchain install --profile minimal --no-self-update
+      - uses: ./.github/actions/dist
         with:
-          python-version: "3.11"
-      - name: Build the synchronized release set
-        run: python tools/build_release.py dist
+          host: ${{ matrix.target }}
+      # dist builds without --locked: a stale Cargo.lock fails here instead of being
+      # rewritten silently.
+      - name: Fetch the locked dependencies
+        shell: bash
+        run: cargo fetch --locked
+      - name: Build this target's archive
+        shell: bash
         env:
-          PYTHONPATH: src
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          dist build --artifacts=local --target "$TARGET" --output-format=json > dist-manifest.json
+          cp dist-manifest.json "target/distrib/$TARGET-dist-manifest.json"
+      - name: Build the candidate smoke for this target
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo build --locked --release -p conformance --bin relkit-candidate-smoke --target "$TARGET"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: release-candidate
-          path: dist
+          name: build-${{ matrix.target }}
+          path: |
+            target/distrib/relkit-${{ matrix.target }}.*
+            target/distrib/${{ matrix.target }}-dist-manifest.json
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: smoke-tool-${{ matrix.target }}
+          path: |
+            target/${{ matrix.target }}/release/relkit-candidate-smoke
+            target/${{ matrix.target }}/release/relkit-candidate-smoke.exe
           if-no-files-found: error
           retention-days: 14
 
-  candidate-smoke:
-    needs: candidate
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+  # dist's global step over every target's manifest: sha256.sum and both installers.
+  # Its artifact is the complete release set, the eight files `[release] assets` names.
+  global:
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-22.04
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - name: Install the toolchain of rust-toolchain.toml
+        shell: bash
+        run: rustup toolchain install --profile minimal --no-self-update
+      - uses: ./.github/actions/dist
         with:
-          python-version: "3.11"
+          host: x86_64-unknown-linux-gnu
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
+          pattern: build-*
+          path: target/distrib
+          merge-multiple: true
+      - name: Build the checksums and the installers
+        shell: bash
+        run: |
+          set -euo pipefail
+          dist build --artifacts=global --output-format=json > dist-manifest.json
+          mkdir -p .cache/release-set
+          cp target/distrib/relkit-*.tar.gz target/distrib/relkit-*.zip \
+            target/distrib/sha256.sum \
+            target/distrib/relkit-installer.sh target/distrib/relkit-installer.ps1 \
+            .cache/release-set/
+          ls -l .cache/release-set
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: build-global
+          path: .cache/release-set
+          if-no-files-found: error
+          retention-days: 14
+
+  # The Rust gates on the commit being released, as `python tools/check.py --rust`
+  # runs them locally.
+  test:
+    if: github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: ubuntu-22.04
+          - image: windows-2022
+          - image: macos-15
+    runs-on: ${{ matrix.image }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/gates
+      - run: python tools/check.py --rust
+
+  # The release set as a user of each platform receives it, without cargo or Python.
+  # Windows on Arm runs the x64 build under emulation; there is no arm64 Windows build.
+  smoke:
+    if: github.event_name == 'workflow_dispatch'
+    needs: global
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - image: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+          - image: macos-15
+            target: aarch64-apple-darwin
+          - image: macos-15-intel
+            target: x86_64-apple-darwin
+          - image: windows-2022
+            target: x86_64-pc-windows-msvc
+          - image: windows-11-arm
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.image }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: build-global
+          path: release-set
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: smoke-tool-${{ matrix.target }}
+          path: smoke-tool
+      - name: Smoke the release set
+        shell: bash
+        run: |
+          set -euo pipefail
+          # An artifact does not keep the executable bit.
+          chmod +x smoke-tool/relkit-candidate-smoke*
+          smoke-tool/relkit-candidate-smoke release-set "${VERSION#v}"
+
+  candidate:
+    if: github.event_name == 'workflow_dispatch'
+    needs: [build, global, test, smoke]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: build-global
+          path: .cache/candidate
+      - name: Hold every archive to its line of sha256.sum
+        shell: bash
+        working-directory: .cache/candidate
+        run: |
+          set -euo pipefail
+          listed=$(sed -n 's/^[0-9a-f]\{64\} \*\(relkit-.*\)$/\1/p' sha256.sum | sort)
+          archives=$(ls relkit-*.tar.gz relkit-*.zip | sort)
+          if [ "$listed" != "$archives" ]; then
+            printf 'sha256.sum lists\n%s\nbut the archives are\n%s\n' "$listed" "$archives" >&2
+            exit 1
+          fi
+          grep '^[0-9a-f]\{64\} \*relkit-' sha256.sum | sha256sum --check --strict -
+      - name: Install the toolchain of rust-toolchain.toml
+        shell: bash
+        run: rustup toolchain install --profile minimal --no-self-update
+      - name: Describe the candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --locked --release -p relkit
+          target/release/relkit release bundle "$VERSION" --assets .cache/candidate
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
           name: release-candidate
-          path: dist
-      - run: python -m pip install --disable-pip-version-check uv
-      - name: Check these downloaded bytes without rebuilding
-        run: python tools/check_distribution.py --assets dist --version "${VERSION#v}"
+          path: .cache/candidate
+          if-no-files-found: error
+          retention-days: 14
+
+  # The tag's run: the candidate the tag's annotation names, attested and verified,
+  # becomes a draft holding exactly its files and the committed notes. The coordinator
+  # that pushed the tag checks the draft against the candidate and publishes it.
+  publish:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    steps:
+      # The whole history: promotion reads the annotated tag, which a shallow fetch
+      # does not keep.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install the toolchain of rust-toolchain.toml
+        shell: bash
+        run: rustup toolchain install --profile minimal --no-self-update
+      - name: Build relkit from this commit
+        shell: bash
+        run: cargo build --locked --release -p relkit
+      - name: Promote the candidate the tag names
         shell: bash
         env:
-          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          target/release/relkit release promote "$VERSION" --assets .cache/promoted
+          target/release/relkit notes "$VERSION" --output .cache/notes.md
+      - name: Attest the provenance of every release file
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: .cache/promoted/*
+      - name: Verify every attestation before the draft exists
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for file in .cache/promoted/*; do
+            gh attestation verify "$file" --hostname github.com \
+              --repo "$GITHUB_REPOSITORY" \
+              --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --signer-digest "$GITHUB_SHA" >/dev/null
+            echo "attested: ${file##*/}"
+          done
+      - name: Create the draft with the candidate's files
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "$VERSION" --notes-file .cache/notes.md .cache/promoted/*
+      - name: Hold the draft to the candidate and the committed notes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: target/release/relkit release draft "$VERSION" --assets .cache/promoted

@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from releasekit import __version__, config, protection, storage
+from releasekit import config, protection, storage
 from releasekit.release import changelog, coordinator, settings
 from releasekit.release.backend import CommandError, GitHub, ReleaseError, Runner, remote_identity
 
@@ -1251,47 +1251,12 @@ class SelfHostingTests(unittest.TestCase):
         self.assertIsNotNone(policy.release, "this repository declares its own [release]")
         self.policy = policy
         self.release = policy.release
-        self.workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
 
-    def test_own_release_needs_no_hosted_runner_or_paid_provenance(self) -> None:
-        self.assertEqual("github", self.release.publisher)
-        self.assertFalse(self.release.workflow)
-        self.assertFalse(self.release.required_jobs)
-        self.assertFalse(self.release.require_provenance)
-        self.assertEqual([["{python}", "tools/build_release.py", "{assets}"]], self.release.build)
-
-    def test_hosted_checks_are_manual_and_cannot_publish_on_a_tag(self) -> None:
-        for name in ("check.yml", "release.yml"):
-            workflow = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
-            self.assertIn("workflow_dispatch:", workflow)
-            self.assertNotRegex(workflow, r"(?m)^  push:")
-            self.assertNotIn("gh release", workflow)
-
-    def test_the_declared_asset_set_is_exactly_what_the_builder_produces(self) -> None:
-        # The one disagreement the contract cannot answer statically. The published set
-        # is compared to the signed attestation only after the immutable release
-        # exists, so a forgotten asset is found by spending the version number.
-        with tempfile.TemporaryDirectory() as temporary:
-            output = Path(temporary).resolve() / "dist"
-            completed = subprocess.run(
-                # Deliberately from the worktree: this compares the declared set with
-                # what the builder produces, on whatever tree is being developed.
-                [sys.executable, "tools/build_release.py", "--allow-divergent", str(output)],
-                cwd=ROOT,
-                env={key: value for key, value in os.environ.items() if key != "PYTHONPATH"},
-                capture_output=True,
-                encoding="utf-8",
-                errors="replace",
-                check=False,
-            )
-            self.assertEqual(0, completed.returncode, completed.stderr)
-            produced = sorted(path.name for path in output.iterdir())
-
-        # Asset names may be templates; the wheel carries the version in its name.
-        declared = [
-            name.format(version=__version__, tag=f"v{__version__}") for name in self.release.assets
-        ]
-        self.assertEqual(sorted(declared), produced)
+    def test_the_optional_hosted_check_is_manual_and_cannot_publish(self) -> None:
+        workflow = (ROOT / ".github/workflows/check.yml").read_text(encoding="utf-8")
+        self.assertIn("workflow_dispatch:", workflow)
+        self.assertNotRegex(workflow, r"(?m)^  push:")
+        self.assertNotIn("gh release", workflow)
 
     def test_the_version_file_and_changelog_describe_exactly_this_version(self) -> None:
         # The version this repository releases is the one its Rust package declares.
@@ -1314,9 +1279,16 @@ class SelfHostingTests(unittest.TestCase):
         )
 
     def test_declared_project_commands_exist_in_this_checkout(self) -> None:
+        # Each command names the script or the Cargo binary it runs.
         for command in self.release.checks + self.release.smoke:
             script = next((arg for arg in command if arg.endswith(".py")), None)
-            self.assertIsNotNone(script, command)
+            if script is None:
+                self.assertEqual("cargo", command[0], command)
+                binary = command[command.index("--bin") + 1]
+                package = command[command.index("-p") + 1]
+                source = ROOT / "crates" / package / "src/bin" / f"{binary}.rs"
+                self.assertTrue(source.is_file(), source)
+                continue
             self.assertTrue((ROOT / script).is_file(), script)
 
 

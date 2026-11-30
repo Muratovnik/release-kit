@@ -209,14 +209,6 @@ class CheckLifecycleTests(unittest.TestCase):
             check_distribution.clean_success(workspace, storage.identity(workspace))
         self.assertTrue((target / "keep").is_file())
 
-    def test_release_workflow_runs_source_only_before_one_candidate_package_matrix(self):
-        text = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
-        self.assertIn("python tools/check_distribution.py --source-only", text)
-        self.assertNotIn("run: python tools/check_distribution.py\n", text)
-        self.assertEqual(1, text.count("python tools/check_distribution.py --assets"))
-        self.assertIn("needs: candidate", text)
-        self.assertIn("needs: check", text)
-
 
 if __name__ == "__main__":
     unittest.main()
