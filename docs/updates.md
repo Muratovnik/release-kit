@@ -152,7 +152,8 @@ An external zipapp can also run `update --root . --refresh-guard` when an older
 project CLI lacks repair support. Future updates use the project's own command;
 building release-kit does not migrate projects.
 
-The native relkit moves a tree on this layout to the native build instead, once:
+The native relkit, which no release ships yet, moves a tree on this layout to the native
+build instead, once:
 `relkit update` in it writes and stages `.github/relkit.pin` and its wrappers, removes
 `.github/relkit.pyz` with `git rm` and writes the native guard. It refuses while the
 zipapp guard does not accept the tree; review the change and re-pin it with

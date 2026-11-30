@@ -121,7 +121,7 @@ python /path/to/trusted/relkit.pyz update --root . --artifact /path/to/trusted/r
 当项目中更旧的 CLI 缺少修复能力时，外部 zipapp 同样可以运行 `update --root . --refresh-guard`。
 此后的更新使用项目自己的命令；构建 release-kit 并不会迁移任何项目。
 
-原生 relkit 则会把采用这种布局的树一次性迁移到原生构建：在其中运行 `relkit update` 会写入并暂存
+原生 relkit（目前尚无任何版本发布它）则会把采用这种布局的树一次性迁移到原生构建：在其中运行 `relkit update` 会写入并暂存
 `.github/relkit.pin` 及其包装脚本，用 `git rm` 删除 `.github/relkit.pyz`，并写入原生防护。只要
 zipapp 防护不接受这棵树，它就会拒绝执行；请先审查改动，再用
 `python .github/relkit.pyz update --refresh-guard` 重新固定。当某个不由 release-kit 管理的钩子会调用
