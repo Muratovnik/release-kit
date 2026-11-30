@@ -247,8 +247,8 @@ struct Release {
     version: String,
     #[arg(long)]
     bump: Option<BumpArgument>,
-    /// Next only: preview label such as rc; advances rc.N
-    #[arg(long, default_value = "")]
+    /// Withdrawn: every action refuses it, release next included
+    #[arg(long, default_value = "", hide = true)]
     prerelease: String,
     /// Owning repository
     #[arg(long, default_value = ".")]

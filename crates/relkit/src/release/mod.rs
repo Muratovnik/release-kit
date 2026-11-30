@@ -283,7 +283,7 @@ pub struct Request<'a> {
     pub action: Action,
     pub version: &'a str,
     pub bump: Option<Bump>,
-    /// `--prerelease`, which only `release next` takes.
+    /// `--prerelease`, withdrawn: every action refuses it, with the reference's messages.
     pub prerelease: &'a str,
     pub publish: bool,
     pub plan_hash: &'a str,
