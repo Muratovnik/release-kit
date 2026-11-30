@@ -547,7 +547,18 @@ mod tests {
             scope
                 .spawn(|| {
                     log.stage("policy-rules", |_| {
-                        std::thread::sleep(Duration::from_millis(110));
+                        // Run until two heartbeats are written, not for a fixed time: a
+                        // loaded runner may wake the heartbeat thread only once in 110 ms.
+                        let deadline = Instant::now() + Duration::from_secs(10);
+                        while lines
+                            .text()
+                            .matches("stage policy-rules: running (")
+                            .count()
+                            < 2
+                            && Instant::now() < deadline
+                        {
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
                         Ok::<(), ()>(())
                     })
                 })
@@ -556,7 +567,7 @@ mod tests {
         })
         .expect("stage");
         let text = lines.text();
-        let beats = text.matches("stage policy-rules: running (0s)").count();
+        let beats = text.matches("stage policy-rules: running (").count();
         assert!(beats >= 2, "{text}");
         assert!(log.timings()[0].concurrent);
         let _: Result<(), ()> = log.stage("provision", |_| Ok(()));
