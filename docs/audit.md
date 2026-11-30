@@ -350,7 +350,7 @@ The same root may contain `.publication-owner.toml`:
 
 ```toml
 version = 1
-owner_workflows = ["OwnerWorkbench"]
+owner_workflows = ["OwnerTracker"]
 
 [[patterns]]
 name = "private-record-reference"

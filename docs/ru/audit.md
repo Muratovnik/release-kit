@@ -357,7 +357,7 @@ git config --local releasekit.privateRoot "<absolute-owner-policy-path>"
 
 ```toml
 version = 1
-owner_workflows = ["OwnerWorkbench"]
+owner_workflows = ["OwnerTracker"]
 
 [[patterns]]
 name = "private-record-reference"
