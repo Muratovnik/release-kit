@@ -112,7 +112,8 @@ regenerate it and commit the result with the change:
 python tools/third_party_licenses.py generate
 ```
 
-The script downloads the pinned cargo-about into `.cache/cargo-about/` the first time
-and refuses an archive without its recorded digest. A dependency under a license that
+The script downloads the pinned cargo-about the first time, into the cache the engines
+use (`RELKIT_CACHE_DIR`, else `.cache/release-kit/`), and refuses an archive without its
+recorded digest. A dependency under a license that
 `about.toml` does not accept fails the generation: read what that license requires
 before adding it.

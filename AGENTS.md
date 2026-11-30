@@ -104,7 +104,8 @@ gates: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
 the conformance cases against that build. Among them,
 `python tools/third_party_licenses.py check` fails when `THIRD-PARTY-LICENSES.md` is not
 what cargo-about generates now; the check first downloads the digest-pinned
-cargo-about into `.cache/cargo-about/` when it is missing. The toolchain is pinned in
+cargo-about into the engines' cache (`RELKIT_CACHE_DIR`, else `.cache/release-kit/`)
+when it is missing. The toolchain is pinned in
 `rust-toolchain.toml`; a machine without `cargo`, or where cargo-about cannot be
 provisioned, fails the check. Each gate reports how long it took.
 

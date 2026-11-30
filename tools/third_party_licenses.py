@@ -10,11 +10,15 @@ the `relkit` package alone (`--manifest-path crates/relkit/Cargo.toml`, no
     python tools/third_party_licenses.py check       # the gate: exits 1 on a stale file
     python tools/third_party_licenses.py provision   # only fetch cargo-about
 
-Each action first provisions cargo-about when this checkout has no copy: it downloads
-the official release archive for this platform into the ignored `.cache/cargo-about/`,
-refused unless the archive has the digest recorded here, and never builds it with
-`cargo install`. A copy that cannot be provisioned fails the action. `check`
-regenerates into a scratch directory and fails when the result differs from the
+Each action first provisions cargo-about when the cache has no copy, so a fresh
+checkout or a Git-free snapshot of one needs no step of its own: it downloads the
+official release archive for this platform, refused unless the archive has the digest
+recorded here, and never builds it with `cargo install`. The cache is the one the pinned
+engines use: `RELKIT_CACHE_DIR` when set (an external path needs
+`RELKIT_APPROVED_EXTERNAL_CACHE` naming it), else the ignored `.cache/release-kit/`,
+under `cargo-about/<version>/`. A copy that cannot be provisioned (no network, a
+platform without an archive, another digest) fails the action, naming the cause.
+`check` regenerates into a scratch directory and fails when the result differs from the
 committed file by a single byte.
 """
 
@@ -22,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import os
 import subprocess
 import sys
 import tempfile
@@ -30,7 +35,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from releasekit import toolchain
+from releasekit import storage, toolchain
 
 NOTICES = "THIRD-PARTY-LICENSES.md"
 CONFIG = "about.toml"
@@ -87,8 +92,11 @@ class Unavailable(RuntimeError):
 
 
 def cache_directory(root: Path) -> Path:
-    """Where `provision` keeps the archive and the executable: ignored, inside the root."""
-    return root / ".cache" / CARGO_ABOUT.name / CARGO_ABOUT.version
+    """Where the archive and the executable are kept: the pinned engines' cache."""
+    cache = Path(os.environ.get("RELKIT_CACHE_DIR", root / ".cache" / "release-kit"))
+    if not cache.is_absolute():
+        cache = root / cache
+    return cache / CARGO_ABOUT.name / CARGO_ABOUT.version
 
 
 def asset(key: tuple[str, str]) -> toolchain.Asset:
@@ -111,7 +119,7 @@ def resolve(root: Path, *, download: bool, key: tuple[str, str] | None = None) -
     """
     try:
         return _resolve(root, download=download, key=key or toolchain._platform_key())
-    except toolchain.ToolchainError as error:
+    except (toolchain.ToolchainError, storage.StorageError) as error:
         raise Unavailable(str(error)) from error
 
 
@@ -128,6 +136,7 @@ def _resolve(root: Path, *, download: bool, key: tuple[str, str]) -> Path:
                     f"Run `{PROVISION}`, which downloads its official release archive and "
                     "verifies its recorded digest, and run again"
                 )
+            storage.cache_write_path(root, directory)
             directory.mkdir(parents=True, exist_ok=True)
             partial = archive.with_name(archive.name + ".partial")
             try:
@@ -146,6 +155,7 @@ def _resolve(root: Path, *, download: bool, key: tuple[str, str]) -> Path:
             raise Unavailable(
                 f"cached {archive} has SHA-256 {observed}, not the recorded {pinned.sha256}"
             )
+        storage.cache_write_path(root, executable)
         toolchain._extract_executable(archive, CARGO_ABOUT.executable, executable)
     if toolchain._sha256(executable) != pinned.executable_sha256:
         raise Unavailable(

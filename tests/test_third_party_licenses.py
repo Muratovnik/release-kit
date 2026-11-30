@@ -6,6 +6,7 @@ the gate itself (`tools/check.py`), never here, and nothing here downloads.
 
 import contextlib
 import io
+import os
 import sys
 import tempfile
 import tomllib
@@ -40,6 +41,11 @@ class ThirdPartyLicensesTests(unittest.TestCase):
         self.tool.mkdir()
         (self.tool / "cargo-about.py").write_text(STAND_IN, encoding="utf-8")
         self.cargo_about = [sys.executable, str(self.tool / "cargo-about.py")]
+        environment = patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
+        for name in ("RELKIT_CACHE_DIR", "RELKIT_APPROVED_EXTERNAL_CACHE"):
+            os.environ.pop(name, None)
 
     def generates(self, data: bytes):
         (self.tool / "generated").write_bytes(data)
@@ -108,6 +114,26 @@ class ThirdPartyLicensesTests(unittest.TestCase):
             f"not the recorded {notices.CARGO_ABOUT.assets[key].sha256}", str(raised.exception)
         )
         self.assertEqual([], list(notices.cache_directory(self.root).iterdir()))
+
+    def test_cargo_about_is_kept_in_the_engines_cache(self):
+        version = notices.CARGO_ABOUT.version
+        self.assertEqual(
+            self.root / ".cache" / "release-kit" / "cargo-about" / version,
+            notices.cache_directory(self.root),
+        )
+        os.environ["RELKIT_CACHE_DIR"] = "elsewhere/cache"
+        self.assertEqual(
+            self.root / "elsewhere" / "cache" / "cargo-about" / version,
+            notices.cache_directory(self.root),
+        )
+        os.environ["RELKIT_CACHE_DIR"] = str(self.folder / "shared")
+        self.assertEqual(
+            self.folder / "shared" / "cargo-about" / version, notices.cache_directory(self.root)
+        )
+        # A cache outside the root is written only when it is approved by its exact path.
+        with self.assertRaises(notices.Unavailable) as raised:
+            notices.resolve(self.root, download=True, key=("linux", "x64"))
+        self.assertIn("external cache writes need explicit approval", str(raised.exception))
 
     def test_a_platform_without_a_release_archive_is_named(self):
         with self.assertRaises(notices.Unavailable) as raised:

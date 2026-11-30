@@ -28,9 +28,11 @@ Among the Rust gates, `tools/third_party_licenses.py check` regenerates
 THIRD-PARTY-LICENSES.md with cargo-about and fails when the committed file differs, so a
 dependency change cannot ship stale license notices. It is here, and not in a workflow
 step, because this runner is what the hosted gates and a release's `[release] checks`
-both run. Before any gate runs, the check provisions cargo-about into the ignored
-`.cache/cargo-about/` when it is missing, from its official archive with the digest that
-script records; a machine where that fails fails the check, never skipping the gate.
+both run, in a checkout or a Git-free snapshot of one. Before any gate runs, the check
+provisions cargo-about into the engines' cache (`RELKIT_CACHE_DIR`, else the ignored
+`.cache/release-kit/`) when it is missing, from its official archive with the digest
+that script records; a machine where that fails fails the check, naming the cause,
+never skipping the gate.
 
 `--rust` runs only the Rust gates, for a change that touches no Python: the unittest
 suite and Ruff are skipped, the conformance runs against both implementations are not.
