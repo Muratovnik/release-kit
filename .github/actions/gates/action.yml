@@ -1,0 +1,27 @@
+name: gates
+description: >-
+  Prepare a checkout for this repository's gates: Python with the development
+  requirements, the Rust toolchain rust-toolchain.toml pins and the engine archives
+  the conformance cases copy. The calling job runs the gate itself.
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      with:
+        python-version: "3.11"
+    - name: Install the development requirements
+      shell: bash
+      run: python -m pip install --disable-pip-version-check --requirement requirements-dev.txt
+    # Installed here, not on the first cargo call: a runner's rustup does not have to
+    # install a toolchain implicitly, and the components the gates need are checked now.
+    - name: Install the toolchain of rust-toolchain.toml
+      shell: bash
+      run: |
+        rustup toolchain install --profile minimal --no-self-update
+        cargo fmt --version
+        cargo clippy --version
+    # The conformance suite's engine cases need the official archives.
+    - name: Provision the engines
+      shell: bash
+      run: python tools/provision_engines.py
