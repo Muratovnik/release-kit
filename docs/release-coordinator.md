@@ -342,8 +342,10 @@ GitHub's existing run, job, release and attestation APIs.
 relkit release plan v1.0.0
 relkit release run v1.0.0 --publish --plan-hash REVIEWED_SHA256
 relkit release status v1.0.0
-# After an interruption, or to verify a recorded publication again without another push:
+# After an interruption:
 relkit release resume v1.0.0 --publish
+# To verify a recorded publication again, publishing nothing:
+relkit release verify v1.0.0
 # Only after the owner removed the remote tag of an attempt that will never publish:
 relkit release abandon v1.0.0 --reason "CI cancelled; remote tag removed"
 # After committing a rewritten changelog entry for a published release:
@@ -401,11 +403,15 @@ a new version. Missing/deleted/rewritten objects require owner investigation, no
 automatic repair. Keep the same release-kit version and checkout for an unfinished run:
 `resume` refuses a plan another tool version made.
 
-`release verify` is not carried for `publisher = "github-actions"` by this version: it
-refuses with `not_implemented`. `resume VERSION --publish` verifies a recorded run again
-instead, without another push. With the `github` and `directory` publishers, `verify`
-checks a publication from its local receipt, as [local releases](local-releases.md)
-describe. Missing or invalid signatures fail verification.
+With `publisher = "github-actions"`, `release verify` reads the tag's workflow run again
+and repeats the checks `run` makes after publication: the release is published and
+immutable with the committed notes, the downloaded files match the receipt and the
+candidate, GitHub's signed release statement names them, and each file's build
+provenance was signed by the observed attempt of the tag's run. It publishes nothing.
+After a failed tag workflow it verifies the artifacts and leaves the release unaccepted,
+with exit `1`. With the `github` and `directory` publishers, `verify` checks a
+publication from its local receipt, as [local releases](local-releases.md) describe.
+Missing or invalid signatures fail verification.
 
 While CI runs, the coordinator polls the selected workflow run with a backoff from
 5 to 30 seconds and reconciles the full remote state on entry, when the run
