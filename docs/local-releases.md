@@ -3,7 +3,7 @@
 Preparation uses Git, the project's build/check/smoke commands and ordinary files.
 It needs no hosting account, API token, hosted runner or paid provenance service.
 The default delivery is a local directory. A hosting adapter is a separate choice.
-GitHub delivery and the older GitHub Actions workflow remain supported; a GitLab
+GitHub delivery and the GitHub Actions adapter remain supported; a GitLab
 publishing adapter is not implemented. The prepared files and directory manifest
 can be consumed by another delivery tool without changing the build.
 
@@ -37,8 +37,8 @@ explicitly in project commands when required. Checks execute in the source check
 The destination must be inside the project and ignored by Git. The default is
 `.cache/releases`; add `.cache/` to `.gitignore` before preparation. Neither a
 remote nor `gh` is needed for directory delivery. Omit `repository` and `branch`.
-An absent publisher selects directory delivery unless a legacy workflow was
-explicitly configured; old workflow configurations keep their original publisher.
+An absent publisher selects directory delivery, unless a `workflow` is configured,
+which selects `github-actions`.
 
 ## Releases without files
 
@@ -52,8 +52,8 @@ repository = "example/skills"
 version_file = "VERSION"
 version_pattern = '^([^\s]+)$'
 assets = []
-checks = [["{python}", "tools/check.py", "--all"]]
-smoke = [["{python}", "tools/check.py"]]
+checks = [["python", "tools/check.py", "--all"]]
+smoke = [["python", "tools/check.py"]]
 smoke_platforms = ["linux", "darwin", "win32"]
 ```
 
@@ -99,61 +99,24 @@ It does not rebuild at publication time. Use `resume VERSION --publish` after an
 interruption; it reconciles the saved destination before advancing.
 
 `run` executes the configured commands in the checkout it is started from, so decide
-that checkout before the first check. Project checks can overwrite generated files a
-running development server is using: use a project-supported output isolation or a
-checkout you own for the release, and do not stop someone else's server. If the
-checkout differs from your working one, account for its exact commit, dependencies and
-hooks first. A timeout or lost connection during publication is an unknown remote
+that checkout before the first check. Release coordination needs a main checkout with
+its own `.git` directory: it refuses a linked worktree. Project checks can overwrite
+generated files a running development server is using: use a project-supported output
+isolation or a checkout you own for the release, and do not stop someone else's
+server. If the checkout differs from your working one, account for its exact commit,
+dependencies and hooks first. A timeout or lost connection during publication is an unknown remote
 outcome, not proof that nothing was pushed: read `release status` first, then `resume`.
 
-### Prereleases and the final release
+Release versions are stable SemVer versions such as `1.2.0`; the optional `v` prefix
+is tag syntax and the recorded version has no prefix. Pre-releases are not supported:
+`release next` refuses `--prerelease`, and no release path is specified for a version
+such as `1.0.0-rc.1`.
 
-Target projects can publish [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
-versions, including `1.0.0-rc`, `1.0.0-rc.2` and `1.0.0-rc.2+build.17`.
-The optional `v` prefix is tag syntax; the recorded version has no prefix.
-`version_pattern` extracts the complete committed version, including any suffix;
-release-kit then validates its SemVer syntax and ordering. A pattern restricted
-to three numbers must be updated before preparing an RC.
-
-To select a numbered RC, use:
-
-```bash
-relkit release next --bump patch --prerelease rc
-relkit release prepare 1.0.0-rc.1
-relkit release plan 1.0.0-rc.1
-relkit release run 1.0.0-rc.1 --publish --plan-hash REVIEWED
-```
-
-This example assumes `first_version = "1.0.0"` and no stable publication yet.
-Commit `VERSION` and its changelog entry for the selected version before prepare.
-After a stable publication, `--bump` chooses the next stable core first; the
-prerelease label then selects `rc.1` or the next number above a published `rc.N`
-of that core. The label must be one nonnumeric ASCII identifier, such as `alpha`,
-`beta` or `rc`. Use an explicit version for other SemVer identifier layouts.
-An occupied unpublished RC is reported as occupied and is not skipped. Choosing
-an earlier channel after a later one was published is refused.
-
-An RC's predecessor is the latest published prerelease with the same `X.Y.Z`,
-or the previous stable release if there is no RC for that core. A final release
-uses the previous stable publication, keeping all changes shipped in its RCs in
-the final notes. Published prereleases for other version cores do not advance
-this boundary. The first declared core admits both its initial RCs and its final
-release; declaring `first_version = "1.0.0-rc.1"` also permits the eventual `1.0.0`.
-
-When generating notes, pass the `previous.tag` from `release next` or the plan
-explicitly as `notes --draft --from-tag TAG`; the newest Git tag may be an RC or
-an abandoned candidate. For example, after stable `0.9.0` and RCs of `1.0.0`,
-`relkit notes 1.0.0 --draft --from-tag v0.9.0` drafts the complete stable range.
-Review, update and commit the changelog before planning again.
-
-Build metadata remains part of the exact version, tag and asset identity but
-does not increase SemVer precedence. A change from `1.0.0-rc.2+build.1` to
-`1.0.0-rc.2+build.2` cannot substitute for a new release number. GitHub delivery
-marks RC releases as prereleases and verifies that status during recovery;
-directory delivery records the same status from the manifest's version.
-The release-kit CLI's own wheel, zipapp and updater retain their documented
-stable-version distribution contract; target-project SemVer support does not
-convert arbitrary SemVer identifiers to Python package versions.
+When drafting notes, pass the `previous.tag` from `release next` or the plan
+explicitly as `notes --draft --from-tag TAG`; the newest Git tag may be an
+abandoned attempt. For example, after `0.9.0`,
+`relkit notes 1.0.0 --draft --from-tag v0.9.0` drafts the complete range. Review,
+update and commit the changelog before planning again.
 
 ### One invocation
 
@@ -217,10 +180,10 @@ independent publishers must not race on the same tag. Hosted checks can stay
 manual and optional. CI is reported as `not-required`, never falsely as passed.
 There is no automatic downgrade from required CI or provenance after a failure.
 
-`publisher = "github-actions"` selects the older
-[Actions contract](release-coordinator.md), including its declared jobs and
-signature obligations. Actions quotas and account policy may block that optional
-mode. Configuring a self-hosted runner is another operator-owned option, not a
+`publisher = "github-actions"` selects the [Actions adapter](release-coordinator.md):
+CI builds the candidate and drafts the release, the local `run` publishes the draft,
+and the adapter's declared jobs and signature obligations apply. Actions quotas and
+account policy may block that optional mode. Configuring a self-hosted runner is another operator-owned option, not a
 prerequisite introduced by release-kit.
 
 The native capabilities and cost boundary are documented by

@@ -157,7 +157,7 @@ for the push's destination, and runs no link engine. Commit scope
 (`commit`) runs no engine and adds `changed_paths` (staged paths judged),
 `message_checked` and `owner_policy` (`false` when no policy was configured, so
 nothing was judged); each finding is a `check_failed` error. Under `--owner` and the
-native guard, which no release ships yet, each guarded input the commit changes, and the guard does not accept as
+native guard, which releases ship from 1.0.0 on, each guarded input the commit changes, and the guard does not accept as
 the tree now holds it, adds a `guarded_input_changed` warning with its `path`: the push
 will need `relkit update --refresh-guard`, or, for a required input the commit removes,
 the file restored. It changes no exit code. Owner-mode audits report a commit guard
@@ -202,8 +202,8 @@ refuse (`protection_error`) when the pinned projection is older than 0.33.0, who
 or `skipped` from `install`; an invalid or skipped commit guard adds a `commit_guard`
 warning naming the reason and does not change the exit code. The plan's `commit_guard`
 object holds its `status`, `reason`, hook and copy paths and their before/after hashes.
-In a tree on the pin layout the native implementation, which no release ships yet,
-writes the native guard; a tree
+In a tree on the pin layout the native implementation, which releases ship from 1.0.0
+on, writes the native guard; a tree
 on the zipapp layout is refused (`protection_error`) with `relkit update` named. Its
 plan adds `guard`: the `directory` beside the hooks, its `wrapper`, `pin` (with the
 `version`, the `source` pin it was copied from, the `target` and `archive_sha256` the

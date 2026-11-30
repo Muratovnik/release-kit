@@ -1,232 +1,234 @@
 # Building and qualifying a distribution
 
-Users install the [published CLI](../README.md#first-check-in-an-existing-project).
-This page is for maintainers.
+Users install the [published CLI](../README.md#install). This page is for maintainers:
+how a release of the native `relkit` is built, what it contains, how its files can be
+verified and how this repository releases itself.
+
+From 1.0.0 a release is the Rust `relkit` alone. The Python implementation's zipapp and
+wheel builders under `tools/` stay in the tree until that implementation is removed; no
+release publishes what they build.
 
 ## Identity and build
 
-The zipapp and the wheel share one version. Before distributing changed bytes, run
-`python tools/set_version.py X.Y.Z`. The runtime declaration is the source of truth;
-the tool rewrites it and the README install references, then validates their
-agreement. A failed rewrite restores the previous file bytes. If restoring fails, the
-tool retains a `.cache/version-recovery-*` directory containing the original bytes and
-an exact-path manifest. Draft the dated changelog entry from committed changes with `relkit notes X.Y.Z --draft`, using
-`--from-tag` for the actual published predecessor, and keep older entries.
-Even a documentation-only package rebuild needs a new distribution identity;
-never replace already-published bytes under the same version/tag.
+The version of a release is the `version` of the `relkit` package in
+`crates/relkit/Cargo.toml`, the file `[release] version_file` in `relkit.toml` names;
+`relkit --version` reports it. `version_pattern` matches only `X.Y.Z`, so a pre-release
+version there cannot be planned. `Cargo.lock` carries the same version: after editing the
+manifest, run `cargo check` without `--locked`, which rewrites the lock's `relkit` entry,
+and commit both files. The release workflow fetches the dependencies with
+`cargo fetch --locked` before it builds, so a lock that does not match fails there
+instead of being rewritten on the runner. The READMEs install from
+`releases/latest/download` and name no version, so a release changes no README.
 
-From a reviewed checkout, after the [full check](../CONTRIBUTING.md#checks):
+[dist](https://github.com/axodotdev/cargo-dist) 0.34.0 builds the release files from
+`dist-workspace.toml`, with the `dist` profile of the workspace's `Cargo.toml` (the
+release profile with thin link-time optimisation). Each target is built natively on its
+own GitHub-hosted runner:
 
-```text
-python tools/build_release.py dist/VERSION
-```
+| Target | Archive | Runner |
+| --- | --- | --- |
+| `x86_64-unknown-linux-gnu` | `relkit-x86_64-unknown-linux-gnu.tar.gz` | `ubuntu-22.04` |
+| `aarch64-unknown-linux-gnu` | `relkit-aarch64-unknown-linux-gnu.tar.gz` | `ubuntu-22.04-arm` |
+| `x86_64-apple-darwin` | `relkit-x86_64-apple-darwin.tar.gz` | `macos-15-intel` |
+| `aarch64-apple-darwin` | `relkit-aarch64-apple-darwin.tar.gz` | `macos-15` |
+| `x86_64-pc-windows-msvc` | `relkit-x86_64-pc-windows-msvc.zip` | `windows-2022` |
 
-This produces `relkit.pyz`, `release_kit-VERSION-py3-none-any.whl`, their two
-SHA-256 sidecars and `release.json`. Distribute the complete set together. The builder refuses an
-existing nonempty output directory. In a checkout it also refuses missing or
-changed tracked files and uncommitted inputs, including ignored Python modules
-that would enter the packages. Required metadata, license and changelog files must
-be committed too, including the README selected by verified package metadata. Tracked
-links and gitlinks cannot stand in for those exact bytes.
+The Linux builds come from Ubuntu 22.04 and need glibc 2.35 or newer. No target builds
+for musl, and none for Windows on Arm: there the x64 build runs under emulation.
 
-For CLI-only development, not the joint publication path:
+dist's global step then reads every target's manifest and writes `sha256.sum` and two
+installers, `relkit-installer.sh` and `relkit-installer.ps1`. These eight files are the
+release set that `[release] assets` names. dist's source archive, its per-archive
+`.sha256` files, its updater and its own CI are not used.
 
-```text
-python tools/build_zipapp.py dist/relkit.pyz
-python tools/build_zipapp.py dist/relkit.pyz --repository example/release-kit
-```
+## Archives and `sha256.sum`
 
-`--repository` records the maintainer's actual trusted OWNER/REPO for project
-updates. Working-tree test builds do not qualify a release source commit.
+A `.tar.gz` archive holds one directory named after the archive,
+`relkit-<target>/`, with the executable `relkit` and the documents the `include` list
+of `dist-workspace.toml` names. The `.zip` archive holds `relkit.exe` and those documents
+at its root. `relkit update`, the wrappers `.github/relkit` and `.github/relkit.ps1` and
+the candidate smoke all take the executable from exactly these places.
 
-The ZIP layout fixes file order, timestamps and host attributes. Source/package
-versions and the dated changelog must agree. The CLI carries the full MIT license
-and maintainer metadata in its existing `releasekit/build.json` entry; the wheel
-and source also carry `LICENSE`. Do not distribute a test package under an existing
-tag.
+`sha256.sum` has one line `<sha256> *<archive>` for each archive. It lists the archives
+only, not the installers, so `relkit.toml` declares no
+`checksum_file`: the coordinator checks every asset against the digest GitHub records
+for it instead. `relkit update` and the candidate smoke read `sha256.sum`, and the
+release workflow requires its `relkit-*` lines to name exactly the archives it built.
+
+Each installer carries its release's version, archive names and download address
+`https://github.com/Muratovnik/release-kit/releases/download/<tag>`, so it installs only
+that release. It picks the archive for the machine and installs `relkit` into the `bin`
+directory of `CARGO_HOME` (`~/.cargo/bin` by default), adding it to `PATH`;
+`RELKIT_DOWNLOAD_URL` replaces the download address, as it does for `relkit update`.
 
 ## Integrity and trust
 
-A SHA-256 sidecar detects changed bytes relative to that digest; it is not an
-independent identity check when downloaded beside the file. `release.json` is a
-**hash inventory, not a digital signature**. Review/trust of the original
-distribution remains necessary; malicious code can carry matching hashes.
+`sha256.sum` detects bytes that changed relative to it. Downloaded beside the files it
+lists, it is not an independent identity check: it is a **hash inventory, not a digital
+signature**. Review of the original release remains necessary; malicious code can carry
+matching hashes.
 
-Before candidate code runs, package checks require exactly five ordinary files,
-two correct sidecars, and a `release.json` naming every other file once. Missing
-or extra entries, partial/empty manifests, duplicate keys and bad hashes fail.
-The inventory is compared before and after all package checks; reports retain the
-checked hashes. This proves consistency and observed absence of drift, not origin.
+The installers rely on TLS and the immutable release. `relkit-installer.sh` checks the
+archive against its embedded SHA-256 only when `sha256sum` is available and otherwise
+says that it skips the check; `relkit-installer.ps1` checks no digest.
 
-GitHub's native `gh release verify TAG --repo OWNER/REPO` and
-`gh release verify-asset TAG FILE --repo OWNER/REPO` provide separate
-[release](https://cli.github.com/manual/gh_release_verify) and
-[asset](https://cli.github.com/manual/gh_release_verify-asset) verification.
-The coordinator compares signed membership with the REST asset set. Neither that
-nor a scanner pass proves code quality or absence of all private information.
+The verified install path checks the archive before it is unpacked. Download the
+archive for your platform, then check that it belongs to the signed release and that this
+repository's release workflow built it:
+
+```sh
+gh release download vX.Y.Z --repo Muratovnik/release-kit --pattern relkit-x86_64-unknown-linux-gnu.tar.gz
+gh release verify-asset vX.Y.Z relkit-x86_64-unknown-linux-gnu.tar.gz --repo Muratovnik/release-kit
+gh attestation verify relkit-x86_64-unknown-linux-gnu.tar.gz --repo Muratovnik/release-kit
+```
+
+`vX.Y.Z` is the release's tag; replace the archive name with the one for your
+platform. [`gh release verify-asset`](https://cli.github.com/manual/gh_release_verify-asset)
+checks the file against the immutable release's signed attestation, and
+[`gh release verify`](https://cli.github.com/manual/gh_release_verify) checks the
+release itself. [`gh attestation verify`](https://cli.github.com/manual/gh_attestation_verify)
+checks the build provenance the release workflow's tag run signs for every release file.
+Then unpack the archive and put `relkit` on `PATH`. None of these checks, nor a clean
+scan, proves code quality or the absence of private information.
 
 ## Scanner platform and cache behavior
 
-The CLI requires Python 3.11+. Full audit also needs pinned native scanner archives.
-Both engines have Linux GNU x64/arm64, macOS x64/arm64 and Windows x64 pins.
-Only Betterleaks has a Windows arm64 pin; native Windows arm64 full audit is
-unavailable. GNU pins do not promise musl/Alpine compatibility. Unsupported keys refuse.
+`relkit` provisions its engines (Betterleaks, Lychee and git-cliff) for the platform it
+was compiled for, not for the machine's native architecture: an x64 build running under
+emulation takes x64 engines. All three engines have pins for Linux GNU x64 and arm64,
+macOS x64 and arm64 and Windows x64. Betterleaks and git-cliff also have a Windows arm64
+pin; Lychee has none. The released x64 Windows build therefore runs a full audit on
+Windows on Arm, where the installer and the wrappers choose it. A `relkit` built natively
+for Windows arm64 cannot provision Lychee: its link check needs an executable named by
+`RELKIT_LYCHEE`. The GNU pins do not promise musl or Alpine compatibility.
 
-An empty Windows machine type is resolved with
-[GetNativeSystemInfo](https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-getnativesysteminfo),
-not inherited `PROCESSOR_*` variables. Emulation may report a compatible architecture;
-there is no assumed x64 fallback.
+Engine archives and executables default to the target's ignored `.cache/release-kit/`.
+Managed-cache use verifies the archive digest, compares the executable with its own
+pinned digest, then checks its version. `RELKIT_CACHE_DIR` can select a shared cache;
+writing to a cache outside the project also requires that exact approved absolute path
+in `RELKIT_APPROVED_EXTERNAL_CACHE`. `RELKIT_BETTERLEAKS`, `RELKIT_LYCHEE` and
+`RELKIT_GIT_CLIFF` instead select operator-provisioned executables: only their version
+is checked, so their independent verification belongs to the operator.
+`RELKIT_GIT-CLIFF`, the name earlier releases read for git-cliff, still works when
+`RELKIT_GIT_CLIFF` is not set.
 
-Scanner archives/executables default to the target's ignored `.cache/release-kit/`.
-Managed-cache use verifies the archive digest, compares the executable with it,
-then checks its version. Pre-0.4.1 caches need an online audit to retain archives.
-`RELKIT_CACHE_DIR` can select a verified shared cache; external writes also require
-that exact approved absolute path in `RELKIT_APPROVED_EXTERNAL_CACHE`.
-`RELKIT_BETTERLEAKS` / `RELKIT_LYCHEE` / `RELKIT_GIT_CLIFF` instead select
-operator-provisioned executables: only their version is checked, so their independent
-verification belongs to the operator. `RELKIT_GIT-CLIFF`, the name earlier releases read
-for git-cliff, still works when `RELKIT_GIT_CLIFF` is not set.
+`--no-download` refuses missing verified engine archives. Release and update downloads
+are separate; the flag is not a general offline promise. See [updates](updates.md) and
+[local releases](local-releases.md).
 
-`--no-download` refuses missing verified scanner archives. Release/update asset
-downloads are separate; the flag is not a general offline promise. See
-[updates](updates.md) and [local releases](local-releases.md).
+Pinned `relkit` builds have a cache of their own, per user: `<cache>/<sha256>/relkit`,
+named by the digest of the archive the build came from, under
+`${XDG_CACHE_HOME:-~/.cache}/relkit/bin` on Linux, `~/Library/Caches/relkit/bin` on
+macOS and `%LOCALAPPDATA%\relkit\bin` on Windows. An entry is never written over.
 
-## Source and candidate checks
+## Command lifetime
 
-Development mode runs source checks, one test build and checks that package:
+The release coordinator runs every project command with separate arguments,
+noninteractive standard input and a time limit: `command_timeout` in `[release]`, 600
+seconds by default; this repository allows 7200 for its Rust gates and smoke. On Windows
+a command starts suspended inside a job object whose processes end when its last handle
+closes, so nothing it starts escapes. On Unix a command leads its own process group;
+ending it sends the group SIGTERM, waits five seconds, sends SIGKILL and confirms the
+group is gone.
 
-```text
-python tools/check_distribution.py
-```
-
-For a release, source qualification and actual package qualification are separate:
-
-```text
-python tools/check_distribution.py --source-only
-python tools/check_distribution.py --assets dist --version X.Y.Z
-```
-
-Package mode never rebuilds or runs source tests. It validates the complete set,
-runs CLI and real-scanner onboarding checks, installs the wheel into an isolated
-environment and checks generated changelogs with pinned git-cliff. The onboarding scenario includes a never-issued synthetic token: Betterleaks must
-return its findings exit while Lychee passes, then both must pass after removing
-that fixture. Operational errors do not count as detection. Broken-link and index
-checks remain separate. A mocked helper test does not qualify the real scanners.
-
-The changelog check runs the candidate CLI against a temporary Git history. It
-covers first releases and prereleases, stable-to-final and RC-to-RC note boundaries,
-breaking changes, localized section aliases and preservation of source files.
-It uses the shipped example template and leaves publication refs unchanged.
-
-The coordinator supplies a Git-free committed snapshot with separate assets:
-
-```text
-python tools/check_distribution.py --assets ABSOLUTE_ASSETS --version X.Y.Z --work-dir ABSOLUTE_SCRATCH
-```
-
-The explicit parent must already exist and belong to this operation. A snapshot
-never discovers an ancestor's checkout or invents a source SHA: the coordinator
-receipt binds its source and candidate. A standalone package check proves the
-behavior of the supplied bytes, not their source origin.
-
-## Check state and reports
-
-A checkout defaults to ignored `.cache/release-kit-checks/`. With `--work-dir`,
-state lives under `REVIEWED_PARENT/release-kit-checks/`. Reuse is scoped to that
-selected parent; independent coordinator scratch parents do not share an implicit
-external cache. No ancestor path or user-wide environment is adopted automatically.
-
-That state holds compact `reports/run-ID.json` files and the ownership marker. Runs
-sharing state serialize through `check.lock`; a busy lock refuses without modifying it.
-A dead recorded PID is not proof that all descendants stopped. After an abrupt
-host kill, preserve the lock and diagnostics until the owned workers are reconciled,
-or select a new explicitly owned parent. No automatic stale-lock deletion occurs.
-A directory owned by another tool is not adopted.
-
-Every run has fresh disposable fixtures. On success the newly allocated fixture
-roots are removed, while the check state and the compact report remain. Unknown
-run-root entries, leftover process scratch, aliases or a failed check retain the
-run for inspection. Cleanup does not touch input candidate files, previous runs,
-other tools' directories or user installations. Trusted fixture code runs normally;
-this is not a sandbox against hostile concurrent writers inside a fixture.
-
-The report distinguishes check outcome from cleanup and identifies the host and
-artifact hashes. Its compact summary also appears as `distribution-check: result`
-in the job log, so it is available after an ephemeral runner disappears. Whole
-runtime directories and captured private command output are not uploaded as evidence.
-Review retained failure directories before removing them.
-
-## Command lifetime and reuse decisions
-
-The coordinator and distribution stages use the same bounded command runner.
-Commands receive separate arguments and noninteractive stdin. Each source suite
-has a 3600-second limit; build and package stages retain a 1800-second limit.
-The full base suite can exceed thirty minutes on Windows with owned process
-startup and teardown. This project's coordinator allows 7200 seconds for its
-source command; other repositories retain their configured limit.
-POSIX execution owns a process group. Cooperative release-kit runners handle SIGTERM,
-stop their nested workers and unwind before releasing shared state. Every nested
-runner relays that signal before waiting; a bounded grace period precedes the final
-group kill. Windows uses a native kill-on-close Job Object
-and a startup barrier so the command cannot spawn outside the job before assignment.
-Windows cleanup waits for process teardown as well as empty job accounting before
-returning. On POSIX a forced group kill or an abnormal exit during cancellation is unconfirmed:
-the immediate group's disappearance cannot prove that a relay stopped its separately
-owned groups. The CLI's interruption status 3, developer tools' status 130 and native
-SIGINT/SIGTERM exits preserve cooperative cancellation. Custom commands must report
-unresolved child cleanup as failure, never hide it behind success or interruption.
-Managed POSIX launches also inherit anonymous lifetime-pipe writers. The owner
-requires EOF after its immediate process group stops, so an inner timeout followed
-by an ordinary relay exit cannot conceal a surviving managed descendant. Writers
-are validated by descriptor identity and passed through nested launches even with
-an explicit environment. The pipes store no files and carry no output protocol.
-The parallel test pool uses multiprocessing's existing descriptor transfer to give
-each worker its own validated writers, including workers started with `spawn`.
-Its parent keeps the pool writer through lazy startup and shutdown, then requires
-EOF before returning a verdict. Test failures do not authorize cleanup while an
-owned descendant still holds a writer.
-
-Timeouts remain failures/unknown remote outcomes, not proof a publication did not
-happen. Cooperative timeout and interruption, and cleanup after normal exit, stop
-ordinary owned descendants before releasing state. An unconfirmed cleanup keeps the
-distribution or release state lock, receipt,
-log and scratch. `prepare`, `run` and `resume` return a structured
-`release_cleanup_unconfirmed` error and no automatic retry suggestion. Confirm
-that all owned commands and descendants have stopped before removing that exact
-lock; preserve receipts and use the same version to reconcile remote outcomes.
-Forced host kills,
-power loss, deliberate detachment, and unmanaged wrappers that close inherited
-descriptors cannot promise
-cooperative reporting or cleanup; retained state requires explicit recovery, not a
-PID-only unlock. No global PID search or termination of unrelated processes occurs.
-Native Windows/macOS execution still needs platform-specific acceptance evidence.
-
-This reuses [Python subprocess/process groups](https://docs.python.org/3/library/subprocess.html)
-and [Windows Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects),
-not a scheduler. The synchronous runner owns only command lifetime, not environments,
-reports or product policy. `uv` installs the wheel in the package smoke and
-`unittest` owns tests. Nox or an additional lock library would currently add a
-parallel lifecycle without removing candidate validation; neither is introduced. The required exact package
-membership and source/candidate relationship remain release-kit rules.
+Timeouts remain failures or unknown remote outcomes, not proof that a publication did
+not happen. A command whose process tree cannot be confirmed gone is an unconfirmed
+cleanup: `prepare`, `run` and `resume` return a structured `release_cleanup_unconfirmed`
+error with no automatic retry, and keep the release lock, receipt, log and scratch.
+Confirm that the owned commands and their descendants have stopped before removing that
+exact lock by hand, and use the same version to reconcile the remote outcome. Forced
+host kills, power loss and deliberate detachment cannot promise cooperative cleanup; no
+global process search or termination of unrelated processes occurs.
 
 ## Releasing this repository
 
-After committing synchronized versions and curated notes, with `PYTHONPATH` set to
-this checkout's `src`:
+release-kit releases itself with `publisher = "github-actions"`
+([the Actions adapter](release-coordinator.md)): GitHub Actions builds and tests the
+release set in a tagless run, and the push of the release tag drafts the release in a
+second run of `.github/workflows/release.yml`. The maintainer's local `relkit release
+run` checks that draft against the prepared candidate and publishes it. Every `relkit`
+step in the workflow runs a `relkit` built from the same commit, with
+`RELKIT_DELEGATE=0` set for the whole workflow, so nothing hands the command to the
+build the committed pin names.
 
-```text
-python -m releasekit.cli release prepare vX.Y.Z
-python -m releasekit.cli release plan vX.Y.Z
-python -m releasekit.cli release run vX.Y.Z --publish --plan-hash REVIEWED
-```
+### The tagless run
 
-The configured check is source-only. The coordinator builds from the committed
-snapshot, then runs package checks on the actual candidate before creating a tag.
-It compares candidate hashes before/after smoke and publishes those prepared bytes,
-not a rebuild. GitHub delivery permissions are in [local releases](local-releases.md#optional-github-delivery).
+`gh workflow run release.yml --ref main -f version=vX.Y.Z` starts these jobs, each named
+in `[release] candidate_jobs`:
 
-The manual release workflow runs a source matrix, one candidate build and one
-package matrix. The separate check workflow retains development-mode checking.
-Neither runs on pushes/PRs/tags nor publishes. No hosted runner or visibility change
-is required for local preparation. A declared OS matrix is not execution evidence;
-record actual runs and complete [publication review](publication-review.md) separately.
+- `build (<runner>, <target>)`, one per row of the table above: dist 0.34.0 from its
+  official archive, refused unless its SHA-256 is the digest recorded in
+  `.github/actions/dist/action.yml`; `cargo fetch --locked`;
+  `dist build --artifacts=local` for the target; the candidate smoke
+  `relkit-candidate-smoke`, built for the same target.
+- `global`: `dist build --artifacts=global` over every target's manifest, which writes
+  `sha256.sum` and the installers; its artifact is the release set.
+- `test (<runner>)` on `ubuntu-22.04`, `windows-2022` and `macos-15`:
+  `python tools/check.py --rust`, prepared by `.github/actions/gates/action.yml`.
+- `smoke (<runner>, <target>)` on six runners, the five build runners and
+  `windows-11-arm` with the x64 Windows build under emulation: the candidate smoke on
+  the release set, as a user of that platform receives it, with no Python reachable. It
+  checks the eight files and `sha256.sum`, each archive's layout, the unpacked and the
+  installed `relkit --version`, the wrapper of a repository pinned to the candidate and
+  a real-engine audit that finds a synthetic credential.
+- `candidate`, after all of them: every archive held to its line of `sha256.sum`, then
+  `relkit release bundle "$VERSION" --assets .cache/candidate`, which writes
+  `relkit-candidate.json` binding the commit, the workflow, the run and its attempt and
+  each file's size and SHA-256. It uploads the artifact `release-candidate`.
+
+The workflow keeps its artifacts for 14 days, so prepare and publish within that time.
+
+### The local path
+
+Release coordination runs from the main checkout; it refuses a linked worktree. Use one
+`relkit` built from the release commit for every step, with `RELKIT_DELEGATE=0` so that
+it does not hand the command to the build the pin names, and do not rebuild it before
+the publication ends: `resume` requires the tool version that planned the run.
+
+1. Commit the release on `main`: the version in `crates/relkit/Cargo.toml` and
+   `Cargo.lock`, and the dated `CHANGELOG.md` entry drafted with
+   `relkit notes X.Y.Z --draft`, reviewed and curated. Push `main` and start the tagless
+   run as above.
+2. Build the coordinator and prepare the candidate the finished run built:
+
+   ```sh
+   cargo build --locked --release -p relkit
+   RELKIT_DELEGATE=0 target/release/relkit release prepare vX.Y.Z --ci-run RUN_ID
+   ```
+
+   `prepare` requires the run to be the `workflow_dispatch` run of `release.yml` at
+   `HEAD` with every candidate job passed, downloads `release-candidate` and checks it
+   against its manifest. It then runs `[release] checks` (`tools/check.py --rust`
+   under the Python found on `PATH`), the worktree and history audits with the
+   maintainer's owner policy (`owner_audit`), the guard check (`require_guard`) and the
+   smoke, which builds `relkit-candidate-smoke` in a Git-free snapshot of the commit and
+   runs it on the downloaded files. It creates no tag.
+3. Plan and review: `RELKIT_DELEGATE=0 target/release/relkit release plan vX.Y.Z`.
+4. Publish with the reviewed plan hash:
+
+   ```sh
+   RELKIT_DELEGATE=0 target/release/relkit release run vX.Y.Z --publish --plan-hash PLAN_HASH
+   ```
+
+   `run` checks again, creates the annotated tag naming the candidate's run, attempt and
+   fingerprint, and pushes `main` and the tag in one atomic push. The tag's run has one
+   job, `publish`: it builds `relkit`, runs `relkit release promote` to download exactly
+   the candidate the tag names, writes the committed notes with `relkit notes`, attests
+   every file with `actions/attest` and verifies each attestation, creates the draft
+   with `gh release create --draft` and checks it with `relkit release draft`. It does
+   not publish. `run` waits for that job, checks the draft against the candidate (names,
+   sizes, digests and notes), publishes it, then verifies the immutable release, its
+   signed attestation and asset membership, the provenance from the tag's run, and the
+   smoke on the published files.
+
+An interrupted `run` continues with
+`RELKIT_DELEGATE=0 target/release/relkit release resume vX.Y.Z --publish`, using the
+same binary. GitHub delivery needs GitHub CLI 2.98.0 or newer.
+
+The tree of tag `v1.0.0` still carries the pin of the pre-release pilot build, the build
+the guard and the wrappers ran before 1.0.0 and that no release publishes. After the
+publication, `target/release/relkit update --release v1.0.0 --dry-run`, then the same
+with `--plan-hash PLAN_HASH`, pins 1.0.0, and the commit of that change on `main`
+replaces the pilot pin. A declared runner matrix is not
+execution evidence: record the actual runs, and complete the
+[publication review](publication-review.md) separately.

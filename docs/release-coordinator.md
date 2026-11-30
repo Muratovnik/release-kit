@@ -5,22 +5,27 @@ legacy receipts. For the default hosting-independent path and optional GitHub
 delivery without Actions, see [local releases](local-releases.md).
 The guarantees below apply to the selected Actions mode, not to every release.
 
-Status: accepted by one live publication. release-kit 0.18.0 was planned, pushed,
-published by CI and verified by this coordinator in its own repository on 2026-09-07,
-alongside the isolated Git/API fixtures. That run was not a disposable repository, and
-one live release is not a platform matrix of them: the private-repository path is
-proven, a public repository with build provenance required is still only fixtures.
+Status: release-kit releases itself in this mode from 1.0.0, in a public repository
+with build provenance required; [releasing this repository](distribution.md#releasing-this-repository)
+describes its workflow. The conformance cases specify the adapter of the native
+`relkit`, including the publication of the draft the tag's workflow leaves, against a
+stand-in `gh`. The earlier Python implementation's adapter was accepted by one live
+publication, release-kit 0.18.0 on 2026-09-07, in a private repository without build
+provenance.
 
 ## Ownership and prerequisites
 
 `relkit release` is optional. Existing `audit`, `notes`, `protect` and `update`
 remain independent. The coordinator owns ordering, Git/ref checks, observation,
 verification and its local receipts. **The project's tag-triggered GitHub Actions
-workflow is the sole publisher.** release-kit never creates/edits a GitHub release,
-uploads assets, reruns CI, commits changes or repairs a tag.
+workflow creates a draft with the release files; the local `relkit release run`
+publishes it after checking the draft against the prepared candidate and the committed
+notes.** In this mode release-kit never creates a GitHub release, uploads assets, reruns
+CI, commits changes or repairs a tag. A workflow that still publishes the release itself
+keeps working: `run` verifies what it published.
 
-The adapter supports github.com, SemVer `vX.Y.Z` tags with optional prerelease and
-build suffixes, and a regular checkout with its `.git` directory inside the project.
+The adapter supports github.com, stable SemVer `vX.Y.Z` tags and a main checkout with
+its `.git` directory inside the project: release coordination refuses a linked worktree.
 It requires complete history, matching
 local/remote published tags, ordinary portable source files (no links/submodules), an active
 workflow and GitHub CLI 2.98.0 or newer. `gh` is an explicitly provisioned native
@@ -33,31 +38,36 @@ ignored build output; choose that checkout and verify its prerequisites before
 long checks. A disposable hosted repository is for testing this coordinator's
 publication machinery, not a prerequisite for every ordinary project release.
 
-Before adoption, configure the CI publisher to:
+Before adoption, configure the workflow to:
 
-- publish only from the intended tag, after its own independent checks;
-- attach exactly the configured files, including any checksum manifest, while the
-  release is a draft, then publish an **immutable** release;
-- use the selected committed changelog entry as its release body;
-- produce GitHub build-provenance attestations for **every configured asset**, from
-  this same workflow and commit, with the tag as source ref, unless the project
-  declares `require_provenance = false`;
+- build the candidate in a tagless `workflow_dispatch` run, as
+  [preparing a candidate](#select-a-version-and-prepare-a-candidate) describes, and
+  name every job that must pass in `candidate_jobs`;
+- in the run of the tag's push, promote exactly the candidate the tag names and create
+  a draft holding exactly the configured files, including any checksum manifest, with
+  the committed changelog entry as its body, then check it with `relkit release draft`
+  and leave it a draft;
+- produce GitHub build-provenance attestations for **every configured asset** in that
+  tag run, with the tag as source ref, unless the project declares
+  `require_provenance = false`;
 - expose the configured required job names in the selected workflow run, each
   declared as a job id or literal `name:` in a block-style `jobs:` mapping;
   planning refuses an undeclared `required_jobs` entry before any tag exists and
   matches matrix labels by their prefix before ` (`.
 
-The coordinator does not enable repository settings, change CI or grant permissions.
-The operator must review this integration before allowing a push. A missing
-attestation or incorrect publication can be detected **after publication**; this is
-not a server-side transaction or a promise that a bad release can be unpublished.
-Candidate-enabled workflows validate the full set before tagging and call the shared
-`release draft` verifier before lifting the draft. The final signed release
-attestation is still checked after publication because GitHub creates it then.
+Enable immutable releases for the repository: `run` refuses a published release that is
+not immutable. The coordinator does not enable repository settings, change CI or grant
+permissions. The operator must review this integration before allowing a push. The
+candidate is validated before the tag exists, and `release draft` in the workflow and
+`run` locally check the draft before it is published. A missing build-provenance
+attestation and the signed release attestation, which GitHub creates on publication,
+are still checked only **after publication**; this is not a server-side transaction or
+a promise that a bad release can be unpublished.
 Network failures, expired CI artifacts, permission changes and delayed signatures
 can still require recovery; preparation is not an atomic transaction with GitHub.
-Projects without `candidate_jobs` retain the earlier tag-first workflow and its
-post-publication detection window. Adopt the candidate workflow and policy together.
+The earlier tag-first workflow without `candidate_jobs` is withdrawn: `prepare`, `run`
+and `resume` refuse a `github-actions` release that configures no `candidate_jobs`.
+Adopt the candidate workflow and policy together.
 Reusable signer workflows, alternative signature schemes, automatic
 build dispatch and multi-platform local execution are not supported by this version.
 Artifacts for every platform are verified; application smoke runs only on the
@@ -74,9 +84,11 @@ first_version = "1.0.0"
 
 [release]
 repository = "example/project"
+publisher = "github-actions"
 remote = "origin"
 workflow = ".github/workflows/release.yml"
 required_jobs = ["publish"]
+candidate_jobs = ["candidate"]
 version_file = "VERSION"
 version_pattern = '^([^\s]+)$'
 changelog = "CHANGELOG.md"
@@ -98,7 +110,8 @@ require_provenance = true
 ```
 
 Commands are argv arrays, not implicitly interpreted shell strings. Supported
-placeholders are `{python}` (the current interpreter), `{source}`, `{assets}`,
+placeholders are `{python}` (the first `python3`, then `python`, on `PATH`; on Windows
+the first `python.exe`), `{source}`, `{assets}`,
 `{temp}`, `{version}`, `{tag}` and `{commit}`. Escape literal braces as `{{`/`}}`.
 Do not put credentials in configuration or argv. Build language, archive layout,
 platform coverage and downloaded-application behavior belong to these project
@@ -106,7 +119,7 @@ commands. Checks run in the current clean checkout; smoke runs in a fresh snapsh
 of exact Git blobs, without checkout filters, archive export attributes, `.git`,
 ignored dependencies or later local edits. Scripts must provision any needed
 dependencies locally and use `{temp}` for scratch output. `{assets}` is populated
-only for smoke, not for pre-release checks. Executing project scripts is an explicit
+only for smoke, not for the checks. Executing project scripts is an explicit
 trust boundary, not an operating-system sandbox.
 
 `version_pattern` must have exactly one capture and match exactly one requested
@@ -145,21 +158,9 @@ ancestry, local/remote published-tag drift, or a deleted/replaced release known 
 local receipts requires explicit reconciliation. A release deleted before this
 checkout ever observed it cannot be distinguished from an unpublished tag.
 
-`relkit release next --bump patch --prerelease rc` chooses `rc.1` or the next
-published `rc.N` counter for that target core. Other nonnumeric ASCII labels,
-such as `alpha` and `beta`, are accepted; an explicit version can use the full
-[SemVer 2.0.0 syntax](https://semver.org/spec/v2.0.0.html), including a bare `-rc`.
-Unpublished occupied tags are reported without advancing the number. Build
-metadata is retained in exact identities and ignored for precedence, so changing
-only `+build` cannot advance a release. `version_pattern` must capture the suffix
-as well as the three core numbers.
-
-An explicit RC uses the latest published prerelease of the same core as its
-predecessor, falling back to the latest stable release. A final version uses the
-previous stable release, even when RCs were published in between. Its notes must
-therefore include the changes from those RCs. The initial `first_version` core
-permits both initial prereleases and the final version. Publication receipts
-detect a disappeared or relabeled release across both channels.
+Pre-releases are not supported: `release next` refuses `--prerelease`, and no release
+path is specified for a pre-release version such as `1.0.0-rc.1`. Pre-release
+publication, its `rc.N` numbering and its predecessor rules are withdrawn from 1.0.0.
 
 Curate and commit the requested version and notes before preparation. The heading
 compares against the published predecessor. Commit-linked changes from skipped
@@ -167,21 +168,24 @@ candidate entries must appear in the new entry; editorial summaries still requir
 human curation. Old saved plans retain their original predecessor and fingerprint.
 When drafting with git-cliff, use `notes VERSION --draft --from-tag TAG`, taking
 `TAG` from `previous.tag` in `next` or the plan. This fixes the range at the
-publication boundary even when newer RC or abandoned tags are present. See
-[prerelease examples](local-releases.md#prereleases-and-the-final-release).
+publication boundary even when newer abandoned tags are present.
 
 For tagless preparation, configure `candidate_jobs` with every build, platform
-smoke and packaging job that must pass; `candidate_artifact` defaults to
-`release-candidate`. Keep `required_jobs` for the tag publication run. The same
-committed workflow must accept `workflow_dispatch` with an explicit `version` input,
-build that version without consulting a nonexistent tag, and upload one complete
-artifact after `relkit release bundle VERSION --assets DIRECTORY` validates it.
+smoke and packaging job that must pass. The artifact is always named
+`release-candidate`: the `candidate_artifact` key that once renamed it is withdrawn,
+and a `relkit.toml` that sets it is refused. Keep `required_jobs` for the tag
+publication run. The same committed workflow must accept `workflow_dispatch` with an
+explicit `version` input, build that version without consulting a nonexistent tag, and
+upload one complete artifact after `relkit release bundle VERSION --assets DIRECTORY`
+validates it. `bundle` describes the committed tree of a clean checkout, so write the
+build output to an ignored directory.
 The artifact includes a manifest binding source SHA, workflow digest, version,
 CI run/attempt and every file's size and SHA-256. The CI job itself has not completed
 when it writes the manifest; `prepare` independently requires the completed run and
 all configured jobs to pass. Ordinary push/PR CI cannot qualify.
 
-Use GitHub's native dispatch on a reviewed remote branch containing the exact commit:
+Use GitHub's native dispatch on a reviewed remote branch containing the exact commit,
+and run the coordinator from the main checkout:
 
 ```bash
 gh workflow run release.yml --ref BRANCH -f version=v1.0.0
@@ -204,14 +208,95 @@ At publication in a separate invocation, local checks run again and the candidat
 downloaded/revalidated before creating the release annotation. The annotation records
 run, attempt and manifest fingerprint. The tag job runs `relkit release promote VERSION --assets
 DIRECTORY` to retrieve exactly those bytes into an empty directory, then creates
-the draft. `relkit release draft VERSION --assets DIRECTORY` checks the promoted
-files, committed notes and full remote inventory before CI lifts the draft. These
-helpers never publish. The publisher should not rebuild and silently substitute
-other bytes. Branch build/SBOM provenance keeps its branch identity; a separate tag
-promotion attestation must not claim the original build ran under a tag.
-For a prerelease tag, CI must create a draft marked as a prerelease; the draft
-and published verifiers reject a channel mismatch. The local GitHub adapter sets
-that flag itself.
+the draft. `relkit release draft VERSION --assets DIRECTORY` checks the draft
+against the promoted files and the committed notes. These helpers never publish. The
+workflow should not rebuild and silently substitute other bytes. Branch build/SBOM
+provenance keeps its branch identity; a separate tag promotion attestation must not
+claim the original build ran under a tag.
+
+`run` waits for the tag's run and holds every leg of each required job to the planned
+commit. When the run leaves a draft, `run` checks it against the prepared candidate:
+the unpublished draft of the tag, not marked as a pre-release, its body the committed
+changelog entry and its files exactly the candidate's by name, size and digest. It
+then publishes that release by its id, reads it again and verifies it as any
+publication. A draft that fails the check is refused with exit `1` and stays a draft;
+the refusal says that nothing was published.
+
+### Workflow example
+
+A minimal workflow for the configuration above. The tagless run builds, smokes and
+describes the candidate in one job, `candidate`; the tag's run drafts exactly that
+candidate in `publish` and leaves the draft for `release run`. `tools/build.py` and
+`tools/smoke.py` stand for the project's own commands, `.cache/` is ignored, and
+`.github/relkit` is the wrapper that runs the `relkit` build the repository pins.
+
+```yaml
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to prepare (vX.Y.Z)
+        required: true
+        type: string
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+env:
+  VERSION: ${{ inputs.version || github.ref_name }}
+
+jobs:
+  candidate:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python tools/build.py --output .cache/candidate
+      - run: python tools/smoke.py --assets .cache/candidate
+      - run: .github/relkit release bundle "$VERSION" --assets .cache/candidate
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release-candidate
+          path: .cache/candidate
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # The whole history: promotion reads the annotated tag.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: .github/relkit release promote "$VERSION" --assets .cache/promoted
+      - run: .github/relkit notes "$VERSION" --output .cache/notes.md
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: .cache/promoted/*
+      - run: >-
+          gh release create "$VERSION" --verify-tag --draft --title "$VERSION"
+          --notes-file .cache/notes.md .cache/promoted/*
+      - run: .github/relkit release draft "$VERSION" --assets .cache/promoted
+```
+
+No step publishes the draft. When the local `run` is interrupted after its push, the
+draft waits, and `resume VERSION --publish` checks and publishes it.
 
 ### One invocation
 
@@ -236,7 +321,7 @@ attempt are read again, every file is hashed again and compared with the manifes
 
 The candidate is downloaded once. Any `run` that downloaded the candidate in its own
 invocation verifies from those bytes, so this also holds for `run` after a separate
-`prepare`; `resume` and `verify` downloaded nothing and download the published files.
+`prepare`; `resume` downloaded nothing and downloads the published files.
 After publication, verification takes each published
 asset from those bytes when its size and SHA-256 equal the published identity, which
 `relkit` has already matched to GitHub's signed release attestation; the signature,
@@ -257,11 +342,8 @@ GitHub's existing run, job, release and attestation APIs.
 relkit release plan v1.0.0
 relkit release run v1.0.0 --publish --plan-hash REVIEWED_SHA256
 relkit release status v1.0.0
-# For an existing publication whose files need verification, without another push:
-relkit release verify v1.0.0
+# After an interruption, or to verify a recorded publication again without another push:
 relkit release resume v1.0.0 --publish
-# After manually reviewing a CI rerun of the SAME run, explicitly accept its attempt:
-relkit release resume v1.0.0 --publish --accept-ci-attempt 2
 # Only after the owner removed the remote tag of an attempt that will never publish:
 relkit release abandon v1.0.0 --reason "CI cancelled; remote tag removed"
 # After committing a rewritten changelog entry for a published release:
@@ -269,8 +351,11 @@ relkit release notes v1.0.0
 relkit release notes v1.0.0 --publish
 ```
 
-For a vendored projection, replace `relkit` with `python .github/relkit.pyz`.
-`--root` selects the owning project. `--no-download` prevents audit-engine downloads,
+In a repository that pins its build in `.github/relkit.pin`, an installed `relkit`
+hands each command to the pinned build, and the wrappers `.github/relkit` (POSIX sh)
+and `.github/relkit.ps1` run that build without an installed `relkit`. In a tree still
+on the zipapp layout, the actions that write release state refuse and name
+`relkit update`, which moves the tree to the pin. `--root` selects the owning project. `--no-download` prevents audit-engine downloads,
 not the release asset downloads needed for verification.
 
 `plan` performs read-only Git and GitHub queries. The terminal shows the source
@@ -308,31 +393,26 @@ otherwise refuses with the unmet condition and the lock's path; see
 
 `resume` first checks actual remote identity/refs/release, including after a lost
 push response. It never adopts an unrelated tag/release or silently substitutes
-another successful CI run. A partial draft stays owned by CI: resolve its CI failure
-then resume, rather than creating a duplicate. A newer attempt of the same run needs
-the explicit flag above; its artifact attestations must also identify that attempt.
-Missing/deleted/rewritten objects require owner investigation, not automatic repair.
-Keep the same release-kit version and checkout for an unfinished run.
+another successful CI run. A complete draft the tag's run left is checked and
+published as by `run`; a draft of a failed run stays unpublished: resolve its CI failure
+rather than creating a duplicate. A rerun of the tag's run is not accepted: once the
+coordinator has observed one run and attempt, another refuses, so review it and release
+a new version. Missing/deleted/rewritten objects require owner investigation, not
+automatic repair. Keep the same release-kit version and checkout for an unfinished run:
+`resume` refuses a plan another tool version made.
 
-`verify` checks a publication from its existing local receipt without another
-tag, push or local release-preparation run. It reconciles remote identities,
-downloads assets, verifies signatures and executes the pinned smoke commands.
-It can read compatible older receipts without changing their plan/fingerprint;
-`verifier_version` identifies the tool that performed the latest check. It does
-not automatically accept a different CI attempt or change publication policy.
-If CI failed after publishing, the artifact checks can still complete, but
-overall acceptance remains incomplete and exit code is `1`. The output separates
-tag state, publication, CI, artifact verification and acceptance. Inspect the
-reported CI problems before resuming. Missing/invalid signatures still fail;
-an explicitly repeated verify can recover once a delayed signature is available.
+`release verify` is not carried for `publisher = "github-actions"` by this version: it
+refuses with `not_implemented`. `resume VERSION --publish` verifies a recorded run again
+instead, without another push. With the `github` and `directory` publishers, `verify`
+checks a publication from its local receipt, as [local releases](local-releases.md)
+describe. Missing or invalid signatures fail verification.
 
 While CI runs, the coordinator polls the selected workflow run with a backoff from
 5 to 30 seconds and reconciles the full remote state on entry, when the run
 completes and about once a minute in between. Reconciling on every poll would
 spend an hour-long wait against GitHub's secondary rate limits.
 
-Planning compares published stable tags between the local checkout and remote,
-and also published prerelease tags of the selected core when planning an RC.
+Planning compares published stable tags between the local checkout and remote.
 Unpublished candidate tags do not define a predecessor. A relevant published tag
 outside the release ancestry or with different local/remote identity requires
 explicit reconciliation.
@@ -404,8 +484,8 @@ Commit links outside editorial sections are checked for existence, matching labe
 repository, reachability and exclusion from the previous release. The conventional-changelog
 profile additionally requires each top-level change bullet to carry a matching
 commit link on its opening source line; continuation-line links render as detached
-rows and are rejected. Legacy/strict profiles cannot prove provenance for prose
-that supplies none. Standalone `notes` stays Git-free.
+rows and are rejected. The `strict` profile cannot prove provenance for prose that
+supplies none. Standalone `notes` stays Git-free.
 
 CI selection checks workflow ID/path, repository ID, push event, tag name, exact SHA,
 creation time and run attempt, then every required job. A same-named branch is
@@ -515,13 +595,16 @@ Normal checkouts use `.git/relkit/tmp/` for owned scratch space and
 `.git/relkit/releases/vX.Y.Z/` for receipts/logs. These locations are automatically
 outside the tracked tree. Audit snapshots in linked worktrees use the checkout's
 ignored `.cache/release-kit/`, never the other checkout's Git directory; the command
-refuses if that local fallback is not ignored. The release coordinator itself and
-updater do not support external Git metadata.
+refuses if that local fallback is not ignored. The release coordinator itself does not
+support external Git metadata: it refuses a linked worktree, so run it from the main
+checkout. `relkit update` also works in a linked worktree.
 
-The updater keeps its compatible `.git/relkit-update.json` receipt and recorded
-`.git/relkit-update-*/` rollback backup; downloads now stay in project-local scratch
-space. Rollback backups are intentional retained recovery data, not throwaway
-history copies. No sibling/parent backup directory is created.
+`relkit update` keeps no backups: the pin and the wrappers are tracked files, so Git
+holds their earlier state. The one-time move of a tree from the zipapp layout writes a
+record, `relkit-pyz-layout/record.json`, in the Git common directory, with the earlier
+hooks a restore needs; see [updates](updates.md). The Python implementation's update
+receipt and backups are listed by that move and left in place. Downloads stay in
+project-local scratch space. No sibling/parent backup directory is created.
 
 Engine caches default to ignored `.cache/release-kit/`. Reading an already complete,
 verified external cache or explicitly provisioned executable remains supported.
@@ -554,7 +637,7 @@ retroactively.
 Later runs preserve retained workspaces regardless of age. A timestamp cannot
 establish ownership or whether recovery data is still needed. Inspect the reported
 directory and reconcile its owned processes before explicitly removing reviewed
-residue. Receipts, logs and rollback backups are retained separately from `tmp/`.
+residue. Receipts and logs are retained separately from `tmp/`.
 
 Exit codes: `0` published and verified (cleanup can separately report retained
 files); `1` a recorded run failed a check; `2` invalid request/preconditions;

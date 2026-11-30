@@ -3,14 +3,14 @@
 `relkit notes v1.2.0 --output notes.md` extracts an entry from the project's changelog.
 Review and commit it before publication: the release coordinator publishes the
 committed entry, including those edits. Standalone extraction reads the working file
-and does not verify its Git state. With a project projection, replace `relkit` with
-`python .github/relkit.pyz`.
+and does not verify its Git state. In a repository that pins its build in
+`.github/relkit.pin`, an installed `relkit` runs the pinned build, and the wrapper
+`.github/relkit` (`.github/relkit.ps1` in PowerShell) runs it without one.
 
 `relkit notes v1.2.0 --draft` produces an entry with the project's configured generator
 and holds it to the same profile a published entry must satisfy. With `--write` it also
 inserts the validated entry into the changelog file; either way you review the entry,
-edit it and commit it, and publication reads only the committed entry. A declared
-custom generator is project code and runs with the operator's permissions.
+edit it and commit it, and publication reads only the committed entry.
 
 The command reads `[changelog]` from the root's `relkit.toml`. Relative `--changelog`
 and `--output` paths are based on that root; `--root` selects another root.
@@ -19,19 +19,16 @@ and `--output` paths are based on that root; `--root` selects another root.
 
 | Profile | Guarantee |
 | --- | --- |
-| `legacy` (default) | Original extraction, including heading-only entries and the first duplicate; also used without `relkit.toml` |
 | `strict` | Reject empty entries and duplicate headings for the requested version; leave layout to the project |
 | `conventional-changelog` | Strict checks plus the bounded layout and visible commit-link rules below |
 
-`notes --strict` enables strict validation without configuration and never weakens
-an existing `conventional-changelog` profile. A malformed policy is an error, not a fallback.
-Opt in explicitly; `cliff.toml` or generated-looking text does not enable a profile.
+Without a profile, and without `relkit.toml`, `notes` reads the entry by the `strict`
+rules. `notes --strict` never weakens an existing `conventional-changelog` profile. A
+malformed policy is an error, not a fallback. Opt in explicitly; `cliff.toml` or generated-looking text does not enable a profile.
 
-`conventional-changelog` was called `vue-like` before 0.25.0. The former name is still
-accepted and validates identically; `audit` reports it and names the current one. Change
-it at your convenience. Refusing it instead, as 0.25.0 and 0.26.0 did, left a project no
-way to move: the installed CLI could not read the new name and the candidate could not
-read the old one, so `update` failed its own post-update audit and rolled back.
+The `legacy` profile, the earlier default, and `vue-like`, the former name of
+`conventional-changelog`, are no longer read: a `relkit.toml` that names either is
+refused, and the error names it.
 
 ```toml
 [changelog]
@@ -54,32 +51,13 @@ engine = "git-cliff"
 | Form | Meaning |
 | --- | --- |
 | `engine` | A tool release-kit provisions and verifies, exactly like the scanners: one official archive, its pinned SHA-256, one executable checked against its own pinned digest. Supported: `git-cliff`. |
-| `command` | An exact argv this project supplies, run as written from the project root. Use it for anything else, including the Node tools. |
 
 The git-cliff adapter sends its output to stdout even when `cliff.toml` or the
 environment names an output file. It disables external commands in template
-preprocessors and postprocessors, and ignores `GIT_CLIFF_PREPEND`. The `command`
-form runs its declared argv exactly; review that command's own file and network effects.
-Both forms stop ordinary descendant processes when the generator exits or times out.
-
-For a project that already owns a Node generation script, declare that script's exact
-argv, for example:
-
-```toml
-[changelog.generator]
-command = ["npm", "run", "--silent", "draft-release-notes"]
-```
-
-The custom command receives no injected version or range arguments. Its script or
-project metadata must select the requested version and release boundary, print the
-entry to stdout, and produce the configured layout. Check the installed generator's
-output options: the current conventional-changelog CLI requires
-[`--stdout`](https://conventional-changelog.js.org/conventional-changelog/cli/)
-for a preview. Its stock
-[`angular` preset](https://conventional-changelog.js.org/presets/angular/)
-uses a level-one heading for a non-patch release and can add sections for breaking
-`refactor`, `docs` and other types. Adapt those writer choices to this profile, or use
-`strict` when the project's own layout is intentional.
+preprocessors and postprocessors, and ignores `GIT_CLIFF_PREPEND`. It stops ordinary
+descendant processes when git-cliff exits or times out. The `command` form of
+`[changelog.generator]`, a project's own generator argv, is withdrawn: a
+`relkit.toml` that sets it is refused.
 
 With the `conventional-changelog` profile, `cliff.toml` is optional. Without a
 `cliff.toml`, `.cliff.toml` or `.config/cliff.toml` in the project, and without
@@ -98,19 +76,15 @@ By default, git-cliff drafts the changes after the latest local tag. To select t
 release's actual predecessor, pass `--from-tag` with `--draft`:
 
 ```text
-relkit notes 1.2.0-rc.2 --draft --from-tag v1.2.0-rc.1
 relkit notes 1.2.0 --draft --from-tag v1.1.0
 ```
 
-Use the predecessor reported by `release next` or the release plan. The final example
-includes changes made before any intervening `1.2.0-rc.*` tags. Release-kit verifies
+Use the predecessor reported by `release next` or the release plan. Release-kit verifies
 that the exact local tag exists, has an unambiguous name and is reachable from `HEAD`,
 then asks git-cliff to
 treat the whole range as one entry. This overrides tag-selection, skip-tag and
 ignore-tag settings for that invocation; commit filters and the template still belong
-to the project. It does not establish which tags were published. `--from-tag` is
-supported only by the maintained git-cliff adapter; a custom command supplies its own
-range in its declared argv.
+to the project. It does not establish which tags were published.
 
 ### One line per merge
 
@@ -134,8 +108,7 @@ subject is the release note: write it as `feat(api): accept widget sizes`, not a
 git-cliff has no such mode, so release-kit asks it for its context (the range after the
 project's commit parsers and filters), keeps the first-parent commits and renders that
 context with the same template. Range selection, `--from-tag`, your `cliff.toml` or the
-built-in template all behave as with `commits`. `units = "first-parent"` needs the
-git-cliff engine; a custom `command` generator is refused, as with `--from-tag`.
+built-in template all behave as with `commits`.
 
 A merge unit can hide a change. The draft reports two cases on stderr, and in
 `data.hidden_changes` of the [JSON result](cli-json.md#version-checks-and-notes):
@@ -230,42 +203,9 @@ coordinator establish the actual publication boundary.
 
 Allowed third-level sections are `Highlights`, `Features`, `Bug Fixes`,
 `Performance Improvements`, `Reverts`, `BREAKING CHANGES` and `Breaking Changes`.
-Empty or unknown sections fail.
-
-### Headings in other languages
-
-Declare heading aliases to use the same profile with a Russian changelog, or with
-any other language. Aliases identify a section's meaning without translating or
-rewriting its text:
-
-```toml
-[changelog]
-profile = "conventional-changelog"
-
-[changelog.section_aliases]
-"Главное" = "highlights"
-"Новое" = "features"
-"Исправлено" = "fixes"
-"Производительность" = "performance"
-"Отменённые изменения" = "reverts"
-"Несовместимые изменения" = "breaking"
-```
-
-| Meaning | Default English headings | Validation |
-| --- | --- | --- |
-| `highlights` | `Highlights` | Editorial prose and bullets |
-| `features` | `Features` | Top-level bullets with commit links |
-| `fixes` | `Bug Fixes` | Top-level bullets with commit links |
-| `performance` | `Performance Improvements` | Top-level bullets with commit links |
-| `reverts` | `Reverts` | Top-level bullets with commit links |
-| `breaking` | `BREAKING CHANGES`, `Breaking Changes` | Migration prose and bullets |
-
-The existing English headings remain accepted, including historical entries. You
-can declare several aliases for one meaning. Names are exact, case-sensitive,
-nonempty single lines without surrounding whitespace; the six meaning identifiers
-in the table are fixed. An alias cannot change the meaning of an English heading.
-Use the same displayed names in your generator's groups. This setting changes
-changelog validation; CLI messages and configuration keys retain their existing names.
+Empty or unknown sections fail. `[changelog.section_aliases]`, which mapped headings
+in other languages to these sections, is withdrawn: a `relkit.toml` that sets it is
+refused.
 
 ### Change content
 
@@ -289,7 +229,7 @@ release membership**. Maintainer review and coordinator Git checks own those.
 ## Export safely
 
 ```bash
-python .github/relkit.pyz notes "$TAG" --output release-notes.md &&
+.github/relkit notes "$TAG" --output release-notes.md &&
   gh release create "$TAG" --notes-file release-notes.md
 ```
 
@@ -328,9 +268,3 @@ for the new text and still fails for a hand edit on the hosting side. Only the G
 adapters can edit notes; the directory publisher refuses. See
 [republish the notes of a published release](release-coordinator.md#republish-the-notes-of-a-published-release)
 for the preconditions and exit codes.
-
-## Python API
-
-`releasekit.release.changelog.entry_for(text, version, profile="conventional-changelog", first_version="0.1.0", section_aliases={"Исправлено": "fixes"})`
-returns the original entry or `None` when absent. Invalid entries raise
-`ChangelogError` with a one-based `line`. No Git checkout or network is required.
