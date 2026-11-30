@@ -57,15 +57,21 @@ security, and it costs the reader a concrete reference in exchange for nothing.
 - Public behaviour is what the version protects: the `relkit` command line, its exit
   codes, the finding kinds, and the `relkit.toml` schema.
 - Distributed behaviour changes require a new version and dated changelog entry.
-  `src/releasekit/__init__.py` declares the version once; packaging metadata takes it
-  from there, and `python tools/set_version.py X.Y.Z` retargets the README install
-  references. Never hand-edit a version elsewhere. The builder checks the components
-  agree and the updater refuses changed artifacts under the same version. Never replace an
-  already-published release asset with different bytes, including packaged docs.
-- The Rust `relkit` reports the `version` of its package in `crates/relkit/Cargo.toml`,
-  the file `[release] version_file` in `relkit.toml` names; dist builds its release
-  archives from that package. It stays the pre-release `1.0.0-pilot`, which the
-  `version_pattern` does not match, until the release that publishes the Rust `relkit`.
+  The release version is the `version` of the `relkit` package in
+  `crates/relkit/Cargo.toml`: the Rust `relkit` reports it, `[release] version_file`
+  in `relkit.toml` names that file and dist builds the release archives from that
+  package. Set it there, let `cargo check` without `--locked` move the `relkit` entry
+  of `Cargo.lock` with it and commit both; the release workflow's
+  `cargo fetch --locked` refuses a lock that does not match. `version_pattern` matches
+  only `X.Y.Z`, so a pre-release version there cannot be planned. The READMEs install
+  from `releases/latest/download` and name no version, so a release changes no README
+  and `tools/set_version.py` no longer touches them. Never hand-edit a version
+  elsewhere. Never replace an already-published release asset with different bytes,
+  including packaged docs: the releases are immutable, and every adopting
+  repository's pin binds each archive's size and digest. The tree of tag `v1.0.0`
+  still carries the pin of the pre-release pilot build until the commit of
+  `relkit update --release v1.0.0` after the release; CONTRIBUTING.md says how to run
+  `relkit` there.
 
 ## Python implementation freeze
 
@@ -157,23 +163,30 @@ changed. Use `python tools/parallel_tests.py --jobs 1` to reproduce a result
 sequentially, and keep new tests independent of execution order — a test that needs
 a neighbour to run first is a defect in the test, not a reason to serialize the gate.
 
-Before a distribution, provision uv explicitly (the wheel smoke installs with it)
-and run:
+A release is qualified by the tagless run of `.github/workflows/release.yml` (the
+dist build on every target's runner, the Rust gates and the candidate smoke on six
+runners) and by `relkit release prepare --ci-run`, which runs `[release] checks`,
+both publication audits, the guard check and the candidate smoke on the exact files
+that run built. docs/distribution.md ("Releasing this repository") gives the
+commands. Release coordination refuses a linked worktree: run it from the main
+checkout. Only checks of the candidate's exact bytes qualify those files for
+publication; a passing throwaway build is not transferable evidence.
+Missing requirements fail. Tests never register clients, install a real adopter's
+hook or publish. Retained evidence identifies the actual host and bytes, not an
+unexecuted OS matrix. Hosted exposure review remains separate. See CONTRIBUTING.md
+and docs/publication-review.md.
+
+The Python implementation's zipapp and wheel, which no release publishes from 1.0.0
+on, keep their development check: provision uv explicitly (the wheel smoke installs
+with it) and run:
 
 ```text
 python tools/check_distribution.py
 ```
 
-This development check runs the base gate, a working-tree test build, complete asset
-validation, CLI smoke, real-engine onboarding, the wheel installation and the
-changelog smoke. The coordinator uses `--source-only` (no uv needed) for source
-checks, then runs `--assets` with `--version` and explicit `--work-dir` on its actual
-Git-free candidate snapshot. Only checks of the candidate's exact bytes qualify those
-files for publication; a passing throwaway build is not transferable evidence.
-Missing requirements fail. Tests never register clients, install a real adopter's
-hook or publish. Retained evidence identifies the actual host and bytes, not an
-unexecuted OS matrix. Hosted exposure review remains separate. See CONTRIBUTING.md
-and docs/publication-review.md.
+It runs the base gate, a working-tree test build, complete asset validation, CLI
+smoke, real-engine onboarding, the wheel installation and the changelog smoke;
+`--source-only` needs no uv.
 
 The publication audit is additional to code checks. From source in PowerShell:
 
@@ -197,7 +210,7 @@ appear. So the commit subject is the release note: write it for a reader of the 
 and put the reasoning in the commit body. Do not hand-write a bullet and do not restate
 a commit; draft the entry, then review and commit it. Context a subject cannot carry
 goes in a `Highlights` section, which the profile exempts from the commit-link rule.
-Adopters choosing `legacy` or `strict` keep curated prose, and for them the guidance
+Adopters choosing `strict`, or no profile, keep curated prose, and for them the guidance
 stays: keep notes user-facing, preserve historical entries and move detail to linked
 references.
 
@@ -212,7 +225,7 @@ integrated head; the release session runs `release`.
 | `edit` | `python -m unittest discover -s tests -p "test_<module>.py"` with `PYTHONPATH=src`; `cargo test -p relkit --lib -- <module>::`; `cargo test -p conformance --test cases -- <word>` with `RELKIT_UNDER_TEST` set | the test module, the module of the Rust `relkit` or the conformance cases you changed |
 | `handoff` | the `edit` tests of what changed; `python -m ruff check` and `python -m ruff format --check` of the changed Python files; for a Rust change `cargo fmt --all --check`, `cargo clippy -p <crate> --all-targets -- -D warnings` of each changed crate, and the conformance cases of what changed, by word, on both ledgers: `RELKIT_UNDER_TEST` naming `target/debug/relkit-reference` with `RELKIT_UNDER_TEST_PYTHON` and `RELKIT_CONFORMANCE_LEDGER=reference`, then `target/debug/relkit` after `cargo build -p relkit` with `RELKIT_CONFORMANCE_LEDGER=rust` | what the task changed |
 | `integration` | `python tools/check.py`, or `python tools/check.py --rust` when the integrated work touches no Python | every gate of the base runner |
-| `release` | `python tools/check_distribution.py` and the publication audit | the distribution checks under Verification commands |
+| `release` | `relkit release prepare vX.Y.Z --ci-run RUN_ID`, then `plan` and `run`, as docs/distribution.md ("Releasing this repository") gives them | the release set the release workflow built, with the checks, audits and smoke under Verification commands |
 
 Documents are `docs/` and the root `*.md` files except `README*.md` and
 `CHANGELOG.md`, which tests read. A change to these alone runs the publication

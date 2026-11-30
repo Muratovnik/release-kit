@@ -42,6 +42,21 @@ python -m pip install --disable-pip-version-check --requirement requirements-dev
 No editable application install is needed: the runners set the source path.
 Keep cache/temp overrides local to this shell, not global settings.
 
+## Running relkit in this repository
+
+This repository pins its own `relkit` build in `.github/relkit.pin`. An installed
+`relkit`, and a `relkit` built from this source, hand each command to that pinned
+build unless `RELKIT_DELEGATE=0` is set; the wrappers `.github/relkit` and
+`.github/relkit.ps1` run it directly. They work from `main`. The tree of tag `v1.0.0`
+still carries the pin of the pre-release pilot build, which no release publishes,
+until the commit of `relkit update --release v1.0.0` that follows the release: in a
+checkout of that tag the pinned build cannot be downloaded, so run a `relkit` you
+installed or built with `RELKIT_DELEGATE=0`.
+
+To install the released `relkit`, follow the [README](README.md#install); the
+[verified install path](docs/distribution.md#integrity-and-trust) checks the
+archive with `gh` before it runs.
+
 ## Checks
 
 For CLI development, run `python tools/check.py`. It runs stdlib tests, Ruff lint
@@ -59,7 +74,9 @@ tests run through it as the `tests` kind of `.heavy-gate.toml`, and `cargo clipp
 the check exits 75 and says why, and `HEAVY_GATE_WAIT=1` waits instead. Everywhere
 else they run directly.
 
-For the full development check, install `uv` on PATH using its
+The Python implementation's zipapp and wheel, which no release publishes from 1.0.0
+on, keep their development check while that implementation is in the tree. Install
+`uv` on PATH using its
 [official instructions](https://docs.astral.sh/uv/getting-started/installation/), then run:
 
 ```text
@@ -74,15 +91,16 @@ The source phase alone (`--source-only`) needs neither uv nor the network.
 Successful run fixtures below `.cache/release-kit-checks/` are removed; failed checks,
 unknown run-root entries and leftover process scratch are retained for inspection.
 Compact JSON reports remain in `reports/`, and their summary is printed to the job
-log. See [distribution](docs/distribution.md) for storage, locking and explicit
-snapshot-parent behavior.
+log.
 
-The local release coordinator checks source with `--source-only`, then checks its
-actual committed-source candidate with `--assets`, `--version` and `--work-dir`.
-The manual release workflow follows the same order: source matrix, one candidate
-build, one package matrix. It does not also qualify throwaway builds on each OS.
-The separate manual check workflow retains the full development check. Neither
-workflow runs automatically on pushes/PRs/tags or publishes a release.
+A release of the native `relkit` is built and tested by `.github/workflows/release.yml`
+and published by the maintainer's local coordinator; see
+[releasing this repository](docs/distribution.md#releasing-this-repository). The
+release workflow runs on a manual dispatch with the version, which builds and tests
+the release set on every target's runner, and on the push of a `v*` tag, which drafts
+the release from that set; the local `relkit release run` checks and publishes the
+draft. The separate check workflow runs only on a manual dispatch. Neither workflow
+runs on pushes of branches or on PRs, and neither publishes a release.
 
 ## Change and release discipline
 
@@ -90,11 +108,15 @@ Keep patches focused. Add regression tests at the affected boundary; a mocked
 process returning zero does not establish startup or real dependency integration.
 Report actual commands, outcomes and missing verification, including platform gaps.
 
-Add user-facing changes under `Unreleased`, with required action and compatibility
-first. Link engineering detail instead of rewriting history. Before distributing
-new bytes, advance all component versions and add the dated entry as described in
-[distribution](docs/distribution.md). Never replace published assets under an old
-version, including documentation-only rebuilds.
+Write each commit subject for a reader of the release: a release's dated changelog
+entry is drafted from the commits of its range (see AGENTS.md), and context a subject
+cannot carry goes in that entry's `Highlights`. Link engineering detail instead of
+rewriting history. A release sets its version once, in `crates/relkit/Cargo.toml`,
+and `Cargo.lock` moves with it, as
+[identity and build](docs/distribution.md#identity-and-build) describes. The READMEs
+install from `releases/latest/download` and name no version, so a release changes no
+README and `tools/set_version.py` does not touch them. Never replace published
+assets under an old version, including documentation-only rebuilds.
 
 Publishing, changing visibility and rewriting history are separate maintainer
 actions. Opening or merging a PR does not authorize them. Tests use disposable
