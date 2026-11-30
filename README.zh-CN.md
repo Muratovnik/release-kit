@@ -168,6 +168,9 @@ Expand-Archive $zip -DestinationPath relkit
   如何撤销迁移见[更新指南](docs/zh-CN/updates.md)。此后，原来运行
   `python .github/relkit.pyz` 的 CI 步骤改为以相同参数运行 `.github/relkit`，在 PowerShell
   中则运行 `.github/relkit.ps1`。
+- 从 1.0.0 起的发布版本不再分发任何 Python 模块。从 zipapp 导入这些模块的代码，例如导入
+  `releasekit.config` 的测试，会随迁移失效；受支持的接口是 `relkit` 命令及其
+  [JSON 结果](docs/cli-json.md)（英文）。
 
 ## 在既有项目中的第一次检查
 

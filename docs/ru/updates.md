@@ -221,7 +221,10 @@ relkit update --refresh-guard --plan-hash HASH
 - отслеживаемые файлы, которые ещё упоминают `relkit.pyz`, например workflow CI, который
   выполняет `python .github/relkit.pyz audit`: пусть они вызывают `.github/relkit audit`.
   Изменение релизного workflow, который закрепляет защита, потребует затем
-  `relkit update --refresh-guard`.
+  `relkit update --refresh-guard`. Код среди них, который импортирует модули Python из
+  zipapp, например `releasekit.config` или `releasekit.exposure.rules`, с переходом
+  перестаёт работать: 1.0.0 не распространяет модулей Python, а поддерживаемая
+  поверхность — команда `relkit` и её [результат JSON](../cli-json.md) (English).
 
 Перенос отказывает, ничего не меняя:
 

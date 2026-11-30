@@ -187,6 +187,10 @@ Releases before 1.0.0 were a Python package: a wheel installed with
   start no Python. The [update guide](docs/updates.md) gives the details and how to undo
   the move. CI steps that ran `python .github/relkit.pyz` then run `.github/relkit`, or
   `.github/relkit.ps1` in PowerShell, with the same arguments.
+- Releases from 1.0.0 on distribute no Python modules. Code that imports them from the
+  zipapp, such as a test that imports `releasekit.config`, stops working with the move;
+  the supported surface is the `relkit` command and its
+  [JSON result](docs/cli-json.md).
 
 ## First check in an existing project
 

@@ -179,7 +179,9 @@ Python。在做出第一处改动之前，它会写下一份关于所替换内�
   需要它们时删除；
 - 仍提到 `relkit.pyz` 的被跟踪文件，例如运行 `python .github/relkit.pyz audit` 的 CI workflow：
   请让它们改为运行 `.github/relkit audit`。随后，对防护所固定的发布 workflow 的改动需要
-  `relkit update --refresh-guard`。
+  `relkit update --refresh-guard`。其中从 zipapp 导入 Python 模块的代码，例如导入
+  `releasekit.config` 或 `releasekit.exposure.rules`，会随迁移失效：1.0.0 不再分发任何 Python
+  模块，受支持的接口是 `relkit` 命令及其 [JSON 结果](../cli-json.md)（英文）。
 
 迁移在做出任何改动之前，会在以下情况拒绝执行：
 

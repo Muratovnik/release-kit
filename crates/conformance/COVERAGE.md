@@ -588,7 +588,7 @@ files are what a step before wrote. The Python tests these cases replace are in
 | a version that is not SemVer refused before the plan is read | port | `release-a-malformed-version-is-refused` |
 | `release next`: publications of equal SemVer precedence (build metadata only) refused | port | `release-next-equal-precedence-publications-refuse` |
 | prerelease versions, `release next --prerelease`, RC boundaries and prerelease drafts | withdrawn | — |
-| the build of release-kit's own wheel and zipapp from committed inputs | withdrawn | — |
+| the build of release-kit's own wheel and zipapp from committed inputs, and the Python modules they made importable, such as `releasekit.config` and `releasekit.exposure.rules` | withdrawn | — |
 
 ## Release-note drafts (`notes --draft`, `--from-tag`, `--write`)
 

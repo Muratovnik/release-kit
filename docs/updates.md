@@ -211,7 +211,10 @@ as they are:
 - the tracked files that still mention `relkit.pyz`, such as a CI workflow that runs
   `python .github/relkit.pyz audit`: make them run `.github/relkit audit` instead. A
   change to the release workflow the guard pins then needs
-  `relkit update --refresh-guard`.
+  `relkit update --refresh-guard`. Code among them that imports the Python modules from
+  the zipapp, such as `releasekit.config` or `releasekit.exposure.rules`, stops working
+  with the move: 1.0.0 distributes no Python modules, and the supported surface is the
+  `relkit` command and its [JSON result](cli-json.md).
 
 The move refuses, before it changes anything:
 
