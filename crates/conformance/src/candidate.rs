@@ -9,7 +9,8 @@
 //!    target of `dist-workspace.toml`, `sha256.sum` and the two installers.
 //! 2. `sums`: each archive's SHA-256 is its line of `sha256.sum`, and that file names
 //!    no other `relkit-*` file.
-//! 3. `layout`: each archive holds the executable where the release's layout puts it.
+//! 3. `layout`: each archive holds the executable where the release's layout puts it,
+//!    and beside it the license files every copy must carry ([`LICENSE_FILES`]).
 //! 4. `unpacked`: the executable from this host's archive reports VERSION.
 //! 5. `installer`: this host's installer installs from a local server over ASSETS into
 //!    a scratch directory, and the installed relkit reports VERSION.
@@ -28,7 +29,8 @@
 //!
 //! The release's layout is stated here, apart from relkit's own reading of it, so the
 //! smoke is an independent oracle: `relkit-<target>.tar.gz` holds `relkit-<target>/relkit`,
-//! `relkit-<target>.zip` holds `relkit.exe` at its root.
+//! `relkit-<target>.zip` holds `relkit.exe` at its root, each with its license files
+//! beside it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
@@ -99,13 +101,23 @@ pub fn executable_file(target: &str) -> &'static str {
     }
 }
 
+/// The license files each archive carries beside the executable: release-kit's own
+/// license, and the notices of the crates linked into the executable, whose licenses
+/// require their text to travel with every copy.
+pub const LICENSE_FILES: [&str; 2] = ["LICENSE", "THIRD-PARTY-LICENSES.md"];
+
+/// Where `file`, shipped beside the executable, sits inside the archive for `target`.
+pub fn beside_executable(target: &str, file: &str) -> String {
+    if is_windows_target(target) {
+        file.to_owned()
+    } else {
+        format!("relkit-{target}/{file}")
+    }
+}
+
 /// Where the executable sits inside the archive for `target`.
 pub fn executable_member(target: &str) -> String {
-    if is_windows_target(target) {
-        "relkit.exe".to_owned()
-    } else {
-        format!("relkit-{target}/relkit")
-    }
+    beside_executable(target, executable_file(target))
 }
 
 /// The targets `[dist] targets` of a dist configuration names.
@@ -255,9 +267,9 @@ pub struct Member {
 }
 
 /// Refuse unless the archive of `target` holding `members` follows the release's
-/// layout: the executable as a regular file at its place, every member of a tar.gz
-/// inside its directory, every member of a ZIP at its root, and no other member with
-/// the executable's name.
+/// layout: the executable and the [`LICENSE_FILES`] as regular files at their places,
+/// every member of a tar.gz inside its directory, every member of a ZIP at its root,
+/// and no other member with the executable's name.
 pub fn check_layout(target: &str, members: &[Member]) -> Result<(), String> {
     let archive = archive_name(target);
     let executable = executable_member(target);
@@ -267,6 +279,21 @@ pub fn check_layout(target: &str, members: &[Member]) -> Result<(), String> {
             return Err(format!("{archive}: {executable} is not a regular file"));
         }
         Some(_) => {}
+    }
+    let missing: Vec<String> = LICENSE_FILES
+        .iter()
+        .map(|file| beside_executable(target, file))
+        .filter(|place| {
+            !members
+                .iter()
+                .any(|member| member.name == *place && member.kind == Kind::File)
+        })
+        .collect();
+    if !missing.is_empty() {
+        return Err(format!(
+            "{archive} has no {} as a regular file",
+            missing.join(", ")
+        ));
     }
     let directory = format!("relkit-{target}");
     let placed = |member: &Member| {
@@ -1269,6 +1296,22 @@ mod tests {
         }
     }
 
+    /// `members` and the license files of the archive of `target`.
+    fn licensed(target: &str, members: &[Member]) -> Vec<Member> {
+        let mut all = members.to_vec();
+        let directory = if is_windows_target(target) {
+            String::new()
+        } else {
+            format!("relkit-{target}/")
+        };
+        all.push(member(&format!("{directory}LICENSE"), Kind::File));
+        all.push(member(
+            &format!("{directory}THIRD-PARTY-LICENSES.md"),
+            Kind::File,
+        ));
+        all
+    }
+
     #[test]
     fn archives_in_the_release_layout_pass() {
         let tar = [
@@ -1276,12 +1319,53 @@ mod tests {
             member(&format!("relkit-{LINUX}/relkit"), Kind::File),
             member(&format!("relkit-{LINUX}/README.md"), Kind::File),
         ];
-        assert_eq!(check_layout(LINUX, &tar), Ok(()));
+        assert_eq!(check_layout(LINUX, &licensed(LINUX, &tar)), Ok(()));
         let zip = [
             member("CHANGELOG.md", Kind::File),
             member("relkit.exe", Kind::File),
         ];
-        assert_eq!(check_layout(WINDOWS, &zip), Ok(()));
+        assert_eq!(check_layout(WINDOWS, &licensed(WINDOWS, &zip)), Ok(()));
+    }
+
+    #[test]
+    fn an_archive_without_its_license_files_fails_the_layout() {
+        let tar = [
+            member(&format!("relkit-{LINUX}/relkit"), Kind::File),
+            member(&format!("relkit-{LINUX}/LICENSE"), Kind::File),
+        ];
+        let problem = check_layout(LINUX, &tar).expect_err("no notices");
+        assert!(
+            problem.ends_with(&format!(
+                "has no relkit-{LINUX}/THIRD-PARTY-LICENSES.md as a regular file"
+            )),
+            "{problem}"
+        );
+        let zip = [member("relkit.exe", Kind::File)];
+        let problem = check_layout(WINDOWS, &zip).expect_err("no license files");
+        assert!(
+            problem.ends_with("has no LICENSE, THIRD-PARTY-LICENSES.md as a regular file"),
+            "{problem}"
+        );
+        // In the wrong place, or as a directory, a license file is still missing.
+        let zip = [
+            member("relkit.exe", Kind::File),
+            member("LICENSE", Kind::File),
+            member("docs/THIRD-PARTY-LICENSES.md", Kind::File),
+        ];
+        let problem = check_layout(WINDOWS, &zip).expect_err("misplaced notices");
+        assert!(
+            problem.ends_with("has no THIRD-PARTY-LICENSES.md as a regular file"),
+            "{problem}"
+        );
+        let tar = [
+            member(&format!("relkit-{LINUX}/relkit"), Kind::File),
+            member(&format!("relkit-{LINUX}/LICENSE"), Kind::File),
+            member(
+                &format!("relkit-{LINUX}/THIRD-PARTY-LICENSES.md/"),
+                Kind::Directory,
+            ),
+        ];
+        assert!(check_layout(LINUX, &tar).is_err());
     }
 
     #[test]
@@ -1303,7 +1387,7 @@ mod tests {
             member(&format!("relkit-{LINUX}/bin/relkit"), Kind::File),
             member("README.md", Kind::File),
         ];
-        let problem = check_layout(LINUX, &tar).expect_err("misplaced");
+        let problem = check_layout(LINUX, &licensed(LINUX, &tar)).expect_err("misplaced");
         assert!(
             problem.ends_with(&format!("layout: relkit-{LINUX}/bin/relkit, README.md")),
             "{problem}"
@@ -1320,7 +1404,8 @@ mod tests {
             member("relkit.exe", Kind::File),
             member("docs/README.md", Kind::File),
         ];
-        let problem = check_layout(WINDOWS, &zip).expect_err("zip subdirectory");
+        let problem =
+            check_layout(WINDOWS, &licensed(WINDOWS, &zip)).expect_err("zip subdirectory");
         assert!(problem.ends_with("layout: docs/README.md"), "{problem}");
 
         // The executable's name on a directory or a link.
