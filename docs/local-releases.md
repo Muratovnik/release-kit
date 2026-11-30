@@ -107,10 +107,12 @@ server. If the checkout differs from your working one, account for its exact com
 dependencies and hooks first. A timeout or lost connection during publication is an unknown remote
 outcome, not proof that nothing was pushed: read `release status` first, then `resume`.
 
-Release versions are stable SemVer versions such as `1.2.0`; the optional `v` prefix
-is tag syntax and the recorded version has no prefix. Pre-releases are not supported:
-`release next` refuses `--prerelease`, and no release path is specified for a version
-such as `1.0.0-rc.1`.
+Release versions are SemVer versions such as `1.2.0`; the optional `v` prefix
+is tag syntax and the recorded version has no prefix. `release next` proposes stable
+versions only and refuses `--prerelease`. A pre-release version such as `1.0.0-rc.1`,
+named explicitly, is released like any other, and the `github` publisher marks it as a
+pre-release on GitHub; no conformance case specifies that path. See
+[select a version](release-coordinator.md#select-a-version-and-prepare-a-candidate).
 
 When drafting notes, pass the `previous.tag` from `release next` or the plan
 explicitly as `notes --draft --from-tag TAG`; the newest Git tag may be an

@@ -158,9 +158,15 @@ ancestry, local/remote published-tag drift, or a deleted/replaced release known 
 local receipts requires explicit reconciliation. A release deleted before this
 checkout ever observed it cannot be distinguished from an unpublished tag.
 
-Pre-releases are not supported: `release next` refuses `--prerelease`, and no release
-path is specified for a pre-release version such as `1.0.0-rc.1`. Pre-release
-publication, its `rc.N` numbering and its predecessor rules are withdrawn from 1.0.0.
+`release next` proposes stable versions only, and every action refuses `--prerelease`.
+A pre-release version such as `1.0.0-rc.1`, named to `plan` and `run`, is not refused,
+though no conformance case specifies that path. It is planned like any other version: it
+must advance the latest publication on this ancestry, where a published pre-release
+counts only for a pre-release of the same `X.Y.Z`. On GitHub the release carries the
+pre-release flag: the `github` publisher sets it, and the checks before and after
+publication require it, so with `publisher = "github-actions"` the tag's workflow must
+create its draft with `gh release create --prerelease`, or `run` refuses the draft. The
+Python releases' `rc.N` numbering is withdrawn from 1.0.0.
 
 Curate and commit the requested version and notes before preparation. The heading
 compares against the published predecessor. Commit-linked changes from skipped
