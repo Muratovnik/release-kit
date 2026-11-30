@@ -1107,11 +1107,39 @@ impl World {
                 .unwrap_or_default()
                 .to_owned()
         };
-        Ok((
-            (),
-            format!("found: {}; clean: {}", summary(&found), summary(&clean)),
-        ))
+        // A download that needed another attempt passes, so its report would vanish with the
+        // stderr of a passing audit: it stays visible as a warning of the run.
+        let retried: Vec<&str> = [&found, &clean]
+            .into_iter()
+            .flat_map(|output| retried_downloads(&output.stderr))
+            .collect();
+        for line in &retried {
+            println!("::warning::{}", workflow_escaped(line));
+        }
+        let mut detail = format!("found: {}; clean: {}", summary(&found), summary(&clean));
+        if !retried.is_empty() {
+            detail.push_str(&format!(
+                "; {} engine download attempt(s) failed and were tried again",
+                retried.len()
+            ));
+        }
+        Ok(((), detail))
     }
+}
+
+/// The lines in which `relkit audit` reports a failed engine download it tries again.
+fn retried_downloads(stderr: &str) -> impl Iterator<Item = &str> {
+    stderr
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("relkit audit: download of ") && line.contains(" failed: "))
+}
+
+/// `text` as the message of a GitHub Actions workflow command.
+fn workflow_escaped(text: &str) -> String {
+    text.replace('%', "%25")
+        .replace('\r', "%0D")
+        .replace('\n', "%0A")
 }
 
 #[cfg(test)]
@@ -1512,6 +1540,23 @@ mod tests {
         assert!(names_version(line, "1.0.0-pilot"));
         assert!(!names_version(line, "1.0.0"));
         assert!(!names_version("release-kit 1.0.0-pilot2", "1.0.0-pilot"));
+    }
+
+    #[test]
+    fn a_retried_engine_download_is_kept_as_a_workflow_warning() {
+        let stderr = "relkit audit: download of lychee-aarch64-unknown-linux-gnu.tar.gz, \
+                      attempt 1 of 3, failed: SHA-256 mismatch (received 4096 bytes from \
+                      release-assets.githubusercontent.com); trying again in 1s\n\
+                      relkit audit: 100% of the files checked\n\
+                      relkit audit: no findings\n";
+        let retried: Vec<&str> = retried_downloads(stderr).collect();
+        assert_eq!(retried.len(), 1, "{retried:?}");
+        assert!(retried[0].contains("attempt 1 of 3"), "{}", retried[0]);
+        assert_eq!(retried_downloads("relkit audit: no findings\n").count(), 0);
+        assert_eq!(
+            workflow_escaped("100% done\r\nnext"),
+            "100%25 done%0D%0Anext"
+        );
     }
 
     #[test]
