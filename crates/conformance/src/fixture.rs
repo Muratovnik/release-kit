@@ -70,9 +70,15 @@ impl Scratch {
             std::fs::create_dir_all(directory)
                 .map_err(|error| format!("cannot create {}: {error}", directory.display()))?;
         }
+        // No automatic maintenance: recent Git starts it detached after a commit, a
+        // fetch or a push into the scratch remote, and a case's verdict must not depend
+        // on whether that process still holds a runner's inherited descriptors.
         let global_config = home.join("gitconfig");
-        std::fs::write(&global_config, "")
-            .map_err(|error| format!("cannot write {}: {error}", global_config.display()))?;
+        std::fs::write(
+            &global_config,
+            "[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n",
+        )
+        .map_err(|error| format!("cannot write {}: {error}", global_config.display()))?;
         let mut environment: Vec<(OsString, OsString)> = std::env::vars_os()
             .filter(|(name, _)| {
                 let name = name.to_string_lossy();
