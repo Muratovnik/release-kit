@@ -504,8 +504,13 @@ impl Running {
     }
 
     /// Wait for the wrapper, for at most 120 s from its start.
-    pub fn finish(mut self) -> Result<Run, String> {
-        let deadline = self.started + Duration::from_secs(120);
+    pub fn finish(self) -> Result<Run, String> {
+        self.finish_within(Duration::from_secs(120))
+    }
+
+    /// Wait for the wrapper, for at most `limit` from its start.
+    pub fn finish_within(mut self, limit: Duration) -> Result<Run, String> {
+        let deadline = self.started + limit;
         let status = loop {
             if let Some(status) = self
                 .child
@@ -516,7 +521,7 @@ impl Running {
             }
             if Instant::now() > deadline {
                 kill_tree(&mut self.child);
-                return Err("the wrapper ran longer than 120 s".to_owned());
+                return Err(format!("the wrapper ran longer than {} s", limit.as_secs()));
             }
             std::thread::sleep(Duration::from_millis(10));
         };
@@ -525,10 +530,30 @@ impl Running {
         Ok(Run {
             code: status.code(),
             stdout: self.stdout.join().unwrap_or_default(),
-            stderr: self.stderr.join().unwrap_or_default(),
+            stderr: without_msys_tmp_warning(self.stderr.join().unwrap_or_default()),
             elapsed,
         })
     }
+}
+
+/// Standard error without the line Git Bash prints when its `/tmp` is gone.
+///
+/// The MSYS runtime mounts `/tmp` once for all MSYS processes alive together, at the
+/// `TMP` of the first of them, not at each one's own. While tests run side by side,
+/// that can be another test's scratch directory, removed when that test ends; each
+/// bash started after that warns `bash.exe: warning: could not find /tmp, please
+/// create!` before the wrapper runs. The line is the shell's, not the wrapper's.
+fn without_msys_tmp_warning(stderr: Vec<u8>) -> Vec<u8> {
+    const WARNING: &[u8] = b": warning: could not find /tmp, please create!";
+    if !cfg!(windows) {
+        return stderr;
+    }
+    stderr
+        .split_inclusive(|byte| *byte == b'\n')
+        .filter(|line| !line.trim_ascii_end().ends_with(WARNING))
+        .flatten()
+        .copied()
+        .collect()
 }
 
 /// One finished run of a wrapper.
@@ -679,4 +704,27 @@ pub fn wait_for(
         std::thread::sleep(Duration::from_millis(20));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::without_msys_tmp_warning;
+
+    #[test]
+    #[cfg(windows)]
+    fn git_bash_warnings_about_a_missing_tmp_are_not_the_wrappers() {
+        let stderr = b"bash.exe: warning: could not find /tmp, please create!\r\n\
+bash.exe: warning: could not find /tmp, please create!\n\
+relkit wrapper: no pin beside the wrapper: /tmp/x\n";
+        assert_eq!(
+            without_msys_tmp_warning(stderr.to_vec()),
+            b"relkit wrapper: no pin beside the wrapper: /tmp/x\n"
+        );
+    }
+
+    #[test]
+    fn other_lines_are_kept_as_they_are() {
+        let stderr = b"relkit wrapper: could not find /tmp, please create!\nlast";
+        assert_eq!(without_msys_tmp_warning(stderr.to_vec()), stderr);
+    }
 }

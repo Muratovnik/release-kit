@@ -401,6 +401,11 @@ fn an_entry_published_during_a_download_is_kept_and_run(shell: &Shell) -> Outcom
     })
 }
 
+/// How long one of the racing runs may take. Twelve Windows PowerShell runs, each
+/// starting with the scratch tree's empty profile, share a hosted runner's few cores:
+/// one of them there has run longer than the 120 s a single run gets.
+const RACE_LIMIT: Duration = Duration::from_secs(600);
+
 fn twelve_runs_race_to_one_entry(shell: &Shell) -> Outcome {
     for round in 0..10 {
         let tree = host_tree()?;
@@ -408,7 +413,9 @@ fn twelve_runs_race_to_one_entry(shell: &Shell) -> Outcome {
             .map(|_| tree.spawn_capturing(shell, &["race"]))
             .collect::<Result<_, _>>()?;
         for (index, run) in runs.into_iter().enumerate() {
-            let run = run.finish()?;
+            let run = run
+                .finish_within(RACE_LIMIT)
+                .map_err(|problem| format!("round {round}, run {index}: {problem}"))?;
             ensure(run.code == Some(0), || {
                 format!("round {round}, run {index}: {run}")
             })?;
