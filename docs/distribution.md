@@ -156,13 +156,14 @@ build the committed pin names.
 `gh workflow run release.yml --ref main -f version=vX.Y.Z` starts these jobs, each named
 in `[release] candidate_jobs`:
 
-- `build (<runner>, <target>)`, one per row of the table above: dist 0.34.0 from its
-  official archive, refused unless its SHA-256 is the digest recorded in
-  `.github/actions/dist/action.yml`; `cargo fetch --locked`;
+- `build (<runner>, <target>)`, one per row of the table above: dist 0.34.0, which the
+  workflow installs from its official release archive and refuses unless the archive's
+  SHA-256 is the digest the workflow records; `cargo fetch --locked`;
   `dist build --artifacts=local` for the target; the candidate smoke
   `relkit-candidate-smoke`, built for the same target.
-- `global`: `dist build --artifacts=global` over every target's manifest, which writes
-  `sha256.sum` and the installers; its artifact is the release set.
+- `global`: dist installed the same way, then `dist build --artifacts=global` over
+  every target's manifest, which writes `sha256.sum` and the installers; its artifact
+  is the release set.
 - `test (<runner>)` on `ubuntu-22.04`, `windows-2022` and `macos-15`:
   `python tools/check.py --rust`, prepared by `.github/actions/gates/action.yml`.
 - `smoke (<runner>, <target>)` on six runners, the five build runners and
