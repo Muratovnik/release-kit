@@ -1,150 +1,190 @@
 # 项目更新与恢复
 
-[英文版](../updates.md)是规范版本。每个接入项目各自跟踪自己的 `.github/relkit.pyz`。更新
-源仓库、Python 包或某一个接入项目，都不会更新其他项目。首次安装请使用
-[快速上手](../../README.zh-CN.md#在既有项目中的第一次检查)。
+[英文版](../updates.md)是规范版本。每个接入项目都在自己的 `.github/relkit.pin` 中固定它所运行的
+relkit。`relkit update` 会在你复核其计划之后，把这份固定移到另一个发布版本，或重新固定仓库的防护。
+它只改动本仓库的工作树和钩子：更新一个仓库不会更新其他仓库，也不会更新你机器上安装的 relkit；
+后者通过再次运行[安装程序](../../README.zh-CN.md#安装)来更新。首次检查请使用
+[快速上手](../../README.zh-CN.md#在既有项目中的第一次检查)。仍在使用 Python 版本的仓库
+需要一次性迁移到固定文件；参见[从 Python 版本迁移](#从-python-版本迁移)。
+
+## 固定文件与包装脚本
+
+采用固定文件布局的仓库跟踪三个文件：
+
+- `.github/relkit.pin` 指定发布版本：它的版本号、下载地址，以及每个目标平台的压缩包及其字节
+  大小和 SHA-256 摘要。
+- `.github/relkit`（POSIX sh）与 `.github/relkit.ps1`（Windows PowerShell 5.1 与 PowerShell 7）
+  读取旁边的固定文件，并运行其中为本系统指定的构建。在 ARM 上的 Windows 中，若固定文件没有
+  指定 ARM 构建，它们会运行 x64 构建，由 Windows 以模拟方式执行。
+
+包装脚本从按用户划分的缓存中运行构建，缓存条目以压缩包的摘要命名：Linux 上是
+`${XDG_CACHE_HOME:-~/.cache}/relkit/bin`，macOS 上是 `~/Library/Caches/relkit/bin`，Windows 上是
+`%LOCALAPPDATA%\relkit\bin`。缓存未命中时，它会下载固定的压缩包，最多尝试三次，先按固定文件
+校验大小、再校验摘要，然后把构建加入缓存，绝不覆盖已有条目。包装脚本自身失败时以退出码 `3`
+结束，消息以 `relkit wrapper:` 开头，标准输出为空：relkit 本身并未运行。
+
+`relkit update` 会写入这三个文件，在 `.gitattributes` 中加入让它们在任何检出中都保持 LF 的行，
+并以 100755 模式把 `.github/relkit` 加入索引。请像审查代码一样审查对它们的改动：
+[仓库防护](audit.md#仓库防护)固定了它们。
+
+在带有固定文件的仓库中，已安装的 `relkit` 会把除 `relkit update` 之外的所有命令交给固定的构建，
+因此 `relkit audit`、`.github/relkit audit` 与 `.github/relkit.ps1 audit` 运行的是同一个构建。
+`RELKIT_DELEGATE=0` 会保留已安装的 relkit，例如用来审计一个你尚不信任其固定文件的检出。
 
 ## 更新一个项目
 
-在包含 0.6.0 或更新版本投影副本的项目中，一条命令就够了：
+在仓库工作树的根目录中，先预览计划，再应用它：
 
 ```text
-python .github/relkit.pyz update
+relkit update --dry-run
+relkit update
 ```
 
-它会下载最新发布版本，打印计划（新旧版本、投影副本与既有自有防护的路径和 SHA-256，以及防护将
-重新固定的策略输入），询问 `Apply these changes? [y/N]`，然后才执行。回答之前不会写入任何内容。
-`--dry-run` 打印同一份计划后即停止。
+不带 `--release` 时，更新采用构建所指定仓库的最新已发布版本；`--release v1.2.3` 选择某个特定
+版本。它会下载该版本的 `sha256.sum` 以及其中列出的每个 `relkit-<target>` 压缩包，按
+`sha256.sum` 校验每个压缩包，并规划新的固定文件。代理取自 `HTTPS_PROXY` 及相关变量。
+`relkit update` 运行的是已安装的 relkit，而不是固定的构建；`.github/relkit update` 则运行固定
+构建自己的更新。
 
-如果已安装 Python 包，等价命令是 `relkit update`。两者都只更新本项目的投影副本，而不会更新
-全局 Python 包、源码检出、其他项目、策略或 CI。过程中不会创建任何别名或全局安装。
+计划会给出其模式（`version`、`refresh`、`current` 或 `move`）、新旧版本、它要创建、写入或删除的
+每个文件及其摘要与模式、防护将新接受的每个受防护输入，以及它写入防护的内容。随后它询问
+`Apply these changes? [y/N]`。`--dry-run` 打印同一份计划及其哈希后即停止：它不运行候选构建，
+也不向工作树或钩子写入任何内容。
 
-默认来源是分发构建器记录下来的 GitHub 仓库。当没有记录来源，或需要显式选择另一个受信任的
-发布者时，使用 `--repository OWNER/REPO`。`--release v0.6.0` 选择某个特定的稳定发布版本；
-否则使用最新的非预发布版本。分支或标签不是更新来源：发布者必须把 `relkit.pyz` 作为构件附加
-到已发布的版本上。更新程序会拒绝降级，也会拒绝声称是已安装版本但字节不同的构件。
+没有终端时，更新会拒绝执行且不做任何改动，除非在你复核计划之后提供 `--yes`。
+`--plan-hash HASH`（`--dry-run` 打印的哈希）把这次运行绑定到恰好那份计划；若此后发布版本、
+文件或防护发生变化则拒绝。`--json` 从不询问，需要 `--yes` 或 `--dry-run`；计划位于 `data.plan`，
+其哈希位于 `data.plan_sha256`，参见 [reviewed plans](../cli-json.md#reviewed-update-plans)（英文）。
+项目自身规定所需的钩子许可依然是必需的：该参数记录确认，并不授予许可。
 
-GitHub 传输使用可选的 `gh` CLI 及其既有认证，包括对私有仓库的访问。认证与发布下载由原生
-CLI 负责；release-kit 不保存令牌，也不引入新的认证流程。
-[发布元数据](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)、
-[构件摘要](https://docs.github.com/en/rest/releases/assets)与
-[下载结果](https://cli.github.com/manual/gh_release_download)在大小、摘要、内嵌仓库与版本
-上必须一致。缺失摘要会被拒绝。这是针对受信任发布者的完整性校验，而不是独立的发布者签名。
-发布协调器的签名发布校验是另一项独立操作。
+在下载发布版本之前，更新会在以下情况拒绝执行：
 
-对于离线或本地构建的候选构件，请提供一个独立复核过的摘要：
+- `--root` 不是其工作树的顶层；
+- 工作树尚未为 release-kit 配置：它既没有固定文件，也没有 Python 版本的 zipapp；
+- 某个被跟踪的文件有改动（未跟踪的文件不算，也不会 stash 任何内容）；
+- 之前的某次更新或迁移没有完成；
+- 已安装防护，而钩子位置上有无法重写的内容：release-kit 未写入的 pre-push 钩子，或不把调用
+  转交给防护的 `core.hooksPath` 调度器。
+
+它同样可以在链接工作树中运行，并且不会改动其他工作树的固定文件。
+
+确认之后，它写入固定文件、包装脚本和 `.gitattributes` 行，只把这些文件加入索引，并运行新构建
+两次：`--version` 必须给出该发布版本，对工作树的审计必须通过（`--no-download` 会传给这次审计，
+禁止下载引擎）。如果已安装防护，它随后像 `relkit protect install` 那样重写防护，使两个钩子都运行
+新构建，并在首次 push 之前把该构建放入缓存。候选构建未通过时，工作树会恢复为 `HEAD` 中的状态。
+更新不会提交任何内容：请用 `git diff --cached` 复核已暂存的改动，运行项目的检查，然后提交。
+
+退出码 `0` 表示更新已应用、该版本已被固定，或这是一次 dry-run。`2` 表示拒绝：没有任何改动。
+`1` 表示更新已尝试但随后撤销，或无法完成；消息会说明是哪一种以及该运行什么。
+
+### 从镜像下载
+
+`RELKIT_DOWNLOAD_URL` 指定一个以相同文件名提供发布文件的镜像：`<RELKIT_DOWNLOAD_URL>/sha256.sum`
+以及每个 `relkit-<target>` 压缩包。镜像没有“最新版本”，因此请指定版本：
 
 ```text
-python .github/relkit.pyz update --artifact /path/to/trusted/relkit.pyz --sha256 DIGEST --dry-run
-python .github/relkit.pyz update --artifact /path/to/trusted/relkit.pyz --sha256 DIGEST
+RELKIT_DOWNLOAD_URL=https://mirror.example.invalid/relkit/v1.2.3 relkit update --release v1.2.3 --dry-run
 ```
 
-从本地文件更新不需要 `gh`。写入之前，命令会显示投影副本与既有自有防护的新旧版本、路径和
-SHA-256 取值。常规更新要求干净的检出、被跟踪的投影副本与配置、普通的仓库内 Git 元数据，
-以及在已安装的情况下有效的既有防护。它们不会自动 stash。链接工作树、走别名的更新路径、
-通过环境变量覆盖 Git 目录或索引、任意钩子以及不兼容的外部调度器都会被拒绝。0.5.0 之前的
-受保护安装需要先完成[防护所有者迁移](#迁移防护钩子的所有者)。
+在 PowerShell 中请先设置 `$env:RELKIT_DOWNLOAD_URL`。镜像可以使用普通 HTTP，因为每个压缩包都会按
+`sha256.sum` 校验；但这个文件同样来自镜像，所以在应用之前，请把计划中的摘要与该发布版本自身的
+`sha256.sum` 对比。固定文件仍然记录发布版本自己的地址，消息只指明这个变量而不显示它的值，因为
+其中可能带有用户名和密码。
 
-交互式使用会要求确认。非交互式使用会被拒绝且不做任何改动，除非在计划经过复核之后提供 `--yes`
-（`--dry-run` 会打印该计划）。`--plan-hash HASH` 是可选的：它把 `--yes` 绑定到恰好被复核的计划，
-若复核与执行之间发布版本、文件或防护发生变化则拒绝。项目自身规定所需的单独钩子许可依然是必需的。
-该参数表示确认，它并不替代授权。
-
-`--dry-run` 只做检查与下载，绝不执行候选构件、保存备份或改动投影副本与防护。一个仓库级的
-临时锁会串行化多次运行。若需要结构化预览与漂移拒绝，请使用 `--json`，随后以
-`--yes --plan-hash HASH` 提交同一个请求；参见
-[reviewed plans](../cli-json.md#reviewed-update-plans)（英文）。
-
-确认之后，更新程序会检查候选构件的运行时版本，把原始文件及其权限位保存到
-`.git/relkit-update-<id>/`，记录 `.git/relkit-update.json`，并用新的投影副本运行一次工作树
-审计。它只会刷新一份已经安装且完整的仓库防护，并加以校验。外部调度器只被检查、不被修改；
-不会安装新的防护。`--no-download` 同时也会关闭审计引擎的下载。审计失败后，更新程序会先确认
-其管理的命令已停止，再恢复旧的构件与防护。若并发改动使恢复变得不安全，这些改动会被保留，
-并在报告中给出备份位置以便恢复。
-
-如果无法确认命令已停止，更新程序会以退出码 `2` 返回 `update_cleanup_unconfirmed`，不会自动
-回滚或释放更新锁。它会保留当前投影副本与防护、已经创建的未完成回执和备份，以及整个命令
-临时目录。JSON 会报告 `data.process_cleanup: "unconfirmed"`；如果相应资源已经创建，还会报告
-`data.lock` 和 `data.retained_scratch`。`next_action` 为 `null`。即使候选构件自身的进程已经退出，它仍可能
-报告这种不确定状态。仅刷新防护时也遵循相同规则。
-
-复核投影副本的 diff，运行项目测试，提交，然后运行基于干净历史的发布审计——在适用处加上
-`--owner`。更新不会暂存、提交、推送、发布、改动引用、放宽策略、启用可选规则或修改 workflow。
-它们的工作树检查不是所有者最终的发布结论。
+包装脚本、下载固定构建时的已安装 relkit，以及发布版本的安装程序都读取同一个变量。包装脚本
+仍会按固定文件校验每次下载。然而 `relkit update` 会采用镜像上现有的文件，不论 `--release`
+指定的是哪个版本。因此只为需要它的命令设置这个变量：留在环境中、存放着另一个版本的镜像会让
+计划针对错误的文件，随后候选构建的 `--version` 检查会使更新失败。
 
 ## 已被修改的文件与防护漂移
 
-防护所固定的策略文件（`relkit.toml` 及其所指的文件）会因你的编辑而变化。该编辑提交之后，下一次
-`relkit update` 会在计划中以 `re-pinned in the guard` 列出它，同一次确认即涵盖它：没有单独的步骤。
-只有当防护本身无效，或其固定的**投影副本**与检出中的文件不一致时，更新才会拒绝，因为信任另一个
-可执行文件不能作为一次更新的副作用。
+[仓库防护](audit.md#仓库防护)固定 `relkit.toml`、其中指定的 Betterleaks 配置（可以不存在）、
+`[release]` 指定的发布 workflow（如有）、固定文件以及两个包装脚本。对每一项，它接受防护上次
+写入时每个存活工作树所带的摘要。
 
-如果投影副本被手工改动过，`protect check` 会逐项列出发生变化的输入，并给出固定值与当前的
-SHA-256。请先复核这些改动、取得所需的钩子许可，然后再执行：
-
-```text
-python .github/relkit.pyz update --refresh-guard --dry-run
-python .github/relkit.pyz update --refresh-guard
-python .github/relkit.pyz protect check
-```
-
-该模式允许工作树不干净，会检查当前的构件与策略，备份旧防护，并且只改动受支持防护的信任
-固定项。它不会下载发布版本，也不会修改投影副本与配置。常规更新会因投影副本的固定值发生变化而拒绝执行，
-而不会把一次无关的更新当作信任该变化的许可。自定义或被修改过的钩子模板需要所有者人工复核。
-
-同一模式也用于接纳由更早版本 release-kit 写入的防护。一个固定了当前输入的旧模板不算漂移，
-并且仍在持续生效：`protect check` 会如实报告，刷新操作会在备份、校验与可回滚的前提下重写
-它。这不是需要绕过流程的紧急情况。push 范围出现之前的防护就是这样的模板：在
-`relkit protect install` 换用当前模板之前，它会在每次 push 时检查全部历史与干净的被跟踪
-树，并要求投影副本不早于新增 `audit --push` 的版本（0.33.0）。
-
-防护会调用 `audit --push`，因此不会为更早的投影副本写入防护。`relkit protect install` 与
-`relkit update` 都会在改动任何内容之前拒绝这种组合，并给出修复方法：先运行 `relkit update`，把
-投影副本升到 0.33.0 或更新版本。由 0.33.0 或更新版本的投影副本执行的更新，会在同一事务中把已安装的
-防护刷新为当前模板。从更早的投影副本进行的首次更新由该副本自己的更新器执行：它会重新固定防护，但保留
-自己的模板。此后 `relkit protect check` 会报告防护已过时，用新投影副本运行 `relkit protect install`
-即可采用当前模板。没有防护的项目不受此门槛限制。
-
-更新不会触及[提交防护](audit.md#仓库防护)：无论更新把投影副本升到哪个版本，它都继续运行
-安装时取得的投影副本拷贝。首次更新到 0.34.0 或更新版本之后，用新投影副本运行
-`relkit protect install` 会加上提交防护；之后的更新，同一命令会刷新它的拷贝。
-
-## 首次更新与回滚
-
-更旧的内嵌版本没有 update 命令。请先构建或获取一份受信任的 0.6.0+ zipapp，用它来更新那份更
-旧的、被跟踪的副本：
+更新到另一个发布版本时，只会重新固定它写入的文件。若此后另一个受防护输入发生了变化，例如
+已提交的 `relkit.toml` 修改，更新会拒绝执行，并逐项给出该输入的摘要以及包含它的工作树。复核
+这些改动后，在同一次更新中加上 `--refresh-guard`，它会把这些改动一并重新固定：
 
 ```text
-python /path/to/trusted/relkit.pyz update --root . --artifact /path/to/trusted/relkit.pyz --sha256 DIGEST
+relkit update --release v1.2.3 --refresh-guard --dry-run
 ```
 
-当项目中更旧的 CLI 缺少修复能力时，外部 zipapp 同样可以运行 `update --root . --refresh-guard`。
-此后的更新使用项目自己的命令；构建 release-kit 并不会迁移任何项目。
-
-原生 relkit（目前尚无任何版本发布它）则会把采用这种布局的树一次性迁移到原生构建：在其中运行 `relkit update` 会写入并暂存
-`.github/relkit.pin` 及其包装脚本，用 `git rm` 删除 `.github/relkit.pyz`，并写入原生防护。只要
-zipapp 防护不接受这棵树，它就会拒绝执行；请先审查改动，再用
-`python .github/relkit.pyz update --refresh-guard` 重新固定。当某个不由 release-kit 管理的钩子会调用
-zipapp 时，它同样会拒绝执行，并逐一列出这些钩子，例如项目自己运行
-`python "$root/.github/relkit.pyz" audit` 的 pre-commit 钩子：请让它改为运行 `.github/relkit`，或者删除它。
-迁移会列出但不改动以下内容：此前 zipapp 更新留下的回执和备份及其总大小，以及仍提到 `relkit.pyz`
-的被跟踪文件。`--rollback` 不会撤销迁移；参见
-[恢复已迁移到原生构建的树](#恢复已迁移到原生构建的树)。
-
-恢复最近一次事务（包括仅刷新防护的那种）：
+不指定其他版本时，`--refresh-guard` 保留已固定的版本，并重新固定存活工作树中的每个受防护输入；
+每一项都会在计划中显示为 `re-pinned in the guard`。它和任何更新一样需要干净的被跟踪工作树；
+在未安装防护的地方它会拒绝执行，并指明 `relkit protect install`。执行以下命令之前，请先取得
+项目所需的钩子许可：
 
 ```text
-python .github/relkit.pyz update --rollback
+relkit protect check
+relkit update --refresh-guard --dry-run
+relkit update --refresh-guard --plan-hash HASH
 ```
 
-如果被恢复的版本早于该命令出现的时间，请继续保留那份受信任的外部更新程序。回滚会校验备份，
-并在受防护的输入或钩子此后被改动时拒绝执行。它不会重置 Git，也不会丢弃用户的改动。发生崩溃
-或无法确认清理完成后，请检查 `.git/relkit-update.lock`、回执和报告中的临时目录。确认更新程序
-及其所有子进程均已停止后，才能删除这个锁文件并请求回滚；仅确认父进程 PID 已停止是不够的。
-存在未完成的回执时，必须先回滚才能再次更新。退出码 `0` 表示成功、无操作或 dry-run；退出码
-`2` 表示拒绝或运行失败，但并不证明没有产生任何影响。
+`relkit protect check` 会逐项列出发生变化的输入，并给出已接受与当前的摘要。改动受防护输入的
+那次提交发生时，提交防护就会发出警告（`guarded_input_changed`），说明 push 将需要这次刷新。
+当版本已被固定而防护不接受当前工作树时，`relkit update` 会以 `guard_not_current` 警告说明这一点。
 
-## 恢复已迁移到原生构建的树
+每次更新都会重写防护，因此更新之后无需再单独运行 `relkit protect install`。当防护的某个部分缺失
+或损坏（它的钩子、记录或它运行的拷贝）时，`relkit protect check` 会指明，`relkit protect install`
+会重新写入所有部分。
+
+## 从 Python 版本迁移
+
+1.0.0 之前的发布版本是 Python zipapp，即 `.github/relkit.pyz`，每个仓库都跟踪它并用 Python 运行。
+从 1.0.0 起，发布版本提供原生构建。每个仓库只需迁移到固定文件一次：
+
+1. 用[安装程序](../../README.zh-CN.md#安装)在机器上安装 relkit 1.0.0。
+2. 在每个仓库工作树的根目录中，运行已安装的 relkit：
+
+   ```text
+   relkit update --release v1.0.0 --dry-run
+   relkit update --release v1.0.0 --plan-hash HASH
+   ```
+
+   工作树自己的 `python .github/relkit.pyz update` 无法完成这次迁移：它更新的是 zipapp，而 1.0.0
+   不再提供 zipapp。
+3. 复核已暂存的改动并提交。
+
+计划的模式是 `move`。它写入并暂存固定文件、包装脚本和 `.gitattributes` 行，用 `git rm` 删除
+`.github/relkit.pyz`；如果已安装防护，它会用原生防护替换 zipapp 防护，原生防护的钩子不启动
+Python。在做出第一处改动之前，它会写下一份关于所替换内容的记录，
+[恢复](#恢复已迁移到原生构建的树)时需要它。计划会列出但不改动以下内容：
+
+- Git 目录中此前 zipapp 更新留下的回执与 `relkit-update-*` 备份及其总大小：当任何恢复都不再
+  需要它们时删除；
+- 仍提到 `relkit.pyz` 的被跟踪文件，例如运行 `python .github/relkit.pyz audit` 的 CI workflow：
+  请让它们改为运行 `.github/relkit audit`。随后，对防护所固定的发布 workflow 的改动需要
+  `relkit update --refresh-guard`。
+
+迁移在做出任何改动之前，会在以下情况拒绝执行：
+
+- zipapp 防护不接受这棵树时：复核改动，然后用 `python .github/relkit.pyz update --refresh-guard`
+  重新固定；
+- 某个不由 release-kit 管理的钩子会调用 zipapp 时，例如项目自己运行
+  `python "$root/.github/relkit.pyz" audit` 的 pre-commit 钩子：迁移会逐一列出这些钩子，请让它们
+  改为运行 `.github/relkit`，或者删除它们；
+- 由 zipapp 发起的某次更新没有完成时：在消息指明的工作树中用
+  `python .github/relkit.pyz update --rollback` 恢复它。
+
+在采用 zipapp 布局的树中，`relkit update --refresh-guard` 会拒绝执行，并指明那里适用的命令。原生
+relkit 也会拒绝在这种树中执行写入状态的发布操作，因此请在迁移之前完成或放弃由 zipapp 发起的
+发布。
+
+迁移之后：
+
+- 位于迁移之前所建分支上的链接工作树仍保留 `.github/relkit.pyz`。原生防护按被它替换的那份防护
+  所接受的 zipapp 来检查它，因此该分支仍可推送。在那个工作树中运行 `relkit update` 也会迁移它，
+  记录随之加入它的树。
+- 拉取了这次迁移的另一个克隆仍带着 zipapp 防护，`relkit protect check` 会把它报告为漂移并指明
+  `.github/relkit protect install`：请在那个克隆中运行该命令。
+- 没有防护的仓库不会得到任何钩子；需要时，`relkit protect install` 会安装原生防护。
+
+Python 版本自身 `update` 的指南，包括它的 `--rollback`、`--prune-backups` 以及从 0.3.x 和 0.4.x
+迁移防护钩子所有者的流程，保留在其中最后一个版本
+[0.37.1](https://github.com/Muratovnik/release-kit/blob/v0.37.1/docs/updates.md)（英文）中。
+
+### 恢复已迁移到原生构建的树
 
 迁移在做出任何改动之前，会在 Git 公共目录（`git rev-parse --git-common-dir`）中写入一份记录
 `relkit-pyz-layout/record.json`，状态为 `pending`；原生防护写入后，记录的状态变为 `moved`。
@@ -153,11 +193,11 @@ SHA-256。对整个仓库，记录以绝对路径保存钩子目录 `hooks_path`
 `hooks/`，迁移从这里读取此前的钩子，并把原生防护写到这里。`core_hooks_path` 是 Git 当时的
 `core.hooksPath`，或为 `null`：它是一组调度器所在的目录，这些调度器把调用转交给 `hooks_path`
 中的钩子，例如整台机器共用的钩子管理器；迁移不会改动它。记录还保存 `hooks_path` 中此前的
-`pre-push`、`commit-msg` 和 `relkit-commit-guard.pyz` 及其 SHA-256。
-它们的字节保存在记录旁的 `relkit-pyz-layout/hooks/` 中；但当记录以 `blob` 指明提交防护的副本时
-除外：那就是树中 zipapp 的字节，由 Git 保存。之后对另一个工作树的迁移只会添加它自己的树。
-候选未通过检查时，迁移会自行恢复这棵树并删除记录；在更晚阶段中断的迁移会让记录保持
-`pending`，在树和钩子恢复之前，`relkit update` 会拒绝执行。
+`pre-push`、`commit-msg` 和 `relkit-commit-guard.pyz` 及其 SHA-256。它们的字节保存在记录旁的
+`relkit-pyz-layout/hooks/` 中；但当记录以 `blob` 指明提交防护的副本时除外：那就是树中 zipapp
+的字节，由 Git 保存。之后对另一个工作树的迁移只会添加它自己的树。候选未通过检查时，迁移会自行
+恢复这棵树并删除记录；在更晚阶段中断的迁移会让记录保持 `pending`，在树和钩子恢复之前，
+`relkit update` 会拒绝执行。
 
 恢复是一组按顺序执行的步骤，而不是一条命令。它先恢复记录中列出的每一棵树，再恢复钩子：
 
@@ -175,30 +215,20 @@ SHA-256。对整个仓库，记录以绝对路径保存钩子目录 `hooks_path`
    `python .github/relkit.pyz protect check` 通过。提交恢复后的树：这次提交和下一次 push
    都会经过恢复后的 zipapp 钩子，它们需要 Python。
 4. 把 Git 公共目录中的 `relkit-pyz-layout/` 重命名为 `relkit-pyz-layout.restored-<UTC 时间>`，例如
-   `relkit-pyz-layout.restored-20261129T120000Z`。在此之前，如果迁移写入了防护，`relkit update` 会拒绝执行：记录写着
-   `moved`，但钩子已不再是原生防护的钩子。重命名之后，`relkit update` 可以再次迁移这棵树，而重命名后的
-   记录仍保留其中的内容；不再需要时删除它即可。
+   `relkit-pyz-layout.restored-20261129T120000Z`。在此之前，如果迁移写入了防护，`relkit update`
+   会拒绝执行：记录写着 `moved`，但钩子已不再是原生防护的钩子。重命名之后，`relkit update` 可以
+   再次迁移这棵树，而重命名后的记录仍保留其中的内容；不再需要时删除它即可。
 
 只有在第 3 步的检查通过之后才重命名记录：它是此前钩子的唯一副本。
 
-## 备份保留
+## 已移除的更新参数
 
-一份回执对应一份备份；更早的备份无法通过 `--rollback` 恢复。一次完成的更新会报告还剩多少
-备份。`update --prune-backups` 恰好删除那些已被取代的备份，绝不会删除当前回执对应的备份，
-也绝不会删除包含任何非更新程序自有文件的目录。批准之前请先用 `--dry-run` 预览。除此之外，
-备份属于需要保留的恢复数据，而不是普通的一次性缓存。
+Python 版本的 `update` 有一些 `relkit update` 不再接受的参数。每个参数都会以退出码 `2` 和一条
+指明替代方式的 `invalid_arguments` 错误被拒绝：
 
-## 迁移防护钩子的所有者
-
-本节适用于跨越 0.5.0 归属边界迁移的 **0.3.x/0.4.x** 受保护安装，而不适用于当前 CLI 的首次
-安装。更旧的安装程序可以创建或替换重定向调度器；0.5.0 及以后版本一律视其为外部所有。
-
-请先保存既有的投影副本、公开策略、仓库防护与重定向调度器的字节内容。请外部钩子所有者安装一
-个带 `# git-common-dir-hook-dispatcher: pre-push v1` 标记的可执行调度器，并确认它确实会调用
-Git 公共目录下的钩子。把同一份已复核的 0.5.0 或更新版本的构件与策略投影到每一个受影响的接入
-项目。在接受这次迁移之前，先运行 `protect install`、`protect check`，并在每个干净的接入项目
-中运行 `audit --history --owner`。
-
-迁移调度器之后，绝不要再用 0.5.0 之前的安装程序去刷新防护。回滚会把保存下来的构件、策略、
-仓库防护与调度器作为一个整体一致地恢复；混用两套归属契约可能会选中错误的钩子。任何迁移步骤
-都不授予 release-kit 修改由他人拥有的钩子的权限。
+| 参数 | 现在由什么完成它的工作 |
+| --- | --- |
+| `--rollback` | 之前的文件由 Git 保存。更新提交之前，`git restore --source=HEAD --staged --worktree -- .github/relkit.pin .github/relkit .github/relkit.ps1 .gitattributes` 会把它们恢复；提交之后用 `git revert`。然后 `relkit protect check` 会说明防护是否接受恢复后的文件；若不接受，`relkit update --refresh-guard` 会重新固定它们。迁移还替换了钩子：请按[恢复已迁移到原生构建的树](#恢复已迁移到原生构建的树)中的说明撤销它。 |
+| `--prune-backups` | `relkit update` 不保留备份。更早的 release-kit 在 Git 目录中留下的 `relkit-update-*` 目录由你自行删除；迁移会列出它们及其大小。 |
+| `--repository` | 发布版本来自构建所指定的仓库，或来自[镜像](#从镜像下载)：设置 `RELKIT_DOWNLOAD_URL` 并传入 `--release vX.Y.Z`。 |
+| `--artifact`、`--sha256` | 从[镜像](#从镜像下载)提供发布版本的压缩包与 `sha256.sum`，设置 `RELKIT_DOWNLOAD_URL` 并传入 `--release vX.Y.Z`。每个压缩包都会按 `sha256.sum` 校验。 |

@@ -1,186 +1,225 @@
 # Project updates and recovery
 
-Each adopting repository tracks its own `.github/relkit.pyz`. Updating the source
-repository, a Python package or one adopter does not update the others.
-For a first installation, use the [quick start](../README.md#first-check-in-an-existing-project).
+Each adopting repository pins the relkit it runs in its own `.github/relkit.pin`.
+`relkit update` moves that pin to another release, or re-pins the repository's guard,
+after you review its plan. It changes only this repository's tree and hooks: updating
+one repository does not update the others, and it does not update the relkit installed
+on your machine, which you update by running the [installer](../README.md#install)
+again. For a first check, use the
+[quick start](../README.md#first-check-in-an-existing-project). A repository still on
+the Python release moves to the pin once; see
+[Moving from the Python release](#moving-from-the-python-release).
+
+## The pin and its wrappers
+
+A repository on the pin layout tracks three files:
+
+- `.github/relkit.pin` names the release: its version, the address of its downloads
+  and, for each target, the archive with its size in bytes and its SHA-256 digest.
+- `.github/relkit` (POSIX sh) and `.github/relkit.ps1` (Windows PowerShell 5.1 and
+  PowerShell 7) read the pin beside them and run the build it names for this system.
+  On Windows on ARM, when the pin names no ARM build, they run the x64 build, which
+  Windows runs under emulation.
+
+A wrapper runs the build from a per-user cache, named by the archive's digest:
+`${XDG_CACHE_HOME:-~/.cache}/relkit/bin` on Linux, `~/Library/Caches/relkit/bin` on
+macOS and `%LOCALAPPDATA%\relkit\bin` on Windows. On a miss it downloads the pinned
+archive, in up to three attempts, checks its size and then its digest against the pin,
+and adds the build to the cache without writing over an entry. A failure of the
+wrapper itself exits `3` with a message starting `relkit wrapper:` and nothing on
+standard output: relkit has not run.
+
+`relkit update` writes all three files, adds lines to `.gitattributes` that keep them
+LF in every checkout, and indexes `.github/relkit` with mode 100755. Review a change to
+them like code: the [repository guard](audit.md#repository-guard) pins them.
+
+In a repository with a pin, the installed `relkit` hands every command except
+`relkit update` to the pinned build, so `relkit audit`, `.github/relkit audit` and
+`.github/relkit.ps1 audit` run the same build. `RELKIT_DELEGATE=0` keeps the installed
+relkit, for example to audit a checkout whose pin you do not trust yet.
 
 ## Updating a project
 
-From a project containing a 0.6.0-or-newer projection, one command is enough:
+From the root of the repository's working tree, preview the plan, then apply it:
 
 ```text
-python .github/relkit.pyz update
+relkit update --dry-run
+relkit update
 ```
 
-It downloads the latest release, prints the plan (the old and new version, the
-paths and SHA-256 values of the projection and of an existing owned guard, and any
-policy input the guard will newly pin), asks `Apply these changes? [y/N]` and then
-applies it. Nothing is written before you answer. `--dry-run` prints the same plan
-and stops.
+Without `--release`, the update takes the latest published release of the repository
+the build names; `--release v1.2.3` selects one. It downloads that release's
+`sha256.sum` and every `relkit-<target>` archive it lists, checks each archive against
+`sha256.sum`, and plans the new pin. A proxy is taken from `HTTPS_PROXY` and its
+relatives. `relkit update` runs the installed relkit, never the pinned build;
+`.github/relkit update` runs the pinned build's own update instead.
 
-If the Python package is installed, the equivalent command is `relkit update`.
-Both update this project's projection, not the global Python package, source
-checkout, other projects, policy or CI. No alias or global installation is created.
+The plan names its mode (`version`, `refresh`, `current` or `move`), the old and new
+version, each file it creates, writes or removes with its digests and mode, each
+guarded input the guard will newly accept, and what it writes to the guard. Then it
+asks `Apply these changes? [y/N]`. `--dry-run` prints the same plan with its hash and
+stops: it runs no candidate and writes nothing to the tree or the hooks.
 
-The default source is the GitHub repository recorded by the distribution builder.
-Use `--repository OWNER/REPO` when no source is recorded or to explicitly choose a
-different trusted publisher. `--release v0.6.0` selects a particular stable release;
-otherwise the latest published non-prerelease release is used. A branch or tag is
-not an update source: the publisher must attach `relkit.pyz` to a published release.
-The updater refuses downgrades and different bytes bearing the installed version.
+Without a terminal the update refuses, changing nothing, unless `--yes` is given after
+you reviewed the plan. `--plan-hash HASH`, the hash `--dry-run` printed, binds the run
+to exactly that plan and refuses if the release, the files or the guard changed since.
+`--json` never prompts and needs `--yes` or `--dry-run`; the plan is `data.plan` and its
+hash `data.plan_sha256`, see [reviewed plans](cli-json.md#reviewed-update-plans).
+A hook permission your project's instructions require is still required: the flag
+records approval, it does not grant it.
 
-GitHub transport uses the optional `gh` CLI and its existing authentication,
-including access to private repositories. The native CLI owns authentication and
-release download; release-kit stores no token or new authentication flow. The
-[release metadata](https://docs.github.com/en/rest/releases/releases#get-the-latest-release),
-[asset digest](https://docs.github.com/en/rest/releases/assets) and
-[download](https://cli.github.com/manual/gh_release_download) must agree on size,
-digest, embedded repository and version. Missing digests are refused. This is an
-integrity check against a trusted publisher, not an independent publisher signature.
-The release coordinator's signed-publication verification is a separate operation.
+The update refuses, before it downloads the release, when:
 
-For an offline or locally built candidate, supply an independently reviewed digest:
+- `--root` is not the top of its working tree;
+- the tree is not set up for release-kit: it has neither the pin nor the Python
+  release's zipapp;
+- a tracked file has changes (untracked files do not count, and nothing is stashed);
+- an earlier update or move did not finish;
+- a guard is installed and a hook stands where it cannot be rewritten: a pre-push hook
+  release-kit did not write, or a `core.hooksPath` dispatcher that does not hand over to
+  the guard.
+
+It runs in a linked worktree as well, and leaves the pin of every other worktree alone.
+
+After you confirm, it writes the pin, the wrappers and the `.gitattributes` lines,
+stages exactly those files and runs the new build twice: `--version` must name the
+release, and an audit of the tree must pass (`--no-download` passes on to that audit and
+forbids engine downloads). If a guard is installed, it then rewrites the guard as
+`relkit protect install` would, so both hooks run the new build, and puts that build in
+the cache before the first push. A candidate that fails puts the tree back as `HEAD`
+has it. The update commits nothing: review the staged change with `git diff --cached`,
+run your project's checks and commit it.
+
+Exit `0` means the update was applied, the release was already pinned, or a dry run.
+`2` means a refusal: nothing was changed. `1` means the update was tried and then undone,
+or could not finish; the message says which and what to run.
+
+### Downloading from a mirror
+
+`RELKIT_DOWNLOAD_URL` names a mirror that serves the release's files by the same names:
+`<RELKIT_DOWNLOAD_URL>/sha256.sum` and each `relkit-<target>` archive. A mirror has no
+latest release, so name one:
 
 ```text
-python .github/relkit.pyz update --artifact /path/to/trusted/relkit.pyz --sha256 DIGEST --dry-run
-python .github/relkit.pyz update --artifact /path/to/trusted/relkit.pyz --sha256 DIGEST
+RELKIT_DOWNLOAD_URL=https://mirror.example.invalid/relkit/v1.2.3 relkit update --release v1.2.3 --dry-run
 ```
 
-Local-file updates do not need `gh`. Before writing, the command shows old/new
-versions, paths and SHA-256 values for the projection and any existing owned guard.
-Normal updates require a clean checkout, tracked projection/configuration, ordinary
-in-repository Git metadata and a valid existing guard if installed. They do not
-auto-stash. Linked worktrees, aliased update paths, Git directory/index environment
-overrides, arbitrary hooks and incompatible external dispatchers are refused.
-Protected pre-0.5.0 installations need the [guard-owner migration](#migrating-the-guard-owner).
+In PowerShell, set `$env:RELKIT_DOWNLOAD_URL` first. A mirror may be plain HTTP, since
+every archive is checked against `sha256.sum`; that file comes from the mirror too, so
+compare the digests in the plan with the release's own `sha256.sum` before you apply
+it. The pin still names the release's own address, and messages name the variable,
+never its value, which may carry a user name and password.
 
-Interactive use asks for confirmation. Non-interactive use refuses, changing
-nothing, unless `--yes` is supplied after the plan has been reviewed (`--dry-run`
-prints it). `--plan-hash HASH` is optional: it binds `--yes` to exactly the plan
-that was reviewed and refuses if the release, the files or the guard change in
-between. Separate hook permission required by a project's instructions remains
-required. The flag acknowledges approval; it does not override authorization.
-
-`--dry-run` inspects/downloads but never executes the candidate, persists a backup
-or changes the projection/guard. A temporary repository-local lock serializes runs.
-For structured previews and drift rejection, use `--json`, then apply the same
-request with `--yes --plan-hash HASH`; see [reviewed plans](cli-json.md#reviewed-update-plans).
-
-After confirmation the updater checks the candidate runtime version, saves original
-files and modes in `.git/relkit-update-<id>/`, records `.git/relkit-update.json`, and
-runs the new projection's worktree audit. It refreshes only an already-installed,
-intact repository guard and verifies it. An external dispatcher is checked, not
-modified; no new guard is installed. `--no-download` also disables audit-engine
-downloads. A failed audit restores the old artifact/guard after the updater has
-confirmed its owned commands stopped. Concurrent edits that make restoration
-unsafe are preserved, and the backup is reported for recovery.
-
-If command cleanup is unconfirmed, the updater returns `2` with
-`update_cleanup_unconfirmed` and does not automatically roll back or release the
-update lock. It retains the current projection/guard, the pending receipt and
-backup if created, and the entire command workspace. JSON reports
-`data.process_cleanup: "unconfirmed"`, plus `data.lock` and `data.retained_scratch`
-when those resources were allocated;
-`next_action` is `null`. A candidate can report this uncertainty even after its
-own process exits. Guard refresh follows the same rule.
-
-Review the projection diff, run project tests, commit, then run the clean-history
-publication audit, with `--owner` where applicable. Updates do not stage, commit,
-push, publish, change refs, relax policy, enable opt-in rules or edit workflows.
-Their worktree check is not the final owner publication verdict.
+The wrappers, the installed relkit when it fetches a pinned build and the release's
+installers read the same variable. The wrappers still check every download against the
+pin. `relkit update`, however, takes whatever files the mirror holds, whatever
+`--release` names. So set the variable only for the commands that need it: a mirror
+left in the environment that holds another release makes a plan for the wrong files,
+and the candidate's `--version` check then fails the update.
 
 ## Already-updated files and guard drift
 
-A policy file the guard pins (`relkit.toml` and the files it names) changes when you
-edit it. Once that edit is committed, the next `relkit update` shows it in the plan
-as `re-pinned in the guard` and the same confirmation covers it: there is no
-separate step. The updater refuses only a guard that is invalid, or whose pinned
-**projection** is not the file in the checkout, because trusting a different
-executable is not a side effect of an update.
+The [repository guard](audit.md#repository-guard) pins `relkit.toml`, the Betterleaks
+configuration it names (which may be absent), the release workflow when `[release]`
+names one, the pin and both wrappers. For each, it accepts the digests every live
+worktree carried when it was last written.
 
-If a projection was manually changed, `protect check` names each changed input with
-pinned/current SHA-256 values. Review those changes and obtain any required hook
-permission before:
-
-```text
-python .github/relkit.pyz update --refresh-guard --dry-run
-python .github/relkit.pyz update --refresh-guard
-python .github/relkit.pyz protect check
-```
-
-This mode permits a dirty checkout, checks current artifact/policy, backs up the old
-guard and changes only the supported guard's trust pins. It does not download a
-release or edit the projection/configuration. A normal update refuses a changed
-projection pin rather than treating an unrelated update as permission to trust it.
-Custom or modified hook templates need manual owner review.
-
-The same mode adopts a guard written by an earlier release-kit. An older template
-pinning current inputs is not drift and keeps enforcing them: `protect check`
-reports it, and refresh rewrites it under backup, validation and rollback. It is
-not an emergency requiring a bypass. A guard from before the
-[push scope](audit.md#scopes) is such a template: it judges the whole history and a
-clean tracked tree at every push until `relkit protect install` adopts the current
-one, and it needs the projection to be at least the release that adds `audit --push`
-(0.33.0).
-
-The guard calls `audit --push`, so it is never written for an older projection.
-`relkit protect install` and `relkit update` both refuse that pairing, before changing
-anything, and name the fix: run `relkit update` first to move the projection to 0.33.0
-or newer. An update run by a 0.33.0 or newer projection refreshes an installed guard to
-the current template in the same transaction. The first update from an older projection
-runs that projection's updater, which re-pins the guard but keeps its own template:
-afterwards `relkit protect check` reports the guard as outdated, and
-`relkit protect install` with the new projection adopts the current one. A project
-without a guard is not held to this threshold.
-
-An update does not touch the [commit guard](audit.md#repository-guard): it keeps
-running the projection copy taken when it was installed, whatever the update moves
-the projection to. After the first update to 0.34.0 or newer, `relkit protect install`
-with the new projection adds the commit guard; after later updates, the same command
-refreshes its copy.
-
-## First update and rollback
-
-Older embedded versions have no update command. Build or obtain a trusted 0.6.0+
-zipapp once and use it to update the older tracked copy:
+An update to another release re-pins only the files it writes. When another guarded
+input changed since then, such as a committed edit of `relkit.toml`, the update refuses
+and names each input with its digest and the worktrees that carry it. Review those
+changes, then add `--refresh-guard` to the same update, which re-pins them too:
 
 ```text
-python /path/to/trusted/relkit.pyz update --root . --artifact /path/to/trusted/relkit.pyz --sha256 DIGEST
+relkit update --release v1.2.3 --refresh-guard --dry-run
 ```
 
-An external zipapp can also run `update --root . --refresh-guard` when an older
-project CLI lacks repair support. Future updates use the project's own command;
-building release-kit does not migrate projects.
-
-The native relkit, which no release ships yet, moves a tree on this layout to the native
-build instead, once:
-`relkit update` in it writes and stages `.github/relkit.pin` and its wrappers, removes
-`.github/relkit.pyz` with `git rm` and writes the native guard. It refuses while the
-zipapp guard does not accept the tree; review the change and re-pin it with
-`python .github/relkit.pyz update --refresh-guard` first. It also refuses while a hook
-release-kit does not manage calls the zipapp, such as a pre-commit hook of the project's
-own that runs `python "$root/.github/relkit.pyz" audit`, and names each one: make it run
-`.github/relkit` instead, or remove it. The move lists, and leaves as they are, the
-receipt and backups of earlier zipapp updates with their total size and the tracked files
-that still mention `relkit.pyz`. `--rollback` does not undo a move; see
-[Restoring a tree moved to the native build](#restoring-a-tree-moved-to-the-native-build).
-
-Restore the most recent transaction, including guard-only refresh, with:
+Without another release, `--refresh-guard` keeps the pinned release and re-pins every
+guarded input the live worktrees carry; each one appears in the plan as
+`re-pinned in the guard`. It needs a clean tracked tree like any update, and refuses
+where no guard is installed, naming `relkit protect install`.
+Obtain any hook permission your project requires before:
 
 ```text
-python .github/relkit.pyz update --rollback
+relkit protect check
+relkit update --refresh-guard --dry-run
+relkit update --refresh-guard --plan-hash HASH
 ```
 
-Keep the trusted external updater available if the restored version predates this
-command. Rollback verifies backups and refuses later edits to guarded inputs/hooks.
-It does not reset Git or discard user changes. After a crash or unconfirmed
-cleanup, inspect `.git/relkit-update.lock`, the receipt and reported workspace.
-Verify that the updater and all its owned descendants stopped before removing
-that exact lock and requesting rollback; a stopped parent PID alone is insufficient.
-A pending receipt requires rollback before another update. Exit `0` means success,
-no-op or dry-run; `2` means refusal or operational failure, not proof of no effects.
+`relkit protect check` names each changed input with the accepted and current
+digests. The commit guard already warns at the commit that changes a guarded input
+(`guarded_input_changed`) that the push will need this refresh. When the release is
+already pinned and the guard does not accept the tree, `relkit update` says so with the
+warning `guard_not_current`.
 
-## Restoring a tree moved to the native build
+Every update rewrites the guard, so no separate `relkit protect install` is needed
+after it. When a piece of the guard is missing or damaged (its hook, its record or the
+copy it runs), `relkit protect check` names it, and `relkit protect install` writes
+every piece again.
+
+## Moving from the Python release
+
+Releases before 1.0.0 were a Python zipapp, `.github/relkit.pyz`, which each repository
+tracked and ran with Python. From 1.0.0 on, releases ship the native build. Each
+repository moves to the pin once:
+
+1. Install relkit 1.0.0 on the machine with its [installer](../README.md#install).
+2. In each repository, from the root of its working tree, run the installed relkit:
+
+   ```text
+   relkit update --release v1.0.0 --dry-run
+   relkit update --release v1.0.0 --plan-hash HASH
+   ```
+
+   The tree's own `python .github/relkit.pyz update` cannot make this move: it updates
+   the zipapp, and 1.0.0 ships none.
+3. Review the staged change and commit it.
+
+The plan's mode is `move`. It writes and stages the pin, the wrappers and the
+`.gitattributes` lines, removes `.github/relkit.pyz` with `git rm` and, when a guard
+is installed, replaces the zipapp guard with the native guard, whose hooks start no
+Python. Before the first change it writes a record of what it replaces, which the
+[restore](#restoring-a-tree-moved-to-the-native-build) needs. The plan lists, and leaves
+as they are:
+
+- the receipt and the `relkit-update-*` backups of earlier zipapp updates in the Git
+  directory, with their total size: remove them once no restore needs them;
+- the tracked files that still mention `relkit.pyz`, such as a CI workflow that runs
+  `python .github/relkit.pyz audit`: make them run `.github/relkit audit` instead. A
+  change to the release workflow the guard pins then needs
+  `relkit update --refresh-guard`.
+
+The move refuses, before it changes anything:
+
+- while the zipapp guard does not accept the tree: review the change, then re-pin it
+  with `python .github/relkit.pyz update --refresh-guard`;
+- while a hook release-kit does not manage calls the zipapp, such as the project's own
+  pre-commit hook that runs `python "$root/.github/relkit.pyz" audit`: it names each
+  one, and you make it run `.github/relkit` instead, or remove it;
+- while an update by the zipapp did not finish: recover it with
+  `python .github/relkit.pyz update --rollback` in the tree the message names.
+
+`relkit update --refresh-guard` refuses in a tree on the zipapp layout and names the
+commands that apply there. The native relkit also refuses the release actions
+that write in such a tree, so finish or abandon a release the zipapp started before you
+move.
+
+After the move:
+
+- A linked worktree on a branch from before the move keeps `.github/relkit.pyz`. The
+  native guard judges it against the zipapp that the guard it replaced accepted, so the
+  branch can still be pushed. `relkit update` in that worktree moves it too, and the
+  record adds its tree.
+- Another clone that pulls the move still has the zipapp guard, which
+  `relkit protect check` reports as drift naming `.github/relkit protect install`: run
+  it in that clone.
+- A repository without a guard gets no hook; `relkit protect install` installs the
+  native guard when you want one.
+
+The guide for the Python releases' own `update`, including its `--rollback`,
+`--prune-backups` and the migration of the guard owner from 0.3.x and 0.4.x, stays with
+the last of them, [0.37.1](https://github.com/Muratovnik/release-kit/blob/v0.37.1/docs/updates.md).
+
+### Restoring a tree moved to the native build
 
 Before a move changes anything, it writes a record, `relkit-pyz-layout/record.json` in
 the Git common directory (`git rev-parse --git-common-dir`), in the state `pending`; the
@@ -222,36 +261,20 @@ lists, then the hooks:
    `relkit-pyz-layout.restored-<UTC time>`, such as
    `relkit-pyz-layout.restored-20261129T120000Z`. Until then `relkit update` refuses
    when the move wrote the guard: the record says `moved`, but the hooks are no longer
-   the native guard's. Once it is
-   renamed, `relkit update` can move the tree again, and the renamed record keeps what it
-   held; remove it when no one needs it.
+   the native guard's. Once it is renamed, `relkit update` can move the tree again, and
+   the renamed record keeps what it held; remove it when no one needs it.
 
 Rename the record only after the check in step 3 passes: it is the only copy of the
 earlier hooks.
 
-## Backup retention
+## Removed update flags
 
-One receipt names one backup; earlier backups cannot be restored by `--rollback`.
-A completed update reports how many remain. `update --prune-backups` removes exactly
-those superseded backups, never the current receipt's backup or a directory with
-anything other than updater-owned files. Preview with `--dry-run` before approving.
-Backups otherwise remain retained recovery data, not generic disposable cache.
+The Python release's `update` had flags that `relkit update` no longer takes. Each is
+refused with exit `2` and an `invalid_arguments` error that names what replaced it:
 
-## Migrating the guard owner
-
-This section applies to protected **0.3.x/0.4.x** installations migrating across the
-0.5.0 ownership boundary, not to first-time installation of the current CLI.
-Older installers could create/replace a redirected dispatcher; 0.5.0 and newer
-treat it as externally owned.
-
-Save the existing projections, public policies, repository guards and redirected
-dispatcher bytes. Have the external hook owner install an executable dispatcher
-with `# git-common-dir-hook-dispatcher: pre-push v1` and verify that it invokes the
-Git common-directory hooks. Project the same reviewed 0.5.0-or-newer compatible
-artifact/policy into every affected adopter. Run `protect install`, `protect check`
-and, in each clean adopter, `audit --history --owner` before accepting the migration.
-
-Never refresh a guard with a pre-0.5.0 installer after migrating the dispatcher.
-Rollback restores the saved artifact, policy, repository guard and dispatcher as
-one coherent set; mixing the two ownership contracts can select the wrong hook.
-No migration step grants release-kit permission to alter a separately owned hook.
+| Flag | What does its work now |
+| --- | --- |
+| `--rollback` | Git holds the previous files. Before the update is committed, `git restore --source=HEAD --staged --worktree -- .github/relkit.pin .github/relkit .github/relkit.ps1 .gitattributes` puts them back; after it, `git revert` does. Then `relkit protect check` shows whether the guard accepts the restored files, and `relkit update --refresh-guard` re-pins them if it does not. A move also replaced the hooks: undo it as [Restoring a tree moved to the native build](#restoring-a-tree-moved-to-the-native-build) describes. |
+| `--prune-backups` | `relkit update` keeps no backups. The `relkit-update-*` directories an earlier release-kit left in the Git directory are yours to remove; the move lists them with their size. |
+| `--repository` | The release comes from the repository the build names, or from a [mirror](#downloading-from-a-mirror): set `RELKIT_DOWNLOAD_URL` and pass `--release vX.Y.Z`. |
+| `--artifact`, `--sha256` | Serve the release's archives and `sha256.sum` from a [mirror](#downloading-from-a-mirror), set `RELKIT_DOWNLOAD_URL` and pass `--release vX.Y.Z`. Every archive is checked against `sha256.sum`. |
