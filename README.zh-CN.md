@@ -332,5 +332,6 @@ Python 版 release-kit。可用 bash 或 zsh 的 `type -a relkit`、PowerShell �
 [publication review](docs/publication-review.md)（英文）。安全漏洞请按
 [SECURITY.md](SECURITY.md)（英文）私下报告。
 
-采用 MIT 许可证，见 [LICENSE](LICENSE)。所维护的引擎保留各自的许可证，并从其官方发布版本
-获取，而不是复制进 CLI。
+采用 MIT 许可证，见 [LICENSE](LICENSE)。发布压缩包附带 `LICENSE` 与
+[THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md)（英文），后者是 `relkit` 可执行文件所含
+crate 的许可声明。所维护的引擎保留各自的许可证，并从其官方发布版本获取，而不是复制进 CLI。

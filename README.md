@@ -376,5 +376,7 @@ and the full distribution check. Maintainers use the
 [publication review](docs/publication-review.md) before making material public. Report
 vulnerabilities privately using [SECURITY.md](SECURITY.md).
 
-MIT licensed; see [LICENSE](LICENSE). The maintained engines retain their own licenses
-and are obtained from their official releases, not copied into the CLI.
+MIT licensed; see [LICENSE](LICENSE). The release archives carry `LICENSE` and
+[THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md), the notices of the crates the
+`relkit` executable contains. The maintained engines retain their own licenses and are
+obtained from their official releases, not copied into the CLI.
