@@ -13,7 +13,8 @@ use conformance::mirror::Behaviour;
 use conformance::pack;
 use conformance::pin_layout::PIN;
 use conformance::wrapper_suite::{
-    Kind, Options, Run, Shell, Tree, age, kill_tree, refused_address, shells, slashed, wait_for,
+    Kind, Options, RUN_LIMIT, Run, Shell, Tree, age, kill_tree, refused_address, shells, slashed,
+    wait_for,
 };
 use libtest_mimic::{Arguments, Failed, Trial};
 
@@ -333,7 +334,7 @@ fn a_run_killed_mid_download_leaves_staging_that_a_later_miss_removes(shell: &Sh
     tree.mirror
         .set(&archive.file, Behaviour::Stall(archive.size as usize / 2));
     let mut child = tree.spawn(shell, &["killed"], &[])?;
-    let waited = wait_for(Duration::from_secs(60), "the download", || {
+    let waited = wait_for(RUN_LIMIT, "the download", || {
         !tree.requests().is_empty() && !tree.staged().is_empty()
     });
     // Let bytes of the body arrive before the kill.
@@ -377,9 +378,7 @@ fn an_entry_published_during_a_download_is_kept_and_run(shell: &Shell) -> Outcom
         .set(&archive.file, Behaviour::Pause(Duration::from_secs(3)));
     let child = tree.spawn_capturing(shell, &["raced"])?;
     // Once the run stages, it has looked for the entry and not found it.
-    wait_for(Duration::from_secs(60), "staging", || {
-        !tree.staged().is_empty()
-    })?;
+    wait_for(RUN_LIMIT, "staging", || !tree.staged().is_empty())?;
     let winner = b"published by another run";
     place_entry(&tree.entry(), winner)?;
     let run = child.finish()?;

@@ -27,6 +27,13 @@ use crate::pin_layout::{
     self, PIN, PS1_WRAPPER, PS1_WRAPPER_SOURCE, SH_WRAPPER, SH_WRAPPER_SOURCE,
 };
 
+/// The longest a case waits for one wrapper run, to its end or to a step of it, such as
+/// its download starting. The limit only stops a wrapper that hangs: on a hosted Windows
+/// runner Windows PowerShell runs are far slower than the other shells', for a reason
+/// not yet known, and there single runs, as well as one of twelve racing runs, have
+/// taken longer than 120 s, and a run has not started its download within 60 s.
+pub const RUN_LIMIT: Duration = Duration::from_secs(600);
+
 /// How a shell runs a wrapper.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -503,12 +510,9 @@ impl Running {
         })
     }
 
-    /// Wait for the wrapper, for at most 600 s from its start. The limit only stops a
-    /// wrapper that hangs: on a hosted Windows runner Windows PowerShell runs are far
-    /// slower than the other shells', for a reason not yet known, and there single runs,
-    /// as well as one of twelve racing runs, have taken longer than 120 s.
+    /// Wait for the wrapper, for at most [`RUN_LIMIT`] from its start.
     pub fn finish(self) -> Result<Run, String> {
-        self.finish_within(Duration::from_secs(600))
+        self.finish_within(RUN_LIMIT)
     }
 
     /// Wait for the wrapper, for at most `limit` from its start.
@@ -530,8 +534,13 @@ impl Running {
         };
         let elapsed = self.started.elapsed();
         let _ = self.writer.join();
+        #[cfg(unix)]
+        let signal = std::os::unix::process::ExitStatusExt::signal(&status);
+        #[cfg(not(unix))]
+        let signal = None;
         Ok(Run {
             code: status.code(),
+            signal,
             stdout: self.stdout.join().unwrap_or_default(),
             stderr: without_msys_tmp_warning(self.stderr.join().unwrap_or_default()),
             elapsed,
@@ -563,6 +572,8 @@ fn without_msys_tmp_warning(stderr: Vec<u8>) -> Vec<u8> {
 #[derive(Debug)]
 pub struct Run {
     pub code: Option<i32>,
+    /// The signal that ended the run, off Windows, when one did.
+    pub signal: Option<i32>,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
     pub elapsed: Duration,
@@ -607,10 +618,13 @@ impl Run {
 
 impl std::fmt::Display for Run {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let ended = match self.signal {
+            Some(signal) => format!("signal {signal}"),
+            None => format!("exit {:?}", self.code),
+        };
         write!(
             formatter,
-            "exit {:?} after {:.1} s, stdout {:?}, stderr {:?}",
-            self.code,
+            "{ended} after {:.1} s, stdout {:?}, stderr {:?}",
             self.elapsed.as_secs_f64(),
             self.stdout_text(),
             self.stderr_text()
