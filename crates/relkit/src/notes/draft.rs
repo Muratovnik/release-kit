@@ -162,7 +162,7 @@ pub fn draft(request: &Request) -> Result<Draft, Fault> {
     if !request.from_tag.is_empty() {
         check_from_tag(&root, request.from_tag, request.cancel)?;
     }
-    let provisioning = Provisioning::from_env(true);
+    let provisioning = Provisioning::from_env(true, "notes");
     let executable = provision::resolve(&GIT_CLIFF, &root, &provisioning, request.cancel)?;
     let mut cliff = Cliff {
         root: &root,

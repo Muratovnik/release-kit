@@ -8,14 +8,16 @@
 
 use std::io::{Read, Write};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ureq::tls::{RootCerts, TlsConfig};
-use ureq::{Agent, Proxy};
+use ureq::{Agent, Proxy, ResponseExt};
 
 use crate::fault::Fault;
 use crate::process::Cancel;
 
+/// How many times a download is tried.
+pub const ATTEMPTS: u64 = 3;
 /// The host every pinned release is published on.
 const RELEASE_HOST: &str = "https://github.com";
 /// How long connecting, the response's head and each read of its body may take: what
@@ -119,10 +121,17 @@ impl Network {
             .new_agent()
     }
 
-    /// Write the body at `url` into `output`. A failure names the address, the proxy
-    /// when one is used, and what to set when the network needs one.
-    pub fn fetch(&self, url: &str, output: &mut dyn Write, cancel: &Cancel) -> Result<(), Fault> {
-        self.transfer(url, output, cancel)
+    /// Write the body at `url` into `output`, noting in `received` what arrived. A
+    /// failure names the address, the proxy when one is used, and what to set when the
+    /// network needs one.
+    pub fn fetch(
+        &self,
+        url: &str,
+        output: &mut dyn Write,
+        received: &mut Received,
+        cancel: &Cancel,
+    ) -> Result<(), Fault> {
+        self.transfer(url, output, received, cancel)
             .map_err(|failure| match failure {
                 Failure::Network(error) => Fault::Failed(self.explain(url, &error)),
                 Failure::Store(error) => Fault::Failed(format!("could not store {url}: {error}")),
@@ -131,13 +140,35 @@ impl Network {
     }
 
     /// Write the body at `url` into `output`, for a caller that words a failure itself.
+    /// `received` notes what arrived, whether or not the transfer succeeds.
     pub fn transfer(
         &self,
         url: &str,
         output: &mut dyn Write,
+        received: &mut Received,
         cancel: &Cancel,
     ) -> Result<(), Failure> {
-        let response = self.agent().get(url).call().map_err(Failure::Network)?;
+        received.host = url
+            .parse::<ureq::http::Uri>()
+            .ok()
+            .and_then(|uri| uri.host().map(str::to_owned));
+        // An error status is refused below as ureq would refuse it, once the host it
+        // came from is known.
+        let response = self
+            .agent()
+            .get(url)
+            .config()
+            .http_status_as_error(false)
+            .build()
+            .call()
+            .map_err(Failure::Network)?;
+        if let Some(host) = response.get_uri().host() {
+            received.host = Some(host.to_owned());
+        }
+        let status = response.status();
+        if status.is_client_error() || status.is_server_error() {
+            return Err(Failure::Network(ureq::Error::StatusCode(status.as_u16())));
+        }
         let mut body = response
             .into_body()
             .into_with_config()
@@ -154,6 +185,7 @@ impl Network {
             if read == 0 {
                 return Ok(());
             }
+            received.bytes += read as u64;
             output.write_all(&buffer[..read]).map_err(Failure::Store)?;
         }
     }
@@ -223,6 +255,69 @@ pub enum Failure {
     /// The body could not be written where it was going.
     Store(std::io::Error),
     Interrupted,
+}
+
+/// What one transfer received: the bytes of the body and the host of the address the
+/// response came from after redirects, or of the address asked for when no response
+/// came. Only the host: a redirect's full address can carry signed query parameters.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Received {
+    pub bytes: u64,
+    pub host: Option<String>,
+}
+
+impl std::fmt::Display for Received {
+    /// `received 12 bytes from github.com`.
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let unit = if self.bytes == 1 { "byte" } else { "bytes" };
+        write!(formatter, "received {} {unit}", self.bytes)?;
+        match &self.host {
+            Some(host) => write!(formatter, " from {host}"),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Run `attempt` until it succeeds, at most [`ATTEMPTS`] times, with a pause of one and
+/// then two seconds between attempts. Each attempt is given its number, from 1, and
+/// returns `Err(Some(problem))` for a problem another attempt may not have, or
+/// `Err(None)` for an interruption, which ends the attempts at once, as a stop
+/// requested during a pause does. `retrying` hears each problem another attempt
+/// follows, with the number of the attempt that had it, before the pause; the last
+/// attempt's problem is returned.
+pub fn retried<T, P>(
+    cancel: &Cancel,
+    mut attempt: impl FnMut(u64) -> Result<T, Option<P>>,
+    mut retrying: impl FnMut(u64, &P),
+) -> Result<T, Option<P>> {
+    let mut number = 1;
+    loop {
+        let problem = match attempt(number) {
+            Ok(value) => return Ok(value),
+            Err(None) => return Err(None),
+            Err(Some(problem)) => problem,
+        };
+        if number == ATTEMPTS {
+            return Err(Some(problem));
+        }
+        retrying(number, &problem);
+        if !pause(Duration::from_secs(number), cancel) {
+            return Err(None);
+        }
+        number += 1;
+    }
+}
+
+/// Wait `duration` unless a stop is requested first; whether the wait ran out.
+fn pause(duration: Duration, cancel: &Cancel) -> bool {
+    let until = Instant::now() + duration;
+    while Instant::now() < until {
+        if cancel.requested() {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50).min(until - Instant::now()));
+    }
+    !cancel.requested()
 }
 
 /// What went wrong in `error`, naming neither the address nor the proxy: either may

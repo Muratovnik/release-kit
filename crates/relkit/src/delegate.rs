@@ -41,10 +41,11 @@ use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::binary_cache::{self, Staging};
-use crate::engines::download::{self, Failure, Network};
+pub use crate::engines::download::ATTEMPTS;
+use crate::engines::download::{self, Failure, Network, Received};
 use crate::git;
 use crate::pin::{self, Asset, Layout, Pin};
 use crate::process::{self, Cancel};
@@ -61,8 +62,6 @@ pub const PREFIX: &str = "relkit wrapper:";
 /// The exit code of such a failure.
 pub const EXIT: u8 = 3;
 
-/// How many times a download is tried.
-pub const ATTEMPTS: u64 = 3;
 /// How long the lookup of the repository's top may take, as the reference allows it.
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(30);
 /// What a run killed this long ago left in `.partial/` is removed on a miss.
@@ -315,7 +314,7 @@ fn download(pin: &Pin, asset: &Asset, archive: &Path, cancel: &Cancel) -> Result
 /// attempts with a pause of one and then two seconds between them. `Err(None)` is an
 /// interruption, `Err(Some(problem))` the last attempt's problem, which names neither the
 /// address nor what the network said about it: either may carry a user name and
-/// password.
+/// password. Nothing is shown of an attempt another follows.
 pub fn attempts(
     network: &Network,
     address: &str,
@@ -323,21 +322,11 @@ pub fn attempts(
     check: impl Fn(&Path) -> Result<(), String>,
     cancel: &Cancel,
 ) -> Result<(), Option<String>> {
-    let mut attempt = 1;
-    loop {
-        let problem = match fetch(network, address, destination, &check, cancel) {
-            Ok(()) => return Ok(()),
-            Err(None) => return Err(None),
-            Err(Some(problem)) => problem,
-        };
-        if attempt == ATTEMPTS {
-            return Err(Some(problem));
-        }
-        if !pause(Duration::from_secs(attempt), cancel) {
-            return Err(None);
-        }
-        attempt += 1;
-    }
+    download::retried(
+        cancel,
+        |_| fetch(network, address, destination, &check, cancel),
+        |_, _| {},
+    )
 }
 
 /// One attempt: the download, then `check`, such as the size and then the digest.
@@ -352,7 +341,7 @@ fn fetch(
     let mut file = File::create(destination)
         .map_err(|error| Some(format!("cannot write {}: {error}", destination.display())))?;
     network
-        .transfer(address, &mut file, cancel)
+        .transfer(address, &mut file, &mut Received::default(), cancel)
         .map_err(|failure| match failure {
             Failure::Network(error) => Some(download::reason(&error)),
             Failure::Store(error) => {
@@ -362,18 +351,6 @@ fn fetch(
         })?;
     drop(file);
     check(destination).map_err(Some)
-}
-
-/// Wait `duration` unless a stop is requested first; whether the wait ran out.
-fn pause(duration: Duration, cancel: &Cancel) -> bool {
-    let until = Instant::now() + duration;
-    while Instant::now() < until {
-        if cancel.requested() {
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(50).min(until - Instant::now()));
-    }
-    !cancel.requested()
 }
 
 /// Run `command` in place of this process. Only a failure to start it returns.

@@ -222,6 +222,26 @@ member that cannot be read ([D9](#d9)).
 
 Made under the maintainer's direction of 2026-11-26 to improve the tool for its purpose.
 
+## <a id="d12"></a>D12. A retried engine download
+
+**What differs.** The Rust implementation tries an engine's archive download up to three
+times, with a pause of one and then two seconds between attempts, whether the network
+failed or the archive did not match its pinned digest. Each attempt another follows is
+reported on standard error with the bytes it received and the host the request ended at
+after redirects, and the refusal after the third names the same and says it was the last
+of three attempts. The reference downloads once and refuses on the first failure. A case
+provisions its engines from local archives and cannot serve a download that fails once,
+so no case pins this. The tests `a_download_that_does_not_match_its_pin_is_discarded` and
+`a_download_that_does_not_match_its_pin_is_tried_again` in
+`crates/relkit/src/engines/provision/tests.rs` hold the attempts and their reports.
+
+**Why.** On some hosted runners a download intermittently receives bytes that are not
+the pinned archive while the next one succeeds, and one bad transfer should not fail an
+audit. The digest still decides: nothing but a verified archive is cached. The report of
+each failure keeps the cause visible instead of hiding it behind a later success.
+
+Made under the maintainer's direction of 2026-12-01 to improve the tool for its purpose.
+
 ## <a id="dx-notes-1"></a>dx-notes-1. Notes without a changelog profile
 
 **What differs.** When `relkit.toml` declares no `[changelog] profile`, `notes` in the

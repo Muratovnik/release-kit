@@ -452,7 +452,7 @@ mod tests {
         let tools = base.join("tools");
         std::fs::create_dir(&tools).expect("tools");
         // The engines are stand-ins; nothing is downloaded.
-        let mut engines = Provisioning::from_env(false);
+        let mut engines = Provisioning::from_env(false, "audit");
         engines.cache = crate::storage::CacheSettings::default();
         engines.overrides = provision::Overrides {
             betterleaks: Some(engine(&tools, "betterleaks", "1.8.1", betterleaks_exit).into()),

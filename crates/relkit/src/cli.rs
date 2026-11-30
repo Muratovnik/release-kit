@@ -667,7 +667,7 @@ fn judge(audit: &Audit, json: bool, report: &mut Report) -> Result<u8, (&'static
         history: audit
             .history
             .then_some(&history as &dyn crate::audit::HistoryScan),
-        engines: &Provisioning::from_env(!audit.no_download),
+        engines: &Provisioning::from_env(!audit.no_download, "audit"),
         console: Console { json },
         cancel: process::interrupts(),
     };
@@ -791,7 +791,7 @@ fn push_scope(
         remote: &audit.remote,
         updates,
         owner_required: audit.owner,
-        engines: &Provisioning::from_env(!audit.no_download),
+        engines: &Provisioning::from_env(!audit.no_download, "audit"),
         console: Console { json },
         cancel: process::interrupts(),
     };

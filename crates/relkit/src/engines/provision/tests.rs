@@ -258,7 +258,16 @@ fn provisioning(fixture: &Fixture, allow_download: bool, network: Network) -> Pr
         },
         allow_download,
         network,
+        notices: Notices::to(|_| {}),
     }
+}
+
+/// Notices that keep each line for the test to read.
+fn heard() -> (Notices, Arc<Mutex<Vec<String>>>) {
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let kept = lines.clone();
+    let notices = Notices::to(move |line| kept.lock().expect("notices").push(line.to_owned()));
+    (notices, lines)
 }
 
 /// A network no test reaches: nothing listens on port 9 of the loopback.
@@ -512,7 +521,9 @@ struct Server {
     requests: Arc<Mutex<Vec<String>>>,
 }
 
-/// Serve `files`, each a path and its body, on the loopback; any other path is a 404.
+/// Serve `files`, each a path and its body, on the loopback; any other path is a 404. A
+/// path listed more than once answers its requests with each body in turn, and every
+/// later request with the last.
 fn https_server(files: Vec<(String, Vec<u8>)>) -> Server {
     use rcgen::{
         BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer,
@@ -557,9 +568,17 @@ fn https_server(files: Vec<(String, Vec<u8>)>) -> Server {
                 let Some(line) = request_line(&mut tls) else {
                     return;
                 };
-                seen.lock().expect("requests").push(line.clone());
                 let path = line.split(' ').nth(1).unwrap_or_default();
-                let answer = files.iter().find(|(served, _)| served == path);
+                let earlier = {
+                    let mut seen = seen.lock().expect("requests");
+                    seen.push(line.clone());
+                    seen.iter()
+                        .filter(|seen| seen.split(' ').nth(1) == Some(path))
+                        .count()
+                        - 1
+                };
+                let bodies: Vec<_> = files.iter().filter(|(served, _)| served == path).collect();
+                let answer = bodies.get(earlier).or(bodies.last());
                 let (status, body) = match answer {
                     Some((_, body)) => ("200 OK", &body[..]),
                     None => ("404 Not Found", &b""[..]),
@@ -689,18 +708,85 @@ fn a_download_that_does_not_match_its_pin_is_discarded() {
     tampered.push(0);
     let server = published(&release, tampered.clone());
     let network = Network::local(&server.origin, server.root.clone(), None);
-    let settings = provisioning(&fixture, true, network);
+    let (notices, lines) = heard();
+    let settings = Provisioning {
+        notices,
+        ..provisioning(&fixture, true, network)
+    };
+    let mismatch = format!(
+        "SHA-256 mismatch for {}: expected {}, got {}",
+        release.asset.filename,
+        release.asset.sha256,
+        unpack::sha256(&tampered[..]).expect("digest")
+    );
+    let received = format!("received {} bytes from 127.0.0.1", tampered.len());
     assert_eq!(
         run(&release, &fixture.root, &settings),
         Err(Fault::Failed(format!(
-            "SHA-256 mismatch for {}: expected {}, got {}",
-            release.asset.filename,
-            release.asset.sha256,
-            unpack::sha256(&tampered[..]).expect("digest")
+            "{mismatch} ({received}; the last of 3 attempts)"
         )))
+    );
+    assert_eq!(requests(&server).len(), 3);
+    // The two attempts another followed are reported; the third is the refusal.
+    assert_eq!(
+        lines.lock().expect("notices").clone(),
+        [
+            format!(
+                "download of fake-9.9.9.zip, attempt 1 of 3, failed: {mismatch} ({received}); \
+                 trying again in 1s"
+            ),
+            format!(
+                "download of fake-9.9.9.zip, attempt 2 of 3, failed: {mismatch} ({received}); \
+                 trying again in 2s"
+            ),
+        ]
     );
     // Neither the archive nor its partial download is kept.
     assert_eq!(cached(&fixture.cache), Vec::<String>::new());
+}
+
+#[test]
+fn a_download_that_does_not_match_its_pin_is_tried_again() {
+    let fixture = fixture();
+    let release = release(Format::Zip);
+    let mut tampered = release.archive.clone();
+    tampered.push(0);
+    let path = release.pin.asset_path(&release.asset);
+    let server = https_server(vec![
+        (path.clone(), tampered.clone()),
+        (path, release.archive.clone()),
+    ]);
+    let network = Network::local(&server.origin, server.root.clone(), None);
+    let (notices, lines) = heard();
+    let settings = Provisioning {
+        notices,
+        ..provisioning(&fixture, true, network)
+    };
+    run(&release, &fixture.root, &settings).expect("provisioned");
+    assert_eq!(requests(&server).len(), 2);
+    assert_eq!(
+        lines.lock().expect("notices").clone(),
+        [format!(
+            "download of fake-9.9.9.zip, attempt 1 of 3, failed: SHA-256 mismatch for \
+             fake-9.9.9.zip: expected {}, got {} (received {} bytes from 127.0.0.1); trying \
+             again in 1s",
+            release.asset.sha256,
+            unpack::sha256(&tampered[..]).expect("digest"),
+            tampered.len()
+        )]
+    );
+    assert_eq!(
+        std::fs::read(engine_directory(&fixture.cache).join(release.asset.filename))
+            .expect("archive"),
+        release.archive
+    );
+    assert_eq!(
+        cached(&fixture.cache),
+        sorted(vec![
+            release.asset.filename.to_owned(),
+            release.executable.clone()
+        ])
+    );
 }
 
 #[test]

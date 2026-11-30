@@ -10,9 +10,10 @@ use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 use std::time::Duration;
 
-use super::download::Network;
+use super::download::{self, ATTEMPTS, Network, Received};
 use super::unpack::{self, Hashing};
 use super::{Asset, BETTERLEAKS, GIT_CLIFF, LYCHEE, Pin};
 use crate::fault::Fault;
@@ -75,17 +76,50 @@ pub struct Provisioning {
     /// Whether a pinned archive missing from the cache may be downloaded.
     pub allow_download: bool,
     pub network: Network,
+    /// Where a failed download attempt that another follows is reported.
+    pub notices: Notices,
 }
 
 impl Provisioning {
-    /// The operator's overrides, cache and proxy from the environment.
-    pub fn from_env(allow_download: bool) -> Provisioning {
+    /// The operator's overrides, cache and proxy from the environment, reporting on
+    /// standard error as `relkit <command>:`.
+    pub fn from_env(allow_download: bool, command: &'static str) -> Provisioning {
         Provisioning {
             overrides: Overrides::from_env(),
             cache: CacheSettings::from_env(),
             allow_download,
             network: Network::from_env(),
+            notices: Notices::stderr(command),
         }
+    }
+}
+
+/// Lines provisioning reports while it goes on, such as a failed download attempt.
+#[derive(Clone)]
+pub struct Notices(Arc<dyn Fn(&str) + Send + Sync>);
+
+impl Notices {
+    /// Each line on standard error after `relkit <command>: `.
+    pub fn stderr(command: &'static str) -> Notices {
+        Notices::to(move |line| {
+            use std::io::Write as _;
+            let _ = writeln!(std::io::stderr(), "relkit {command}: {line}");
+        })
+    }
+
+    /// Each line given to `sink`.
+    pub fn to(sink: impl Fn(&str) + Send + Sync + 'static) -> Notices {
+        Notices(Arc::new(sink))
+    }
+
+    fn say(&self, line: &str) {
+        (self.0)(line);
+    }
+}
+
+impl std::fmt::Debug for Notices {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Notices")
     }
 }
 
@@ -203,7 +237,9 @@ fn provision(
 }
 
 /// Download `asset` into the cache as `archive`, refusing one that does not match its
-/// pin. Nothing but a verified archive takes the archive's name.
+/// pin. Nothing but a verified archive takes the archive's name. A failed attempt is
+/// tried again, up to [`ATTEMPTS`] in all; each failure another attempt follows is
+/// reported with what it received, and the refusal after the last one says so too.
 fn download(
     pin: &Pin,
     asset: &Asset,
@@ -217,15 +253,57 @@ fn download(
     std::fs::create_dir_all(directory)
         .map_err(|error| Fault::Failed(format!("{}: {error}", directory.display())))?;
     storage::checked(archive)?;
+    let url = provisioning.network.url(&pin.asset_path(asset));
+    let fetched = download::retried(
+        cancel,
+        |_| fetch(pin, asset, directory, &url, provisioning, cancel),
+        |number, (problem, received)| {
+            provisioning.notices.say(&format!(
+                "download of {}, attempt {number} of {ATTEMPTS}, failed: {problem} ({received}); \
+                 trying again in {number}s",
+                asset.filename
+            ));
+        },
+    );
+    let temporary = match fetched {
+        Ok(temporary) => temporary,
+        Err(None) => return Err(Fault::Interrupted),
+        Err(Some((problem, received))) => {
+            return Err(Fault::Failed(format!(
+                "{problem} ({received}; the last of {ATTEMPTS} attempts)"
+            )));
+        }
+    };
+    std::fs::rename(&temporary, archive).map_err(|error| {
+        let _ = std::fs::remove_file(&temporary);
+        Fault::Failed(format!("{}: {error}", archive.display()))
+    })
+}
+
+/// One attempt of [`download`]: `url` into a temporary file of `directory`, checked
+/// against the pinned digest as it arrives. The verified file's path, or the problem
+/// and what was received; a failed attempt leaves no file. `Err(None)` is an
+/// interruption.
+fn fetch(
+    pin: &Pin,
+    asset: &Asset,
+    directory: &Path,
+    url: &str,
+    provisioning: &Provisioning,
+    cancel: &Cancel,
+) -> Result<PathBuf, Option<(String, Received)>> {
+    let mut received = Received::default();
     let suffix = Path::new(asset.filename)
         .extension()
         .map(|extension| format!(".{}", extension.to_string_lossy()))
         .unwrap_or_default();
-    let (temporary, file) = temporary_file(directory, &format!("{}-", pin.name), &suffix)?;
-    let url = provisioning.network.url(&pin.asset_path(asset));
+    let (temporary, file) = temporary_file(directory, &format!("{}-", pin.name), &suffix)
+        .map_err(|fault| Some((fault.to_string(), received.clone())))?;
     let stored = (|| {
         let mut hashing = Hashing::new(file);
-        provisioning.network.fetch(&url, &mut hashing, cancel)?;
+        provisioning
+            .network
+            .fetch(url, &mut hashing, &mut received, cancel)?;
         let (file, observed) = hashing
             .finish()
             .map_err(|error| Fault::Failed(format!("{}: {error}", temporary.display())))?;
@@ -236,13 +314,18 @@ fn download(
                 asset.filename, asset.sha256
             )));
         }
-        std::fs::rename(&temporary, archive)
-            .map_err(|error| Fault::Failed(format!("{}: {error}", archive.display())))
+        Ok(())
     })();
-    if stored.is_err() {
-        let _ = std::fs::remove_file(&temporary);
+    match stored {
+        Ok(()) => Ok(temporary),
+        Err(fault) => {
+            let _ = std::fs::remove_file(&temporary);
+            match fault {
+                Fault::Interrupted => Err(None),
+                fault => Err(Some((fault.to_string(), received))),
+            }
+        }
     }
-    stored
 }
 
 /// Unpack the executable of `archive` as `destination`, refusing one whose digest is
