@@ -353,6 +353,65 @@ class OwnedProcessTests(unittest.TestCase):
                 except ProcessLookupError:
                     pass
 
+    def detached(self, seconds, code=0):
+        """Leave a sleeper in its own session, as Git's automatic maintenance does.
+
+        It keeps every inherited descriptor except the standard streams, so on POSIX
+        it holds the lifetime writer after the command's process group is gone.
+        """
+        pid = self.root / f"detached-{seconds}-{code}"
+        sleeper = f"import time; time.sleep({seconds})"
+        body = (
+            "import subprocess,sys\nfrom pathlib import Path\n"
+            f"p=subprocess.Popen([sys.executable,'-S','-c',{sleeper!r}],start_new_session=True,"
+            "close_fds=False,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,"
+            "stderr=subprocess.DEVNULL)\n"
+            f"Path({str(pid)!r}).write_text(str(p.pid))\n"
+            f"raise SystemExit({code})\n"
+        )
+        return self.command(body), pid
+
+    def test_short_lived_detached_descendant_is_awaited_within_the_grace(self):
+        command, pid = self.detached(0.5)
+        started = time.monotonic()
+        result = processes.run(command, cwd=self.root, env=self.environment, timeout=10)
+        elapsed = time.monotonic() - started
+        self.assertEqual(0, result.returncode)
+        self.assertTrue(pid.is_file(), "the command must have started its detached sleeper")
+        if os.name != "nt":
+            # Windows ends the sleeper with the job; POSIX waits for its writer to close.
+            self.assertGreaterEqual(elapsed, 0.5, "the runner must observe the sleeper's end")
+
+    @unittest.skipIf(os.name == "nt", "POSIX lifetime writer; Windows owns one native job")
+    def test_detached_descendant_holding_the_writer_retains_state(self):
+        # After success the runner waits out the grace; after a failure, which is how
+        # a relay reports unresolved nested cleanup, it refuses at once, so outer
+        # runners cannot each spend a grace and kill the caller holding the report.
+        for code, grace, waits in ((0, 0.3, True), (1, 3.0, False)):
+            with self.subTest(code=code):
+                command, pid = self.detached(20, code)
+                try:
+                    started = time.monotonic()
+                    with (
+                        patch.object(processes, "_GRACE", grace),
+                        self.assertRaisesRegex(
+                            processes.CleanupError, "owned nested command remains"
+                        ),
+                    ):
+                        processes.run(command, cwd=self.root, env=self.environment, timeout=10)
+                    elapsed = time.monotonic() - started
+                    self.assertTrue(pid.is_file(), "the refusal must concern a started sleeper")
+                    if waits:
+                        self.assertGreaterEqual(elapsed, grace)
+                    else:
+                        self.assertLess(elapsed, grace)
+                finally:
+                    if pid.is_file():
+                        try:
+                            os.kill(int(pid.read_text()), signal.SIGTERM)
+                        except ProcessLookupError:
+                            pass
+
     @unittest.skipIf(os.name == "nt", "POSIX descriptor inheritance")
     def test_stale_lifetime_metadata_cannot_inherit_an_unrelated_pipe(self):
         reader, writer = os.pipe()

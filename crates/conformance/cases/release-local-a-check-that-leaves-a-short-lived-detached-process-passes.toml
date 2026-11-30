@@ -1,0 +1,52 @@
+description = """
+A project check that exits at once but leaves a short-lived process behind, outside its
+process group and holding the descriptors it inherited, as Git's automatic maintenance
+does after `commit` and `fetch`, does not make preparation refuse: relkit waits for that
+process to end within its cleanup grace and the candidate passes."""
+
+[fixture]
+# The maintainer's identity, which the annotated tag is made with.
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[[fixture.commits]]
+message = "feat: prepare example release"
+push = false
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"VERSION" = "1.0.0\n"
+"CHANGELOG.md" = """
+## [1.0.0] (2026-09-02)
+
+### Highlights
+
+- First useful release.
+"""
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[release]
+version_file = "VERSION"
+version_pattern = "^(.+)$"
+assets = []
+checks = [["relkit-case-command", "detach", "1"]]
+smoke = [["relkit-case-command", "expect-file", "VERSION", "1.0.0\\n"]]
+smoke_platforms = ["win32", "linux", "darwin"]
+"""
+
+
+[[steps]]
+args = ["release", "prepare", "v1.0.0", "--json"]
+
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[steps.expect]
+exit = 0
+json = """{"data": {"candidate": {"status": "passed", "plan": {"tag": "v1.0.0", "sha": "${rev:HEAD}"}}}}"""
+[steps.expect.files]
+".git/relkit/candidates/v1.0.0/ready.json" = { json = """{"status": "passed"}""" }

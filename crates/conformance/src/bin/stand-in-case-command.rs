@@ -12,6 +12,9 @@
 //! - `fail-if PATH CODE LINE...`: as `fail` while PATH exists, else exit 0, so a later
 //!   step of a case can make a command that passed fail;
 //! - `sleep SECONDS`: wait, then exit 0;
+//! - `detach SECONDS`: start `sleep SECONDS` outside this command's process group, with
+//!   no standard streams but every other descriptor it inherits, and exit 0 at once, as
+//!   Git leaves its automatic maintenance running behind `commit` and `fetch`;
 //! - `expect-file PATH [TEXT]`: exit 1 unless PATH is a file, holding exactly TEXT when
 //!   given;
 //! - `print-env NAME...`: print `NAME=VALUE` for each variable, `NAME` alone when unset.
@@ -55,6 +58,12 @@ fn main() -> ExitCode {
             std::thread::sleep(std::time::Duration::from_secs_f64(seconds));
             Ok(())
         }
+        ["detach", seconds] => {
+            if seconds.parse::<f64>().is_err() {
+                return refuse(NAME, "detach needs a number of seconds");
+            }
+            detach(seconds)
+        }
         ["expect-file", path] => expect(Path::new(path), None),
         ["expect-file", path, text] => expect(Path::new(path), Some(text)),
         ["print-env", names @ ..] if !names.is_empty() => {
@@ -70,7 +79,7 @@ fn main() -> ExitCode {
             return refuse(
                 NAME,
                 "not a modelled command: write, copy, executable, rename, remove, fail, fail-if, \
-                 sleep, expect-file or print-env",
+                 sleep, detach, expect-file or print-env",
             );
         }
     };
@@ -92,6 +101,26 @@ fn fail(code: &str, lines: &[&str]) -> ExitCode {
         eprintln!("{line}");
     }
     ExitCode::from(code)
+}
+
+/// Start this program's `sleep SECONDS` in a process group of its own and leave it
+/// running. Only the standard streams are closed, so a caller still sees it through any
+/// other descriptor it handed down; on Windows it stays in the caller's job.
+fn detach(seconds: &str) -> Result<(), String> {
+    let program =
+        std::env::current_exe().map_err(|error| format!("cannot find this program: {error}"))?;
+    let mut command = std::process::Command::new(program);
+    command
+        .args(["sleep", seconds])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    command
+        .spawn()
+        .map(drop)
+        .map_err(|error| format!("cannot start a detached sleep: {error}"))
 }
 
 fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {

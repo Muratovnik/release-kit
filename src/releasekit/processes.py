@@ -191,10 +191,18 @@ def _stop(process, job, lifetime=None) -> None:
                     raise TimeoutError("owned process group remains active")
                 time.sleep(0.01)
             # No relay remains in this group to acknowledge a separately owned
-            # descendant. Report that uncertainty now, before outer grace periods
-            # can expire and kill the caller that must preserve its recovery state.
-            if lifetime is not None and not lifetime.finished():
-                raise CleanupError("owned nested command remains active; retain its state lock")
+            # descendant. A command that ended on its own with success may leave a
+            # short-lived detached one, such as Git's automatic maintenance, which
+            # closes its inherited writer moments after the group is gone: wait for
+            # it within the same grace. After cancellation or failure a held writer
+            # is a relay's unresolved nested cleanup. Report that now: waiting at
+            # every nesting level would let outer grace periods expire and kill the
+            # caller that must preserve its recovery state.
+            settles = not was_running and process.returncode == 0
+            while lifetime is not None and not lifetime.finished():
+                if not settles or time.monotonic() >= deadline:
+                    raise CleanupError("owned nested command remains active; retain its state lock")
+                time.sleep(0.01)
             # SIGKILL cannot acknowledge cleanup of a relay's nested groups. An
             # abnormal cooperative exit likewise cannot turn an inner unknown into
             # a confirmed outer timeout just because the immediate group vanished.
