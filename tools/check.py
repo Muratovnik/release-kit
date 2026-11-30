@@ -46,7 +46,9 @@ import parallel_tests
 
 from releasekit import processes
 
-GATE_TIMEOUT_SECONDS = 3600
+# A hosted Windows runner has taken about 30 minutes for `cargo test` alone and slows
+# Windows PowerShell runs far more than the other shells, so one gate may take an hour.
+GATE_TIMEOUT_SECONDS = 7200
 TESTS = "tools/parallel_tests.py"
 CARGO = "cargo"
 #: Where the gate puts the K it grants; a cargo gate without the gate drops the word.

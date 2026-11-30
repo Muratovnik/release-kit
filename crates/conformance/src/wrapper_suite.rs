@@ -503,9 +503,12 @@ impl Running {
         })
     }
 
-    /// Wait for the wrapper, for at most 120 s from its start.
+    /// Wait for the wrapper, for at most 600 s from its start. The limit only stops a
+    /// wrapper that hangs: on a hosted Windows runner Windows PowerShell runs are far
+    /// slower than the other shells', for a reason not yet known, and there single runs,
+    /// as well as one of twelve racing runs, have taken longer than 120 s.
     pub fn finish(self) -> Result<Run, String> {
-        self.finish_within(Duration::from_secs(120))
+        self.finish_within(Duration::from_secs(600))
     }
 
     /// Wait for the wrapper, for at most `limit` from its start.

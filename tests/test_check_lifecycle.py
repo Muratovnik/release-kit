@@ -55,8 +55,8 @@ class CheckLifecycleTests(unittest.TestCase):
             json.loads(p.read_text(encoding="utf-8")) for p in self.state.glob("reports/*.json")
         ]
 
-    def test_full_source_suite_can_exceed_thirty_minutes_but_still_has_a_limit(self):
-        for elapsed, expected in ((1801, 0), (3601, 1)):
+    def test_full_source_suite_can_exceed_an_hour_but_still_has_a_limit(self):
+        for elapsed, expected in ((1801, 0), (3601, 0), (3 * 3600 + 1, 1)):
             with self.subTest(elapsed=elapsed):
 
                 def command(args, *, timeout, duration=elapsed, **kwargs):

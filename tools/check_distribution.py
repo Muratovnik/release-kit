@@ -301,7 +301,9 @@ def main(argv=None) -> int:
                 root=ROOT,
                 environment=environment,
                 report=report,
-                timeout=3600,
+                # The base runner's gates together have run past an hour on a hosted
+                # Windows runner; each of them is bounded by its own limit as well.
+                timeout=3 * 3600,
             )
             if not arguments.source_only:
                 assets = workspace / "assets"
