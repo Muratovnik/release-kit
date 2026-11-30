@@ -1,16 +1,19 @@
 # Structured CLI contract
 
-Available since release-kit 0.8.0. Use the project's pinned
-`.github/relkit.pyz`; a global package may be a different version. This process
-interface needs no service registration or Python runtime dependency.
+Available since release-kit 0.8.0. Run the build the project pins: in a repository
+with `.github/relkit.pin`, the installed `relkit` hands every command except `update`
+to the pinned build, and `.github/relkit` (POSIX sh) and `.github/relkit.ps1` run that
+build without an installed relkit ([the pin and its
+wrappers](updates.md#the-pin-and-its-wrappers)). `relkit update` runs the installed
+build. This process interface needs no service registration.
 
 ```text
-python .github/relkit.pyz --version --json
-python .github/relkit.pyz audit --json
-python .github/relkit.pyz notes v1.2.0 --json
-python .github/relkit.pyz release plan v1.2.0 --json
-python .github/relkit.pyz release status v1.2.0 --json
-python .github/relkit.pyz update --dry-run --json
+relkit --version --json
+relkit audit --json
+relkit notes v1.2.0 --json
+relkit release plan v1.2.0 --json
+relkit release status v1.2.0 --json
+relkit update --dry-run --json
 ```
 
 `--json` may appear before or after the command. Without it, `release plan`
@@ -22,9 +25,12 @@ complete object. `--help` displays usage instead of a result envelope.
 Stdout contains one JSON object and a newline. It is UTF-8 compatible; non-ASCII
 text may be escaped. Progress, native engine output and unexpected tracebacks go
 to stderr; release project-command output remains in the owned run log. Do not
-reconstruct semantic fields by parsing those diagnostics. Termination, an absent
-interpreter or a broken pipe may prevent the final response: missing/truncated
-JSON is an unknown result, never success.
+reconstruct semantic fields by parsing those diagnostics. Termination, a wrapper that
+cannot run the pinned build or a broken pipe may prevent the final response:
+missing/truncated JSON is an unknown result, never success. A wrapper, or the installed
+relkit handing a command to the pinned build, that fails exits `3` with a message
+starting `relkit wrapper:` on stderr and nothing on stdout: relkit has not run, and
+there is no envelope.
 
 After 0.32.0 this holds for every command, whatever writes. While a command runs,
 the process's standard output descriptor itself points at stderr, so output from a
@@ -97,14 +103,14 @@ there. Names and wording are not stable identifiers.
 Check the actual process exit, matching envelope `exit_code`, supported schema and
 command-specific verdict. Tolerate additional fields and unknown error codes;
 unknown status/schema must fail closed. Human messages, ordering and whitespace
-are not stable identifiers. Exit `2` can follow a safely rolled-back update and
-must not be read as proof of no side effects.
+are not stable identifiers. Exit `2` must not be read as proof of no side effects, and
+an update that was tried and undone exits `1`.
 
 Error codes include `invalid_arguments`, `configuration_error`, `io_error`,
 `check_error`, `check_failed`, `engine_error`, `protection_error`, `invalid_notes`,
 `missing_notes`, `write_refused`, `confirmation_required`, `update_error`, `release_error`,
 `release_pending`, `engine_cleanup_unconfirmed`, `generation_cleanup_unconfirmed`,
-`update_cleanup_unconfirmed`, `release_cleanup_unconfirmed`, `interrupted`,
+`release_cleanup_unconfirmed`, `interrupted`,
 `internal_error` and fallback `command_failed`.
 `lock_retained`, `guards_not_checked`, `already_published` and `guarded_input_changed`
 are warnings.
@@ -210,7 +216,8 @@ input. `install` then returns `written`, the files it wrote (empty when the guar
 already installed as planned), and `cache`: `state` `present`, `placed` or `failed` and
 the cache `entry` (`null` when it failed); a failed one adds a `guard_cache` warning and does not change the
 exit code, since the first push downloads the build instead.
-Review project-required hook permission separately. [Guard updates](updates.md) retain backup/recovery.
+Review project-required hook permission separately. [`relkit update`](updates.md#updating-a-project)
+rewrites an installed guard with the pin and keeps no backup: Git holds the previous files.
 
 ### Release planning and execution
 
@@ -261,7 +268,7 @@ the lock path, and the lock is left untouched.
 ### Release status: read a saved receipt
 
 ```text
-python .github/relkit.pyz release status v1.2.0 --json
+relkit release status v1.2.0 --json
 ```
 
 Returns the release view with `observation: "local-receipt"`. Independent fields
@@ -285,7 +292,7 @@ resume. A local receipt is not cryptographic evidence of current remote state.
 ### Release verify: perform verification again
 
 ```text
-python .github/relkit.pyz release verify v1.2.0 --json
+relkit release verify v1.2.0 --json
 ```
 
 Verify re-observes an existing publication using its saved receipt. It creates
@@ -305,8 +312,8 @@ publication, identity drift and invalid signatures remain failures.
 ### Release notes: republish published notes
 
 ```text
-python .github/relkit.pyz release notes v1.2.0 --json
-python .github/relkit.pyz release notes v1.2.0 --publish --json
+relkit release notes v1.2.0 --json
+relkit release notes v1.2.0 --publish --json
 ```
 
 Returns `data.notes` with `tag`, `release_id`, `source` (the `HEAD` commit the entry
@@ -328,70 +335,71 @@ trailing line ends removed. A release-kit without this field verifies such a
 receipt against the entry at the tag and therefore reports the republished notes
 as different.
 
-### Update and rollback
+### Update
 
-`update` returns `data.plan`, `plan_sha256` and `state` (`planned`, `unchanged`,
-`pending`, `installed`, `rolled-back`, `pruned`). Rollback reports
-`action: "rollback"` and receipt path with the restoration plan. Backup/receipt
-paths appear after transaction creation; failures retain known progress.
-`update_cleanup_unconfirmed` is an exit `2` refusal with
-`data.process_cleanup = "unconfirmed"` and `next_action = null`. A transaction
-already created remains `pending`; the updater preserves its backup, receipt,
-lock and scratch instead of starting automatic rollback. `data.lock` and
-`data.retained_scratch` identify retained paths when available. Confirm the owned
-commands have stopped before selecting an explicit recovery action.
-`--prune-backups` reports `action: "prune-backups"`, `superseded` (backups no
-receipt can restore), and, after confirmation, `removed`. Preview stops after
-`superseded`.
+`update` runs the installed relkit, never the pinned build ([updating a
+project](updates.md#updating-a-project)). It returns `data.mode`: `version`, `refresh`
+or `current` in a tree on the pin layout, `move` in a tree on the zipapp layout, which
+it moves to the pin once. `data.plan` and `data.plan_sha256` hold the [reviewed
+plan](#reviewed-update-plans). `state` is `unchanged` in mode `current`, which writes
+nothing; otherwise it is `planned` once the plan stands, `installed` when the update is
+applied, and `restored` when, after the tree was written, the candidate check failed or
+the guard's plan no longer held: the error says whether the tree is back as `HEAD` has
+it. A guard
+that no longer accepts the tree in mode `current` is a `guard_not_current` warning.
 
-In a tree on the pin layout, `update` also returns `data.mode` (`version`, `refresh`,
-`current`) and `state` `planned`, `unchanged`, `restored` (a failed candidate; the tree
-is back as `HEAD` has it) or `installed`, with `written` (the tree's paths it wrote and
-staged) and `guard` (`written`, `cache`; `null` without a guard). Its schema-1 plan
-holds `mode`, `pinned` (`version`, `sha256` of the pin), `release` (`version`, `url`,
-`source` — `RELKIT_DOWNLOAD_URL` for a mirror, never its value — and `assets`), `files`
-(`path`, `action` `create`/`write`/`mode`, `before_sha256`, `after_sha256`, `mode`),
-`repinned` (each guarded `input` whose accepted digests change, with `added` digests and
-their `worktrees`, and `dropped`) and `guard` (the `protect install` plan, or `null`).
-A guard that no longer accepts the tree in mode `current` is a `guard_not_current`
-warning. In a tree on the zipapp layout the mode is `move`: `pinned` is the zipapp's
-version and digest (`version` `null` when it declares none), `files` ends with
-`.github/relkit.pyz`, action `remove`, with `after_sha256` and `mode` `null`, and the plan
-adds `lists` (`python_update` with `receipt`, `backups` of `path` and `size` and their
-total `size`; `mentions`, the tracked files naming `relkit.pyz`) and `record`, the path of
-the move's record. Applied, it also returns `removed`, `record` and `guard.removed` (the zipapp
-guard's copy, removed by a repository's first move). `--rollback`, `--prune-backups`, `--repository`, `--artifact` and `--sha256`
-are withdrawn there: `invalid_arguments`, naming what replaced each.
+Once the tree is written, `written` lists the tree's paths the update wrote and staged;
+a move adds `removed` (`.github/relkit.pyz`) and `record`, the path of the move's
+record. An applied update returns `guard`, `null` when no guard is installed: `written`,
+the guard's files it wrote, `cache` (`present`, `placed` or `failed`) and, in a move,
+`removed`, the zipapp guard's copy, which only a repository's first move removes.
+
+`update_error` with exit `2` is a refusal before anything in the tree is written. An
+update that was tried and undone, or could not finish, is `update_error` with exit `1`,
+and its message says what is left. An interrupted JSON update is `interrupted` with
+exit `3`. `--rollback`, `--prune-backups`, `--repository`, `--artifact` and `--sha256`
+are withdrawn: each is refused with exit `2` and `invalid_arguments`, and the message
+names what replaced it. Git holds the previous files, so the update keeps no backups
+for `--rollback` to restore or `--prune-backups` to remove; a mirror named in
+`RELKIT_DOWNLOAD_URL`, with
+`--release`, takes the place of `--repository`, `--artifact` and `--sha256` ([removed
+update flags](updates.md#removed-update-flags)).
 
 ## Reviewed update plans
 
-`update --dry-run --json` does not execute candidate code, replace the projection,
-refresh a hook or create a rollback backup. It may query GitHub, download a
-candidate and temporarily create a project-local lock/scratch directory. It is
-not a promise of zero filesystem activity.
+`update --dry-run --json` writes nothing to the tree or the hooks and runs no
+candidate. Without `--release` it asks the release's repository for its latest
+release, and in modes `version` and `move` it downloads the release's `sha256.sum` and
+archives into a staging directory of the per-user binary cache, removed when the run
+ends. It is not a promise of zero filesystem activity.
 
-The schema-1 plan records tool version, root, action (`update`, `refresh-guard`,
-`noop`), old/new versions and artifact hashes, publisher, exact changed `files`
-with relative paths and before/after SHA-256, unchanged guarded `inputs`, and
-`guard_inputs_before`/`guard_inputs_after`. No-op has no changed files. Fingerprints
-are SHA-256 of UTF-8 JSON with sorted keys and compact separators, excluding the
-fingerprint itself.
+The schema-1 plan holds `tool_version`, `root`, `mode`, `pinned` (`version`, and the
+`sha256` of the pin, or of the zipapp in a move, whose `version` is `null` when it
+declares none), `release` (`version`, `url`, `source` and `assets`, each with `target`,
+`file`, `size` and `sha256`), `files` (`path`, `action` `create`, `write`, `mode` or
+`remove`, `before_sha256`, `after_sha256`, `mode`), `repinned` (each guarded `input`
+whose accepted digests change, with `added` digests and their `worktrees`, and
+`dropped`) and `guard`, the `protect install` plan without the tree's files, or `null`
+when no guard is installed. `url` is the download address the pin records; `source`
+is where the files come from, `RELKIT_DOWNLOAD_URL` for a mirror and never its value.
+In mode `current`, `files` and `repinned` are empty and `guard` is `null`. A move's
+`files` ends with `.github/relkit.pyz`, action `remove`, with `after_sha256` and `mode`
+`null`, and its plan adds `lists` (`python_update`, with `receipt`, `backups` of `path`
+and `size` and their total `size`; `mentions`, the tracked files naming `relkit.pyz`)
+and `record`, the path of the move's record. `plan_sha256` is the SHA-256 of the plan
+as canonical JSON: keys sorted, no whitespace between items and every character outside
+printable ASCII escaped.
 
-After review, repeat the same source selection or `--refresh-guard`, passing
-`--yes`; add `--plan-hash HASH` to bind it to exactly the reviewed plan. With a hash,
-changed plans refuse before candidate execution or backup creation. A fingerprint is equality evidence, not a signature, sandbox
-or human approval.
+After review, repeat the same command, with the same `--release` or `--refresh-guard`,
+passing `--yes`; add `--plan-hash HASH` to bind it to exactly the reviewed plan. A
+plan that changed is refused before anything is written. A fingerprint is equality
+evidence, not a signature, sandbox or human approval.
 
-`update --rollback --dry-run --json` validates backups without restoring them;
-its plan binds the receipt hash and restored file hashes/modes.
-`update --rollback --yes --plan-hash HASH` rejects stale restoration plans.
-Source selection/guard refresh cannot be combined with rollback.
-
-JSON update mode never prompts, even on a terminal, and requires `--yes` for
-non-dry-run invocations including possible no-ops. Project hook permissions remain
-separate. Release run/resume need `--publish` after review. Neither `next_action`,
-receipts nor matching hashes grant write authority. Keep executable and arguments
-separate; never evaluate diagnostic text as shell code.
+JSON update mode never prompts, even on a terminal: without `--dry-run` it requires
+`--yes`, in mode `current` too, and refuses with `confirmation_required` otherwise.
+Project hook permissions remain separate. Release run/resume need `--publish` after
+review. Neither `next_action`, receipts nor matching hashes grant write authority.
+Keep executable and arguments separate; never evaluate diagnostic text as shell code.
 
 ## Acceptance boundary
 
