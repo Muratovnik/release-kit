@@ -371,6 +371,10 @@ impl Repository {
             root,
         };
         repository.git(&["init", "-q", "-b", "main"]);
+        // A linked worktree's files are checked out; with the core.autocrlf = true a
+        // hosted Windows runner sets for the system, they would end in CRLF where the
+        // main tree's, written here, end in LF, and the trees would carry two inputs.
+        repository.git(&["config", "core.autocrlf", "false"]);
         repository.write(&repository.root, "relkit.toml", "[exposure]\n");
         repository.write(&repository.root, pin::PIN_PATH, "format 1\n");
         repository.write(&repository.root, SH_WRAPPER_PATH, "#!/bin/sh\n");

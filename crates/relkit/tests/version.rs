@@ -20,6 +20,8 @@ fn declared_version() -> String {
 fn stdout(arguments: &[&str]) -> String {
     let output = Command::new(env!("CARGO_BIN_EXE_relkit"))
         .args(arguments)
+        // This build, not the release the repository's pin names.
+        .env("RELKIT_DELEGATE", "0")
         .output()
         .expect("relkit runs");
     assert!(output.status.success(), "relkit {arguments:?} failed");

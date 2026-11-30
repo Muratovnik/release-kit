@@ -6,6 +6,8 @@ use std::process::{Command, Output};
 fn relkit(arguments: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_relkit"))
         .args(arguments)
+        // This build, not the release the repository's pin names.
+        .env("RELKIT_DELEGATE", "0")
         .output()
         .expect("relkit runs")
 }

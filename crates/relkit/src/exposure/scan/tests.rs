@@ -309,7 +309,8 @@ fn a_path_that_is_not_utf8_matches_no_baseline_record_by_its_lossy_name() {
     assert_eq!(reported(judged(false, true)).failures(), [stale]);
 }
 
-#[cfg(unix)]
+// macOS file systems refuse a name that is not UTF-8 (EILSEQ), so no tree there has one.
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn a_file_whose_name_is_not_utf8_meets_no_record_and_no_exclusion_by_its_lossy_name() {
     use std::os::unix::ffi::OsStrExt;

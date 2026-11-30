@@ -36,8 +36,10 @@ fn an_output_naming_the_changelog_or_the_policy_is_refused_by_any_name() {
     for allowed in [root.join("other.md"), root.join("notes.md")] {
         assert!(!replaces(&allowed, sources), "{}", allowed.display());
     }
-    // Windows names a file without case.
-    assert_eq!(replaces(&root.join("changelog.MD"), sources), cfg!(windows));
+    // A file system that names files without case (Windows, and macOS by default)
+    // reaches the changelog by this spelling too, and so it is refused there.
+    let other_case = root.join("changelog.MD");
+    assert_eq!(replaces(&other_case, sources), other_case.exists());
 }
 
 #[test]
