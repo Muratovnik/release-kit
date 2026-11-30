@@ -159,6 +159,13 @@ hooks run it. `relkit update` always runs the installed build; the
 [update guide](docs/updates.md) describes the pin, the wrappers and moving a repository
 to another release.
 
+A repository with neither a pin nor the Python release's zipapp is not set up for
+release-kit, and `relkit update` and `relkit protect install` refuse in it. To pin it,
+copy the pin and both wrappers from this repository's `main` branch, add their
+`.gitattributes` lines and commit them, as
+[pinning a new repository](docs/updates.md#pinning-a-new-repository) describes; from
+then on, `relkit update` moves the pin.
+
 The pinned build is the repository's code, and it runs unreviewed, the way a Gradle
 wrapper does: before running `relkit` in a checkout you do not trust, set
 `RELKIT_DELEGATE=0` to keep the installed build.

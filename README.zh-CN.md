@@ -145,6 +145,11 @@ Expand-Archive $zip -DestinationPath relkit
 目录运行。`relkit update` 始终由已安装的构建执行；[更新指南](docs/zh-CN/updates.md)说明了
 固定文件、包装脚本以及如何把仓库移到另一个发布版本。
 
+既没有固定文件、也没有 Python 版本 zipapp 的仓库尚未为 release-kit 配置，`relkit update` 与
+`relkit protect install` 在其中都会拒绝执行。要固定它，请从本仓库的 `main` 分支复制固定文件和
+两个包装脚本，加入它们在 `.gitattributes` 中的行并提交，具体见
+[固定一个新仓库](docs/zh-CN/updates.md#固定一个新仓库)；此后由 `relkit update` 移动固定。
+
 被固定的构建是仓库自身的代码，运行前不经审查，就像 Gradle Wrapper 一样：在不信任的克隆中
 运行 `relkit` 之前，请设置 `RELKIT_DELEGATE=0`，以保留已安装的构建。
 

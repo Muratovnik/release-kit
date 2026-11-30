@@ -38,6 +38,31 @@ In a repository with a pin, the installed `relkit` hands every command except
 `.github/relkit.ps1 audit` run the same build. `RELKIT_DELEGATE=0` keeps the installed
 relkit, for example to audit a checkout whose pin you do not trust yet.
 
+## Pinning a new repository
+
+`relkit update` and `relkit protect install` refuse in a repository that has neither the
+pin nor the Python release's zipapp, as not set up for release-kit. To pin such a
+repository in this release, take the files release-kit pins its own relkit with:
+
+1. Copy `.github/relkit.pin`, `.github/relkit` and `.github/relkit.ps1` from the `main`
+   branch of [release-kit](https://github.com/Muratovnik/release-kit). The pin holds
+   nothing of the repository it is in: its `format`, `version`, `url` and `asset` lines
+   name only the release and its archives.
+2. Add the lines release-kit's `.gitattributes` has for them, which keep them LF:
+
+   ```text
+   /.github/relkit text eol=lf
+   /.github/relkit.ps1 text eol=lf
+   /.github/relkit.pin text eol=lf
+   ```
+
+3. Commit the three files and `.gitattributes`, with `.github/relkit` executable:
+   `git add --chmod=+x .github/relkit` records mode 100755 on any system.
+4. To install the [repository guard](audit.md#repository-guard), run
+   `relkit protect install`.
+
+From then on, `relkit update` moves the pin to another release as below.
+
 ## Updating a project
 
 From the root of the repository's working tree, preview the plan, then apply it:
@@ -72,7 +97,7 @@ The update refuses, before it downloads the release, when:
 
 - `--root` is not the top of its working tree;
 - the tree is not set up for release-kit: it has neither the pin nor the Python
-  release's zipapp;
+  release's zipapp ([pin it first](#pinning-a-new-repository));
 - a tracked file has changes (untracked files do not count, and nothing is stashed);
 - an earlier update or move did not finish;
 - a guard is installed and a hook stands where it cannot be rewritten: a pre-push hook

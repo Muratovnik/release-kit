@@ -31,6 +31,29 @@ relkit。`relkit update` 会在你复核其计划之后，把这份固定移到�
 因此 `relkit audit`、`.github/relkit audit` 与 `.github/relkit.ps1 audit` 运行的是同一个构建。
 `RELKIT_DELEGATE=0` 会保留已安装的 relkit，例如用来审计一个你尚不信任其固定文件的检出。
 
+## 固定一个新仓库
+
+在既没有固定文件、也没有 Python 版本 zipapp 的仓库中，`relkit update` 与 `relkit protect install`
+都会拒绝执行：这样的仓库尚未为 release-kit 配置。要在本发布版本中固定这样的仓库，请使用
+release-kit 固定其自身 relkit 所用的文件：
+
+1. 从 [release-kit](https://github.com/Muratovnik/release-kit) 的 `main` 分支复制
+   `.github/relkit.pin`、`.github/relkit` 与 `.github/relkit.ps1`。固定文件不含所在仓库的任何
+   信息：它的 `format`、`version`、`url` 与 `asset` 行只指明发布版本及其压缩包。
+2. 加入 release-kit 的 `.gitattributes` 中针对它们的几行，让它们保持 LF：
+
+   ```text
+   /.github/relkit text eol=lf
+   /.github/relkit.ps1 text eol=lf
+   /.github/relkit.pin text eol=lf
+   ```
+
+3. 提交这三个文件与 `.gitattributes`，并让 `.github/relkit` 可执行：
+   `git add --chmod=+x .github/relkit` 在任何系统上都会记录 100755 模式。
+4. 如需安装[仓库防护](audit.md#仓库防护)，运行 `relkit protect install`。
+
+此后，`relkit update` 会按下文所述把固定移到另一个发布版本。
+
 ## 更新一个项目
 
 在仓库工作树的根目录中，先预览计划，再应用它：
@@ -60,7 +83,8 @@ relkit update
 在下载发布版本之前，更新会在以下情况拒绝执行：
 
 - `--root` 不是其工作树的顶层；
-- 工作树尚未为 release-kit 配置：它既没有固定文件，也没有 Python 版本的 zipapp；
+- 工作树尚未为 release-kit 配置：它既没有固定文件，也没有 Python 版本的 zipapp
+  （[先固定它](#固定一个新仓库)）；
 - 某个被跟踪的文件有改动（未跟踪的文件不算，也不会 stash 任何内容）；
 - 之前的某次更新或迁移没有完成；
 - 已安装防护，而钩子位置上有无法重写的内容：release-kit 未写入的 pre-push 钩子，或不把调用
