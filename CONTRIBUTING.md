@@ -99,3 +99,20 @@ version, including documentation-only rebuilds.
 Publishing, changing visibility and rewriting history are separate maintainer
 actions. Opening or merging a PR does not authorize them. Tests use disposable
 local fixtures, not real adopter hooks or live hosted publications.
+
+## Third-party license notices
+
+`THIRD-PARTY-LICENSES.md` carries the license texts of the crates linked into the
+Rust `relkit`, and every release archive ships it. cargo-about generates it from
+`about.toml` and `about.hbs`; `python tools/check.py` and `--rust` fail when it is
+stale. After a change to the dependencies of `crates/relkit` or to `Cargo.lock`,
+regenerate it and commit the result with the change:
+
+```text
+python tools/third_party_licenses.py generate
+```
+
+The script downloads the pinned cargo-about into `.cache/cargo-about/` the first time
+and refuses an archive without its recorded digest. A dependency under a license that
+`about.toml` does not accept fails the generation: read what that license requires
+before adding it.

@@ -24,6 +24,14 @@ which lists the cases it does not meet yet. Clippy, the build and the tests go t
 the gate as the kind `cargo`, with K as cargo's `--jobs`. A machine without `cargo`
 fails the check: it is a requirement. Each gate reports how long it took.
 
+Among the Rust gates, `tools/third_party_licenses.py check` regenerates
+THIRD-PARTY-LICENSES.md with cargo-about and fails when the committed file differs, so a
+dependency change cannot ship stale license notices. It is here, and not in a workflow
+step, because this runner is what the hosted gates and a release's `[release] checks`
+both run. Before any gate runs, the check provisions cargo-about into the ignored
+`.cache/cargo-about/` when it is missing, from its official archive with the digest that
+script records; a machine where that fails fails the check, never skipping the gate.
+
 `--rust` runs only the Rust gates, for a change that touches no Python: the unittest
 suite and Ruff are skipped, the conformance runs against both implementations are not.
 """
@@ -43,6 +51,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 import parallel_tests
+import third_party_licenses
 
 from releasekit import processes
 
@@ -58,12 +67,15 @@ CARGO_JOBS = "--jobs={k}"
 #: dependency features and reuses that build instead of compiling the suite again.
 RUST_BUILD = [CARGO, "build", "-p", "relkit", "--bin", "relkit", CARGO_JOBS]
 RUST_SUITE = [CARGO, "test", "--workspace", "--test", "cases", CARGO_JOBS]
+#: The license notices of the Rust `relkit`, regenerated and compared with the committed file.
+NOTICES = ["tools/third_party_licenses.py", "check"]
 GATES = (
     # Same discovery, same tests, spread over processes; see tools/parallel_tests.py.
     [TESTS],
     ["-m", "ruff", "check", "src", "tests", "tools"],
     ["-m", "ruff", "format", "--check", "src", "tests", "tools"],
     [CARGO, "fmt", "--check"],
+    NOTICES,
     [CARGO, "clippy", "--all-targets", CARGO_JOBS, "--", "-D", "warnings"],
     [CARGO, "test", CARGO_JOBS],
     RUST_BUILD,
@@ -219,9 +231,14 @@ def gate_environment(arguments: Sequence[str], environment: Mapping[str, str]) -
     return dict(environment)
 
 
+def is_rust(gate: Sequence[str]) -> bool:
+    """Whether a gate belongs to the Rust implementation: cargo's, and its license notices."""
+    return gate[:1] == [CARGO] or list(gate) == NOTICES
+
+
 def selected(rust_only: bool) -> tuple[list[str], ...]:
-    """The gates a run executes: all of them, or with `--rust` only cargo's."""
-    return tuple(gate for gate in GATES if not rust_only or gate[:1] == [CARGO])
+    """The gates a run executes: all of them, or with `--rust` only the Rust ones."""
+    return tuple(gate for gate in GATES if not rust_only or is_rust(gate))
 
 
 def main(argv: Sequence[str] = ()) -> int:
@@ -252,6 +269,17 @@ def main(argv: Sequence[str] = ()) -> int:
             flush=True,
         )
         return 1
+    if NOTICES in gates:
+        try:
+            third_party_licenses.resolve(ROOT, download=True)
+        except (third_party_licenses.Unavailable, OSError) as error:
+            print(
+                f"check: cargo-about, which the license notices gate runs, cannot be "
+                f"provisioned: {error}. `python tools/third_party_licenses.py provision` "
+                "retries the download",
+                flush=True,
+            )
+            return 1
     for arguments in gates:
         argv = command(arguments, environment)
         gated = argv != direct(arguments, environment)

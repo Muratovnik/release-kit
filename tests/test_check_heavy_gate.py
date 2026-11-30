@@ -199,6 +199,24 @@ class CheckHeavyGateTests(unittest.TestCase):
         self.assertIn("cargo is not on PATH", output)
         self.assertEqual([], self.calls("runner"))
 
+    def test_cargo_about_is_provisioned_before_any_gate_runs_and_its_failure_fails(self):
+        self.fake_cargo()
+        failed = check.third_party_licenses.Unavailable("no route to github.com")
+        with patch.object(check.third_party_licenses, "resolve", side_effect=failed) as resolve:
+            code, output = self.check([check.CARGO, "fmt", "--check"], check.NOTICES)
+        resolve.assert_called_once_with(check.ROOT, download=True)
+        self.assertEqual(1, code)
+        self.assertIn("cargo-about, which the license notices gate runs, cannot be", output)
+        self.assertIn("no route to github.com", output)
+        self.assertEqual([], self.calls("runner"))
+
+    def test_the_license_notices_run_under_this_python_without_the_heavy_gate(self):
+        self.install_gate()
+        self.assertEqual(
+            [sys.executable, "tools/third_party_licenses.py", "check"],
+            check.command(check.NOTICES, {"PATH": str(self.bin)}),
+        )
+
     def test_the_conformance_suite_tests_this_trees_reference_under_this_python(self):
         name = "relkit-reference.exe" if sys.platform == "win32" else "relkit-reference"
         outside = self.folder / "elsewhere"
@@ -227,11 +245,20 @@ class CheckHeavyGateTests(unittest.TestCase):
         # The binary is built before the run that tests it.
         self.assertLess(check.GATES.index(check.RUST_BUILD), check.GATES.index(check.RUST_SUITE))
 
-    def test_rust_mode_runs_every_cargo_gate_and_nothing_else(self):
+    def test_rust_mode_runs_every_cargo_gate_and_the_license_notices_and_nothing_else(self):
         self.assertEqual(check.GATES, check.selected(rust_only=False))
         rust = check.selected(rust_only=True)
-        self.assertEqual([gate for gate in check.GATES if gate[:1] == [check.CARGO]], list(rust))
-        self.assertEqual(["fmt", "clippy", "test", "build", "test"], [gate[1] for gate in rust])
+        self.assertEqual(
+            [
+                gate
+                for gate in check.GATES
+                if gate[:1] == [check.CARGO] or gate == ["tools/third_party_licenses.py", "check"]
+            ],
+            list(rust),
+        )
+        self.assertEqual(
+            ["fmt", "check", "clippy", "test", "build", "test"], [gate[1] for gate in rust]
+        )
         self.assertIn(check.RUST_SUITE, rust)
         # From the command line: the unittest suite does not start.
         code, output = self.check(argv=["--rust"])

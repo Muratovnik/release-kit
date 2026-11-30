@@ -101,9 +101,12 @@ source import path and a canonical temporary directory. This matters on hosts
 where the system temporary path contains a link. It then runs the Rust workspace's
 gates: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
 `cargo test`, the build of the Rust `relkit` (`crates/relkit`) and a second run of
-the conformance cases against that build. The toolchain is pinned in
-`rust-toolchain.toml`; a machine without `cargo` fails the check. Each gate reports
-how long it took.
+the conformance cases against that build. Among them,
+`python tools/third_party_licenses.py check` fails when `THIRD-PARTY-LICENSES.md` is not
+what cargo-about generates now; the check first downloads the digest-pinned
+cargo-about into `.cache/cargo-about/` when it is missing. The toolchain is pinned in
+`rust-toolchain.toml`; a machine without `cargo`, or where cargo-about cannot be
+provisioned, fails the check. Each gate reports how long it took.
 
 For a change that touches no Python, run only the Rust gates; they skip the
 unittest suite and Ruff, not the conformance runs against both implementations:

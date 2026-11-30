@@ -1,0 +1,37 @@
+# cargo-about's configuration for THIRD-PARTY-LICENSES.md, the license notices of the
+# crates linked into the released `relkit` executable. `tools/third_party_licenses.py`
+# runs cargo-about with `--manifest-path crates/relkit/Cargo.toml` and without
+# `--workspace`, so the graph is the `relkit` package's alone: the conformance crate and
+# every other workspace member that does not ship stay out.
+
+# The licenses the graph needs, in the order cargo-about prefers one of a crate's
+# alternatives. A dependency that brings a license not listed here fails the generation;
+# add it only after reading what it requires.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "ISC",
+    "Unicode-3.0",
+    "BSD-3-Clause",
+    "BSD-2-Clause",
+    "Zlib",
+    "bzip2-1.0.6",
+]
+
+# The targets dist builds release archives for (dist-workspace.toml): a crate that only
+# another platform's `cfg()` pulls in does not ship.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+]
+
+# Dev-dependencies build only tests, and build dependencies only build scripts; neither
+# is linked into the executable.
+ignore-dev-dependencies = true
+ignore-build-dependencies = true
+
+# The `relkit` package itself is this repository's, under LICENSE, and not a third party.
+private = { ignore = true }

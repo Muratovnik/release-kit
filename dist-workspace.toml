@@ -18,4 +18,4 @@ hosting = ["github"]
 source-tarball = false
 precise-builds = true
 auto-includes = false
-include = ["README.md", "LICENSE", "CHANGELOG.md"]
+include = ["README.md", "LICENSE", "THIRD-PARTY-LICENSES.md", "CHANGELOG.md"]
