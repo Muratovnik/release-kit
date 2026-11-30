@@ -1344,12 +1344,15 @@ mod tests {
             windows: true,
             extensions: extensions(Some(OsStr::new(".COM;.EXE;.BAT;.CMD;.PY"))),
         };
-        let git = directory_with(base, "git", &["git.exe"]);
-        let installed = directory_with(base, "python313", &["python.exe", "pythonw.exe"]);
-        let launcher = directory_with(base, "windows", &["py.exe", "notepad.exe"]);
+        // Each file is spelled as PATHEXT spells its extension, so that the lookup finds
+        // it on a file system that tells case apart too, as the Linux run of this test's
+        // Windows lookup has.
+        let git = directory_with(base, "git", &["git.EXE"]);
+        let installed = directory_with(base, "python313", &["python.EXE", "pythonw.EXE"]);
+        let launcher = directory_with(base, "windows", &["py.EXE", "notepad.EXE"]);
         let script = directory_with(base, "scripts", &["python3.CMD"]);
         let bare = directory_with(base, "bare", &["python3"]);
-        let apps = directory_with(&base.join("Microsoft"), "WindowsApps", &["winget.exe"]);
+        let apps = directory_with(&base.join("Microsoft"), "WindowsApps", &["winget.EXE"]);
         let empty = PathBuf::new();
         let path = vec![
             installed.clone(),
@@ -1361,8 +1364,7 @@ mod tests {
             apps,
         ];
 
-        // The control: the same lookup finds each Python on the unfiltered PATH. Where
-        // the file system ignores case, the name found is spelled as PATHEXT spells it.
+        // The control: the same lookup finds each Python on the unfiltered PATH.
         let found_in = |name: &str, path: &[PathBuf]| {
             lookup
                 .find(name, path)
