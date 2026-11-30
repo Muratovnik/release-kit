@@ -9,10 +9,16 @@ narrow allowlist. For a project that also drafts release notes, see
 [examples/minimal](../minimal/relkit.toml).
 To pin the relkit the project's hooks and CI run, see
 [pinning a new repository](../../docs/updates.md#pinning-a-new-repository).
-Before the first audit, create the ignored directory explicitly:
+Before the first audit, create the ignored directory explicitly, in a POSIX shell:
 
-```text
-python -c "from pathlib import Path; Path('.cache').mkdir(exist_ok=True)"
+```sh
+mkdir -p .cache
+```
+
+or in PowerShell:
+
+```powershell
+New-Item -ItemType Directory -Force .cache
 ```
 
 Both native scanners stay enabled. No private policy, Git hook or release
