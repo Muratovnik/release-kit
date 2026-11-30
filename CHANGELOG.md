@@ -101,6 +101,7 @@ These behave differently without a refusal:
 - **release:** verify a github-actions release instead of refusing it as not carried ([599d3d8](https://github.com/Muratovnik/release-kit/commit/599d3d89774e59e11391289fd39d475097b88bec))
 - **cli:** stop listing the withdrawn --prerelease in release help ([4f0f47a](https://github.com/Muratovnik/release-kit/commit/4f0f47a74cc9b7e43f0ef6f93d3dad01f0993a1b))
 - **audit:** run Lychee's static build on Linux x64, so the audit no longer refuses on systems older than glibc 2.39, such as Ubuntu 22.04 and Debian 12; the glibc build an earlier release cached is replaced instead of refused ([c3766ee](https://github.com/Muratovnik/release-kit/commit/c3766eecc30e2beb890f8bf7c21832f1028da1f1), [727b4c9](https://github.com/Muratovnik/release-kit/commit/727b4c969c77637b3648095212cfac366ea738b9))
+- **audit:** retry a failed engine download up to three times, so one bad transfer no longer fails the audit; each failed attempt is reported with the bytes received and the host it ended at ([4bcf364](https://github.com/Muratovnik/release-kit/commit/4bcf364927b670e9f60df9691ec903192983cb3f))
 
 ## [0.37.1](https://github.com/Muratovnik/release-kit/compare/v0.37.0...v0.37.1) (2026-11-30)
 
