@@ -1,6 +1,8 @@
 description = """
 When the tag's workflow run fails, the receipt records the publication CI made
-apart from the failure: published, and not verified.
+apart from the failure: published, and not verified. release verify then verifies the
+artifacts CI published and still does not accept the release: exit 1, verification
+passed beside the failed CI verdict, nothing published.
 """
 
 [fixture]
@@ -176,6 +178,30 @@ stderr = ["CI failed (failure); release publication is published"]
 [steps.expect.files]
 ".git/relkit/releases/v1.2.0/state.json" = { json = """
 {"publication": "published", "verification": "not-run", "ci_verdict": "failed"}
+""" }
+[steps.expect.github]
+mutations = []
+[steps.expect.remote]
+refs = { "refs/tags/v1.2.0" = "${rev:v1.2.0}", "refs/tags/v1.2.0^{}" = "${rev:HEAD}" }
+
+# verify checks the artifacts CI published and still does not accept the release.
+[[steps]]
+args = ["release", "verify", "v1.2.0", "--json"]
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 1
+stderr = ["artifacts verified; release acceptance incomplete: CI failed (failure); release publication is published"]
+json = """
+{"data": {"release": {"publication": "published", "verification": "passed",
+  "ci_verdict": "failed", "acceptance": "incomplete"}}}
+"""
+[steps.expect.files]
+".git/relkit/releases/v1.2.0/state.json" = { json = """
+{"plan_sha256": "${captured:plan}", "verification": "passed", "ci_verdict": "failed"}
 """ }
 [steps.expect.github]
 mutations = []

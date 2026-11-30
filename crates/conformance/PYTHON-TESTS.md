@@ -223,7 +223,7 @@ tests. [COVERAGE.md](COVERAGE.md) maps the same surfaces to cases.
 | Test | Where | Cases, module or surface |
 | --- | --- | --- |
 | `test_pushed_tag_without_release_is_reported_separately` | case | `release-status-shows-a-pushed-tag-without-a-release-apart` |
-| `test_failed_ci_can_verify_artifacts_without_accepting_the_release` | case | `release-status-shows-failed-ci-beside-verified-artifacts`; verify of a `github-actions` release belongs to the cases of the release run on GitHub, with the stand-in's Actions runs |
+| `test_failed_ci_can_verify_artifacts_without_accepting_the_release` | case | `release-status-shows-failed-ci-beside-verified-artifacts`, `release-run-on-actions-records-a-failed-tag-workflow-apart-from-the-publication` |
 | `test_compatible_old_receipt_can_be_verified_without_rewriting_plan` | case | `release-verify-accepts-a-compatible-receipt-of-an-older-version` |
 | `test_human_plan_explains_actions_without_losing_json_contract` | case | `release-plan-ignores-an-unpublished-higher-tag-and-explains-itself` |
 | `test_verify_refuses_required_job_failure_even_if_workflow_is_green` | case | `release-status-shows-failed-ci-beside-verified-artifacts`; the required-job verdict of a `github-actions` run belongs to the cases of the release run on GitHub, with the stand-in's Actions runs |

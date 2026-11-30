@@ -6,8 +6,8 @@
 //! `directory` publishes and verifies; `github` pushes the tag, publishes a draft through
 //! `gh` and verifies it, in the run that publishes it and again in each `verify`;
 //! `github-actions` holds the CI candidate to its proof before the tag, waits for the tag's
-//! workflow and verifies what it published (`actions`). `verify` of an Actions release on
-//! its own is refused before anything is written.
+//! workflow and verifies what it published (`actions`); `verify` reads that run again and
+//! verifies the release without publishing anything.
 //!
 //! Every step reconciles first: the tag this run owns, the destination's release and the
 //! previous publication are read again before a write, and a write is recorded as
@@ -182,9 +182,8 @@ fn record_result(report: &mut Report, state: &Value, path: &Path) {
     report.next_action = feedback::next_action(state);
 }
 
-/// Refuse what this implementation does not carry: the verification of an Actions release
-/// on its own, and an Actions release without a CI candidate, whose tag-first workflow
-/// was withdrawn.
+/// Refuse what this implementation does not carry: an Actions release without a CI
+/// candidate, whose tag-first workflow was withdrawn, and a publisher it does not know.
 fn require_carried(action: Action, settings: &Value) -> Result<()> {
     let publisher = settings
         .get("publisher")
@@ -201,12 +200,7 @@ fn require_carried(action: Action, settings: &Value) -> Result<()> {
             action.name()
         )));
     }
-    let carried = match publisher {
-        "directory" | "github" => true,
-        "github-actions" => action != Action::Verify,
-        _ => false,
-    };
-    if !carried {
+    if !matches!(publisher, "directory" | "github" | "github-actions") {
         return Err(Error::NotCarried(format!(
             "release {} with the {publisher} publisher is not carried by this relkit yet",
             action.name()
