@@ -2,6 +2,105 @@
 
 ## [Unreleased]
 
+## [1.0.0](https://github.com/Muratovnik/release-kit/compare/v0.37.1...v1.0.0) (2026-11-30)
+
+### Highlights
+
+relkit is now one native executable: it needs Git on PATH and no Python. 1.0.0 is the
+first release that publishes it: an archive for Linux on x64 and arm64, macOS on Intel
+and Apple silicon and Windows on x64, which Windows on arm64 runs under emulation;
+`sha256.sum` with the archives' digests; and the installers `relkit-installer.sh` and
+`relkit-installer.ps1`, which put `relkit` on PATH. See
+[Install](https://github.com/Muratovnik/release-kit/blob/v1.0.0/README.md#install).
+
+A repository now pins the relkit its hooks and CI run in `.github/relkit.pin` instead of
+committing `relkit.pyz`. The wrappers `.github/relkit` (sh) and `.github/relkit.ps1`
+(PowerShell) fetch the pinned build into a per-user cache, check its size and SHA-256
+digest against the pin and run it. Inside the repository the installed `relkit` hands
+every command but `update` to that build, so the terminal gets the verdict the hooks
+and CI get. `relkit update` moves the pin to another release. A repository with neither
+the pin nor the zipapp is pinned by copying the pin and both wrappers, as
+[Pinning a new repository](https://github.com/Muratovnik/release-kit/blob/v1.0.0/docs/updates.md#pinning-a-new-repository)
+describes.
+
+### BREAKING CHANGES
+
+Releases from 1.0.0 on publish no `relkit.pyz` and no wheel: the 0.37 releases are the
+last of the Python implementation. 1.0.0 distributes no Python modules, so code that
+imports one from the zipapp, such as `releasekit.config`, stops working with the move;
+the supported surface is the `relkit` command and its JSON result.
+
+Each repository that commits `.github/relkit.pyz` moves to the pin once, with relkit
+1.0.0 installed on the machine by its installer. Before the move:
+
+- Remove a relkit installed from the wheel, with `uv tool uninstall release-kit` or
+  `pipx uninstall release-kit`: until then, whichever `relkit` comes first on PATH
+  answers.
+- Remove the `relkit.toml` settings 1.0.0 refuses, listed below, and commit the change;
+  where a guard is installed, re-pin it with
+  `python .github/relkit.pyz update --refresh-guard`. The move audits the tree with
+  1.0.0 and fails while one is set.
+- Finish or abandon any release the zipapp started: 1.0.0 does not resume it.
+
+Then, from the root of each repository's working tree, run the installed relkit; the
+tree's own `python .github/relkit.pyz update` cannot make this move:
+
+```text
+relkit update --release v1.0.0 --dry-run
+relkit update --release v1.0.0 --plan-hash HASH
+```
+
+`HASH` is the plan hash the dry run printed. The move stages the pin, the wrappers and
+their `.gitattributes` lines, removes `.github/relkit.pyz` with `git rm` and replaces an
+installed guard with one whose hooks start no Python. Review the staged change and
+commit it, then make CI steps that ran `python .github/relkit.pyz` run `.github/relkit`,
+or `.github/relkit.ps1` in PowerShell, with the same arguments.
+[Moving from the Python release](https://github.com/Muratovnik/release-kit/blob/v1.0.0/docs/updates.md#moving-from-the-python-release)
+lists what the move refuses and how to undo it.
+
+1.0.0 refuses these with exit `2`:
+
+- the `relkit exposure` and `relkit overlay` commands; `relkit audit` applies the rules
+  `exposure` applied, with both engines;
+- `relkit audit --require-overlay`. The Dotbot manifest `install.conf.yaml` in the
+  private policy root is no longer read: owner mode does not check the mounted links,
+  and the paths they link are no longer private paths;
+- `--accept-ci-attempt` of `relkit release`: a rerun of the tag's CI run is refused, so
+  release a new version instead;
+- `--prerelease` of `relkit release next`, which proposes stable versions only;
+- the `--rollback`, `--prune-backups`, `--repository`, `--artifact` and `--sha256`
+  flags of `relkit update`; the refusal names what replaced each, as
+  [Removed update flags](https://github.com/Muratovnik/release-kit/blob/v1.0.0/docs/updates.md#removed-update-flags)
+  does;
+- the `[exposure]` keys `check_secrets`, `check_links`, `include_candidates`,
+  `inspect_archives`, `allowed_identities` and `forbidden_suffixes`;
+  [Removed in 1.0.0](https://github.com/Muratovnik/release-kit/blob/v1.0.0/docs/audit.md#removed-in-100)
+  says what stays of each;
+- `[changelog.section_aliases]`, the `command` form of `[changelog.generator]`, and
+  `profile = "legacy"` or `"vue-like"`: set `conventional-changelog` or `strict`;
+- `candidate_artifact` in `[release]`: the CI candidate's artifact is always named
+  `release-candidate`;
+- a `github-actions` release without `candidate_jobs`: `prepare`, `run` and `resume`
+  refuse the tag-first workflow, so adopt the candidate workflow.
+
+These behave differently without a refusal:
+
+- Without a `profile` in `[changelog]`, an entry is read by the `strict` rules, which
+  refuse an empty or duplicated entry, instead of the permissive `legacy` rules that
+  were the default.
+- `{python}` in a `[release]` command is the first `python3`, then `python`, on PATH
+  (`python` on Windows), no longer the interpreter that ran the zipapp; a command that
+  uses it is refused when there is none.
+- In a repository still on the zipapp, the installed relkit runs itself instead of
+  handing the command to `.github/relkit.pyz`; `python .github/relkit.pyz` still runs
+  the zipapp.
+
+### Bug Fixes
+
+- **processes:** stop release and audit refusing as "owned nested command remains active" with recent Git ([f5068c8](https://github.com/Muratovnik/release-kit/commit/f5068c8088fb54e2411191bfb3a8773d1b5b1ccf))
+- **release:** verify a github-actions release instead of refusing it as not carried ([599d3d8](https://github.com/Muratovnik/release-kit/commit/599d3d89774e59e11391289fd39d475097b88bec))
+- **cli:** stop listing the withdrawn --prerelease in release help ([4f0f47a](https://github.com/Muratovnik/release-kit/commit/4f0f47a74cc9b7e43f0ef6f93d3dad01f0993a1b))
+
 ## [0.37.1](https://github.com/Muratovnik/release-kit/compare/v0.37.0...v0.37.1) (2026-11-30)
 
 ### Highlights

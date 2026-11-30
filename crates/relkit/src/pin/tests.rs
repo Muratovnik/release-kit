@@ -228,10 +228,10 @@ fn a_url_template_is_refused_rather_than_downloaded_as_written() {
 }
 
 /// A pin names a build by its version, so the build this source makes must not claim a
-/// published release's: those are the Python implementation's, whose version
-/// `src/releasekit/__init__.py` declares.
+/// version a Python release has: those are the Python implementation's, whose version
+/// `src/releasekit/__init__.py` declares, and they are all 0.x.
 #[test]
-fn this_builds_version_is_a_pre_release_no_published_release_has() {
+fn this_builds_version_orders_after_every_python_release() {
     let declared = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/releasekit/__init__.py");
     let declared = std::fs::read_to_string(declared).expect("the Python version");
     let python = declared
@@ -242,11 +242,10 @@ fn this_builds_version_is_a_pre_release_no_published_release_has() {
     let version = crate::output::VERSION;
 
     assert_ne!(version, python);
-    let (release, pre_release) = version.split_once('-').expect("a pre-release");
-    assert!(
-        !pre_release.is_empty() && !pre_release.contains('+'),
-        "{version}"
-    );
+    assert!(!version.contains('+'), "{version}");
+    let release = version
+        .split_once('-')
+        .map_or(version, |(release, _)| release);
     let major: u64 = release
         .split('.')
         .next()

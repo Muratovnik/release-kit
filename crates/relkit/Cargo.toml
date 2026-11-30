@@ -6,7 +6,7 @@ description = "The relkit publication gate"
 # Python implementation's 0.x releases, and semantic versioning orders it after every
 # one of them. `[release] version_pattern` in relkit.toml matches only X.Y.Z, so a
 # release cannot be planned from the pre-release.
-version = "1.0.0-pilot"
+version = "1.0.0"
 authors = ["Nikolai Muratov <el.muratovnik@gmail.com>"]
 edition.workspace = true
 rust-version.workspace = true
