@@ -172,15 +172,20 @@ fn provision(
     }
     // What every run must establish is that this executable is the pinned one, and the
     // pin states that directly; the archive matters only when the executable has to be
-    // produced from it.
-    if destination.is_file() {
-        if unpack::file_sha256(&destination)? != asset.executable_sha256 {
+    // produced from it, which includes replacing a build the pin superseded.
+    let current = if destination.is_file() {
+        let observed = unpack::file_sha256(&destination)?;
+        if observed != asset.executable_sha256 && !pin.superseded.contains(&observed.as_str()) {
             return Err(Fault::Failed(format!(
                 "SHA-256 mismatch for cached executable at {}",
                 destination.display()
             )));
         }
+        observed == asset.executable_sha256
     } else {
+        false
+    };
+    if !current {
         if !verified_archive {
             let observed = unpack::file_sha256(&archive)?;
             if observed != asset.sha256 {

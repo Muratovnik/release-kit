@@ -207,6 +207,7 @@ fn release_of(format: Format, members: &[(&str, &[u8])]) -> Release {
             repository: "example/fake",
             release: "v9.9.9",
             assets: &[],
+            superseded: &[],
         },
         asset: Asset {
             platform: ("test", "test"),
@@ -417,6 +418,33 @@ fn a_cached_executable_that_was_replaced_is_refused() {
             "SHA-256 mismatch for cached executable at {}",
             executable.display()
         )))
+    );
+}
+
+#[test]
+fn a_cached_build_the_pin_superseded_is_replaced_from_the_archive() {
+    let fixture = fixture();
+    let mut release = release(Format::TarGz);
+    seed(&release, &fixture.cache, &release.archive);
+    let settings = provisioning(&fixture, false, offline());
+    let executable = run(&release, &fixture.root, &settings).expect("provisioned");
+    let (_, pinned) = script();
+    // An earlier release's build of the same version, under the executable's name.
+    let earlier = b"an earlier build".as_slice();
+    std::fs::write(&executable, earlier).expect("earlier build");
+    let earlier_digest = leak(unpack::sha256(earlier).expect("digest"));
+    release.pin.superseded = Box::leak(vec![earlier_digest].into_boxed_slice());
+    assert_eq!(
+        run(&release, &fixture.root, &settings),
+        Ok(executable.clone())
+    );
+    assert_eq!(std::fs::read(&executable).expect("executable"), pinned);
+    assert_eq!(
+        cached(&fixture.cache),
+        sorted(vec![
+            release.asset.filename.to_owned(),
+            release.executable.clone()
+        ])
     );
 }
 

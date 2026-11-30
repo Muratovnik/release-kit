@@ -50,6 +50,10 @@ class Tool:
     release: str
     executable: str
     assets: dict[tuple[str, str], Asset]
+    # Executable digests of builds an earlier release pinned for this version. A cache
+    # still holding one under the executable's name has it replaced from the pinned
+    # archive; any other mismatch is refused as before.
+    superseded: tuple[str, ...] = ()
 
     def url(self, asset: Asset) -> str:
         return f"https://github.com/{self.repository}/releases/download/{self.release}/{asset.filename}"
@@ -129,6 +133,8 @@ LYCHEE = Tool(
             "2d15a3f78ac680103720b0c59667dc6f1da7de35f7e9c95171bdf4b76fb6829b",
         ),
     },
+    # The glibc build for Linux x64, which earlier releases unpacked here.
+    superseded=("87e6e75195df5753f08c53b5c0a13694b8328edd8df009914ae9e29b5000162d",),
 )
 
 GIT_CLIFF = Tool(
@@ -440,6 +446,8 @@ def _resolve(name: str, *, root: Path, allow_download: bool = True) -> Path:
     # used to hash the whole archive and unpack it again to recompute a value already
     # known. One digest of the executable then decides, instead of one per branch.
     cached = destination.is_file()
+    if cached and tool.superseded and _sha256(destination) in tool.superseded:
+        cached = False
     if not cached:
         observed_archive = _sha256(archive_path)
         if observed_archive != asset.sha256:

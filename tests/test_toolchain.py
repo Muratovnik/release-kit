@@ -211,6 +211,45 @@ class PinTests(unittest.TestCase):
 
         verify.assert_not_called()
 
+    def test_a_cached_build_the_pin_superseded_is_replaced_from_the_archive(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            executable = b"official executable"
+            archive_payload = Path(name) / "fixture.zip"
+            with zipfile.ZipFile(archive_payload, "w") as archive:
+                archive.writestr("nested/tool.exe", executable)
+            asset = toolchain.Asset(
+                "fixture.zip",
+                sha256(archive_payload.read_bytes()).hexdigest(),
+                sha256(executable).hexdigest(),
+            )
+            earlier = b"an earlier build"
+            tool = toolchain.Tool(
+                name="fixture",
+                version="1.2.3",
+                repository="example/fixture",
+                release="v1.2.3",
+                executable="tool.exe",
+                assets={("test", "test"): asset},
+                superseded=(sha256(earlier).hexdigest(),),
+            )
+            cache = root / ".cache" / "release-kit" / "fixture" / "1.2.3"
+            cache.mkdir(parents=True)
+            (cache / asset.filename).write_bytes(archive_payload.read_bytes())
+            cached_executable = cache / tool.executable
+            cached_executable.write_bytes(earlier)
+
+            with (
+                patch.dict(toolchain.TOOLS, {"fixture": tool}),
+                patch.object(toolchain, "_platform_key", return_value=("test", "test")),
+                patch.object(toolchain, "_verify") as verify,
+            ):
+                resolved = toolchain.resolve("fixture", root=root, allow_download=False)
+
+            self.assertEqual(cached_executable, resolved)
+            self.assertEqual(executable, cached_executable.read_bytes())
+        verify.assert_called_once()
+
     def test_offline_cache_requires_the_verified_release_archive(self) -> None:
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)

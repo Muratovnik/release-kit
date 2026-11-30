@@ -17,6 +17,10 @@ pub struct Pin {
     /// The release's tag.
     pub release: &'static str,
     pub assets: &'static [Asset],
+    /// Executable digests of builds an earlier release pinned for this version. A cache
+    /// still holding one under the executable's name has it replaced from the pinned
+    /// archive; any other mismatch is refused as before.
+    pub superseded: &'static [&'static str],
 }
 
 /// One platform's release archive and the digests it is checked against.
@@ -122,6 +126,7 @@ pub const BETTERLEAKS: Pin = Pin {
             "727820f1a9f9264319cc50458b99f01acbb93e93df7a39b8eaa2715a7b1aaed5",
         ),
     ],
+    superseded: &[],
 };
 
 pub const LYCHEE: Pin = Pin {
@@ -162,7 +167,8 @@ pub const LYCHEE: Pin = Pin {
             "32975d1493ee1a975d6bb41e4fb56fe419cb442ded628bb772ba2e614acfacad",
             "2d15a3f78ac680103720b0c59667dc6f1da7de35f7e9c95171bdf4b76fb6829b",
         ),
-    ],
+    ], // The glibc build for Linux x64, which earlier releases unpacked here.
+    superseded: &["87e6e75195df5753f08c53b5c0a13694b8328edd8df009914ae9e29b5000162d"],
 };
 
 /// The changelog generator `notes --draft` runs.
@@ -210,6 +216,7 @@ pub const GIT_CLIFF: Pin = Pin {
             "a1a3da09d147d82fe4f3253e2788a82674fc6f0d33e0bac3b339da2b2474c1b7",
         ),
     ],
+    superseded: &[],
 };
 
 /// Every pinned engine, in the order `--version --json` lists them.
