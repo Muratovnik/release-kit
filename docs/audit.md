@@ -1,9 +1,8 @@
-# Audit policy, scopes and private overlays
+# Audit policy and scopes
 
 For a first check use the [minimal CLI setup](../README.md#first-check-in-an-existing-project).
 The `audit` command composes project rules with Betterleaks secret scanning and
-Lychee offline local-link checking. `exposure` and `overlay` are narrower diagnostic
-commands, not substitutes for the combined publication gate.
+Lychee offline local-link checking.
 
 The built-in text rules match concrete patterns, normalize selected text and apply
 owner-declared exact values/regular expressions. They do not perform general
@@ -76,11 +75,6 @@ At least one declared identity must author a commit in the history scope. A miss
 entry would otherwise exempt every commit, so the audit fails instead. Without
 `owner_identities`, the message rule judges every commit.
 
-`allowed_identities` is a different, closed list: every author, committer and
-annotated tagger in the history scope must be on it. It suits a history that nobody
-else writes. It fails any contributor's pull request, and any pull request check that
-runs on a test merge the host commits under its own identity.
-
 ### Hosted CI in a private repository
 
 A host that runs no jobs for a private repository still creates a run for every push
@@ -103,7 +97,8 @@ every event except a schedule. A job whose layout the audit cannot read, such as
 flow mapping or a merge key, fails as `hosted-ci` instead of passing. Only the current
 tree is checked.
 
-The defaults enable secret/link checks. A project needs no `.betterleaks.toml`:
+Every audit that reaches the engines runs both: no key of `relkit.toml` switches
+either off. A project needs no `.betterleaks.toml`:
 without one, Betterleaks scans with its maintained default rules, explicitly selected
 so the result does not depend on a configuration found in the environment or in your
 home directory. The same applies when `betterleaks_config` names a file that does not
@@ -127,11 +122,11 @@ a permanent green exception.
 ## Scopes
 
 ```text
-python .github/relkit.pyz audit
-python .github/relkit.pyz audit --staged
-python .github/relkit.pyz audit --history
-python .github/relkit.pyz audit --push --remote origin   # lines on standard input
-python .github/relkit.pyz audit --commit --message .git/COMMIT_EDITMSG
+relkit audit
+relkit audit --staged
+relkit audit --history
+relkit audit --push --remote origin   # lines on standard input
+relkit audit --commit --message .git/COMMIT_EDITMSG
 ```
 
 Worktree scope includes tracked files and untracked/unignored publication candidates.
@@ -213,7 +208,7 @@ edits, or another branch's finding, cannot refuse a clean push. An update is jud
 from the remote's current tip; a new ref, or a tip this checkout never fetched, from
 what the remote-tracking refs of that remote do not hold, so the first push to an empty
 remote is judged in full. Deletions and empty input pass. A path no pushed commit
-changes is not read again. `--strict` and `--require-overlay` do not apply. Push scope
+changes is not read again. `--strict` does not apply. Push scope
 narrows the verdict on purpose: a private value that lives only in a local branch that
 is never pushed does not surface at push. The release and `audit --history` still judge
 the whole history, so run that before publishing. An owner finding in a blob the
@@ -233,7 +228,7 @@ not judged again when a commit edits another line. Public rules, both engines,
 a public rule can keep committing, and the full audit keeps those verdicts. Its cost
 follows the size of the change rather than of the repository, so it is fast enough
 for a hook. Without a configured policy and without `--owner`, it passes with a
-notice that it had nothing to judge. `--strict` and `--require-overlay` do not apply.
+notice that it had nothing to judge. `--strict` does not apply.
 
 Fetch host-only refs before a recovery review: local checks cannot inspect objects
 the checkout does not possess. Neither Git history scanning nor its link checker
@@ -245,24 +240,22 @@ owner values. On the owner's checkout, a [configured policy](#private-owner-poli
 applies to every scope without a flag. Before a release, use:
 
 ```text
-python .github/relkit.pyz audit --history --owner
-python .github/relkit.pyz audit --history --owner --require-overlay
+relkit audit --history --owner
 ```
 
 Owner mode additionally requires the private policy and a valid installed pre-push
-guard, and reports a commit guard that is missing or cannot run as a warning.
-`--require-overlay` also demands the exact mounted-link manifest. These flags are
-not required for the [basic public-policy audit](../README.md#first-check-in-an-existing-project).
+guard, and reports a commit guard that is missing or cannot run as a warning. These
+flags are not required for the [basic public-policy audit](../README.md#first-check-in-an-existing-project).
 
 A disposable clone made to audit history away from the working checkout carries none
 of these guards, so an owner audit there would always be refused for them. Add
 `--sandbox` to such a run: the pre-push and commit guards are not checked, the output
 and a `guards_not_checked` warning say so, and every verdict on content stays, the
-private policy and the overlay included. `--push`, which judges what a push publishes,
+private policy included. `--push`, which judges what a push publishes,
 and `--commit` refuse the flag.
 
 ```text
-python .github/relkit.pyz audit --history --owner --sandbox
+relkit audit --history --owner --sandbox
 ```
 
 ### Archives and external objects
@@ -288,9 +281,27 @@ review/migrate LFS material explicitly. Those failures and private owner-policy
 findings cannot be accepted through a baseline or structural exclusion. Owner findings
 in history the remote already holds are [listed instead](#scopes), not accepted.
 
-`--no-download` makes missing verified engine caches an operational failure. For
-platform pins, cache integrity and explicit executable overrides, read
-[distribution details](distribution.md#scanner-platform-and-cache-behavior).
+### Engines and their platform
+
+Betterleaks and Lychee run at pinned releases. The first audit downloads their official
+archives into the project's `.cache/release-kit/`, which Git must ignore, checks each
+archive's digest, unpacks only the executable and checks its own digest and version
+before it runs. `RELKIT_CACHE_DIR` selects another cache; a cache outside the project is
+written only when `RELKIT_APPROVED_EXTERNAL_CACHE` names its exact absolute path. A
+download takes its proxy from `HTTPS_PROXY` and its relatives only: a proxy set only in
+the Windows system settings is not used. `--no-download` makes an engine missing from
+the cache an operational failure.
+
+relkit provisions the engines for the platform it was compiled for, not the one it runs
+on. The release builds it for Linux GNU on x64 and arm64, macOS on x64 and arm64, and
+Windows on x64. Windows on arm64 has no native build: the x64 build runs there under
+emulation and provisions the x64 engines, which run under emulation too. Neither relkit nor the engines' GNU builds promise musl or
+Alpine.
+
+`RELKIT_BETTERLEAKS` and `RELKIT_LYCHEE` name an executable to run instead of the
+pinned release. It is used when it reports the pinned version, and only that version
+is checked, so verifying the executable is the operator's job. See
+[distribution details](distribution.md) for the release's own builds.
 
 ## Private owner policy
 
@@ -304,15 +315,15 @@ the policy root in this order:
    configuration. A relative value resolves from the public checkout root.
 3. The conventional `../<checkout-name>-private` sibling.
 
-CLI owner and overlay commands, the installed owner guards and coordinator owner audits
-all use this same selection order.
+Owner audits, the installed owner guards and the release coordinator all use this same
+selection order.
 
-When the first or second source names a root, `audit` in every scope, `exposure` and
-the release coordinator apply its rules without `--owner`: a check its callers must
+When the first or second source names a root, `audit` in every scope and the release
+coordinator apply its rules without `--owner`: a check its callers must
 remember to ask for is the one they forget. A named root that is missing or invalid
 still refuses. The sibling convention is a guess, so on its own it never turns the
 policy on; `--owner` still follows it. `--owner` is what additionally requires the
-installed pre-push guard and verifies the overlay, so an ordinary audit on the owner's
+installed pre-push guard, so an ordinary audit on the owner's
 checkout is not refused while a guard waits for its reviewed refresh.
 
 Set the persistent repository choice without creating a tracked project file:
@@ -331,9 +342,9 @@ Linked worktrees share repository-local configuration, so use an absolute path w
 all worktrees must select the same policy. A relative local value is deliberately
 resolved against each worktree's own public root.
 
-The selected root owns `.publication-private-values` and optionally an
-`install.conf.yaml` link manifest. Exact values may include workspace names, private
-namespaces, record identifiers and path fragments; do not publish the list.
+The selected root owns `.publication-private-values`. Exact values may include
+workspace names, private namespaces, record identifiers and path fragments; do not
+publish the list.
 
 The same root may contain `.publication-owner.toml`:
 
@@ -367,120 +378,72 @@ Install a guard only after reviewing its inputs and obtaining any separately
 required permission to change a hook:
 
 ```text
-python .github/relkit.pyz protect install --dry-run
-python .github/relkit.pyz protect install --plan-hash REVIEWED
-python .github/relkit.pyz protect check
+relkit protect install --dry-run
+relkit protect install --plan-hash REVIEWED
+relkit protect check
 ```
 
 The installed guard lives at `<git-common-dir>/hooks/pre-push` and runs the
 [push scope](#scopes) of the gate, `audit --push --owner`, with mandatory private owner
-policy. It is not required for the basic CLI
-installation. It pins the tracked projection, `relkit.toml`, the configured secret
-policy and, for a workflow-backed release configuration, the publishing workflow.
-A committed edit of a pinned policy input is re-pinned by the next `relkit update`;
-other reviewed changes to pinned inputs require an explicit
-[guard refresh](updates.md#already-updated-files-and-guard-drift). The guard needs a
-projection of 0.33.0 or newer, and `protect install` refuses an older one with the fix
-(`relkit update` first).
+policy. It is not required for the basic CLI installation. Its hooks start no Python:
+they run a reviewed copy of the sh wrapper in `<git-common-dir>/hooks/relkit-guard/`,
+which runs the build named by the copy of the pin beside it. The record there,
+`guard.toml`, pins the guarded inputs: `relkit.toml`, the configured secret policy, the
+publishing workflow for a workflow-backed release configuration, the pin and both
+wrappers. For each input it accepts the digest every live worktree carried when the
+owner reviewed it, so worktrees on different policies pass under one guard.
+`protect install` also writes the tree's wrappers with their `.gitattributes` lines,
+then puts the pinned build in the cache so the first push downloads nothing; a second
+installation writes nothing.
+
+An update to another release re-pins the files it writes and rewrites the guard.
+Other reviewed changes to guarded inputs require an explicit
+[guard refresh](updates.md#already-updated-files-and-guard-drift). In a tree still on
+the zipapp layout, `protect install` refuses and names `relkit update`, which
+[moves the tree](updates.md#moving-from-the-python-release) to the native build.
 
 If `core.hooksPath` redirects Git elsewhere, that external owner must first provide
 an executable dispatcher with `# git-common-dir-hook-dispatcher: pre-push v1`.
 Release-kit verifies compatibility before writing its repository guard; it never
-creates/replaces the external dispatcher. The guard resolves `python`, `python3`
-or `py`. Older supported guard templates keep enforcing their pins until explicitly
-refreshed; guards from before this scope judge the whole history at every push, and
-`protect check` names `relkit protect install` to adopt the current one. The guard runs
-the projection the repository pins, so update the projection first. For pre-0.5.0 ownership, follow the
-[migration procedure](updates.md#migrating-the-guard-owner).
+creates/replaces the external dispatcher. A guard that changed, or that an earlier
+release-kit wrote in an older form, is reported as drifted, and `protect check` names
+the command that writes the current one.
 
 `protect install` also writes the commit guard, `<git-common-dir>/hooks/commit-msg`,
 which runs the [commit scope](#scopes), `audit --commit --owner`, on every commit. It
 catches a private value while the commit is still unmade, instead of at the push, when
-the history holding it already has to be rewritten. It runs a copy of the projection
-taken at install time, `<git-common-dir>/hooks/relkit-commit-guard.pyz`, so every
-branch and worktree is judged by the same reviewed code, including a branch whose
-projection predates the commit scope; it pins nothing else, because the policy it
-applies lives outside the repository. It is silent when a commit passes. A merge
-is judged by what it brings into the branch it is made on. `git cherry-pick`,
-`git rebase` and `git revert --no-edit` do not run `commit-msg`, so the commits
-they make are left to the pre-push guard. Run `protect install` again after
-`relkit update` to refresh the copy.
+the history holding it already has to be rewritten. It runs the same reviewed copy as
+the pre-push guard, so every branch and worktree is judged by the same reviewed build;
+it pins nothing else, because the policy it applies lives outside the repository. It
+is silent when a commit passes. When a commit changes a guarded input, it warns
+`guarded_input_changed` and names what the push will need. A merge is judged by what
+it brings into the branch it is made on. `git cherry-pick`, `git rebase` and
+`git revert --no-edit` do not run `commit-msg`, so the commits they make are left to the
+pre-push guard.
 
 The commit guard is the early warning; the pre-push guard stays the gate. So
-`protect install` leaves the commit guard out, and says why, when the projection is
-older than 0.34.0 or `commit-msg` is a hook release-kit did not write. To keep such a
-hook, call `relkit audit --commit --owner --message "$1"` from it; `protect check`
-accepts a hook that does. Where `core.hooksPath` redirects Git, the external owner's
-`commit-msg` should declare `# git-common-dir-hook-dispatcher: commit-msg v1`. A
-missing, outdated or unreachable commit guard is a warning from `protect check` and
-`audit --owner`, not a refusal. `git commit --no-verify` skips it, as it skips every
-commit hook; the push still judges the commit.
+`protect install` leaves the commit guard out, and says why, when `commit-msg` is a
+hook release-kit did not write. To keep such a hook, call
+`relkit audit --commit --owner --message "$1"` from it; `protect check` accepts a hook
+that does, and names `chmod +x` when it is not executable. Where `core.hooksPath`
+redirects Git, the external owner's `commit-msg` should declare
+`# git-common-dir-hook-dispatcher: commit-msg v1`. A missing, outdated or unreachable
+commit guard is a warning from `protect check` and `audit --owner`, not a refusal.
+`git commit --no-verify` skips it, as it skips every commit hook; the push still judges
+the commit.
 
 The local pre-push guard is not server-side branch protection. Do not bypass it or
 weaken owner policy to make a release pass.
 
-## Overlay contract
-
-The private sibling's Dotbot `install.conf.yaml` is the single mount list.
-Release-kit verifies that each `target: source` mount exists as a symlink or Windows
-junction, resolves to the **exact** manifest source, is ignored/untracked publicly,
-and points to a path tracked by the private repository. Merely resolving somewhere
-inside the private root is not enough.
-
-Dotbot creates links; release-kit verifies them. Projects with copy/sync overlays
-may adopt the publication checks independently; changing the ownership/mount model
-is a separate migration. `relkit overlay` diagnoses this contract without repairs.
-
-### Manifest formats and YAML compatibility
-
-The former line-based YAML reader could omit a later block containing a comment,
-quoted key or flow mapping. It is no longer used. The complete document is parsed
-before any mounts are returned; an unsupported link anywhere refuses the whole list.
-
-JSON uses Python's standard library. Dotbot accepts JSON as well as YAML, so the
-same reviewed `install.conf.yaml` can contain JSON without adding a second list or
-changing release-kit's private-root discovery. For example:
-
-```json
-[{"link": {"../public/.someclient": "local/.someclient"}}]
-```
-
-For existing YAML, install the `overlay-yaml` extra from a reviewed source checkout
-into the isolated Python environment that actually executes the CLI:
-
-```text
-python -m pip install "<reviewed-source-checkout>[overlay-yaml]"
-```
-
-The extra pins PyYAML 6.0.3. Its safe loader handles YAML syntax; release-kit only
-validates explicit, unconditional destination/source pairs. Duplicate mapping keys,
-implicit/extended targets, conditional/glob link defaults and environment/home
-expansions refuse rather than receive a partial verdict. The loader never executes
-Dotbot commands or YAML Python object tags. Missing PyYAML is an actionable error,
-not permission to ignore a block. Base CLI commands and JSON overlays need no extra.
-
-**Compatibility:** upgrading the zipapp alone does not install PyYAML. Review the
-executing interpreter, including a hook's interpreter, before adopting this change.
-A zipapp has no PyYAML: use JSON in the shared manifest for that path. Do not use an
-unreviewed global install to suppress the error. No manifest is rewritten or renamed
-automatically. An optional in-place YAML-to-JSON migration must preserve the entire
-Dotbot document, not just its links, and remain an explicit owner-reviewed change.
-
-This dependency is deliberately optional rather than a bundled YAML reimplementation.
-See [Dotbot formats](https://github.com/anishathalye/dotbot#configuration) and
-[PyYAML safe loading](https://pyyaml.org/wiki/PyYAMLDocumentation).
-
 ## Diagnostic and automation interfaces
 
-`relkit exposure` runs only built-in policy checks and remains for diagnosis and
-compatibility. Use `audit` for combined release/CI checks. Release-note extraction
-and validation are separate because they require a requested version; see
-[notes](notes.md). Every command can opt into the
+Release-note extraction and validation are separate from `audit` because they require a
+requested version; see [notes](notes.md). Every command can opt into the
 [structured CLI result](cli-json.md), whose exit/status semantics are part of the
 public interface. A configuration or execution error is not evidence of safety.
 
-Each stage of an audit (`policy-rules`, `history`, `overlay`, `provision`,
-`snapshot`, `betterleaks`, `lychee`) writes timestamped `start` and `done (X.Xs)` lines to stderr,
+Each stage of an audit (`policy-rules`, `history`, `provision`, `snapshot`,
+`betterleaks`, `lychee`) writes timestamped `start` and `done (X.Xs)` lines to stderr,
 with a heartbeat at least every 30 seconds while it runs, so a slow audit can be
 attributed to a stage afterwards. The policy stages run beside the engines, so their
 times overlap and do not add up to the audit's; its report ends with one line that
@@ -490,3 +453,23 @@ names the elapsed time, then each stage in turn, then those that ran at the same
 `relkit <command>: <status> (exit N, X.Xs)`: the last line of stdout, or of stderr
 under `--json`, where stdout stays exactly one JSON object. See
 [the contract](cli-json.md#summary-line-and-stage-lines).
+
+## Removed in 1.0.0
+
+The Python releases read settings and ran commands that relkit 1.0.0 no longer has.
+
+These `[exposure]` keys of `relkit.toml` are withdrawn. A `relkit.toml` that sets one
+refuses the audit with exit `2` and a `configuration_error` that names the key; remove
+it:
+
+| Key | What stays |
+| --- | --- |
+| `check_secrets`, `check_links` | Both engines run in every audit; neither can be switched off. |
+| `include_candidates` | Untracked files that are not ignored are judged. |
+| `inspect_archives` | Archives are inspected. |
+| `allowed_identities` | Nothing replaces the closed list of identities; `owner_identities` still names the owners whose commits are judged for attribution. |
+| `forbidden_suffixes` | `private_suffixes` refuses a path by its ending. |
+
+The `relkit exposure` and `relkit overlay` commands, the `--require-overlay` flag and the
+overlay manifest `install.conf.yaml` in the private policy root are withdrawn: owner
+mode no longer checks mounted links. `--require-overlay` is refused with exit `2`.
