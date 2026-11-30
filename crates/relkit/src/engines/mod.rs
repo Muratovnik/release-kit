@@ -148,11 +148,13 @@ pub const LYCHEE: Pin = Pin {
             "91a7bd65685da41b90ccb9bc867a3d649a7818042dae04ff405e55a25bddee4c",
             "7674d743f60997b0f2c6d6dbf4e02b50b311d8fe6c0051b11ad085c3f244e98a",
         ),
+        // The static musl build: this release's glibc build for x64 needs glibc 2.39,
+        // and relkit's Linux builds run from glibc 2.35.
         asset(
             ("linux", "x64"),
-            "lychee-x86_64-unknown-linux-gnu.tar.gz",
-            "1f4e0ef7f6554a6ed33dd7ac144fb2e1bbed98598e7af973042fc5cd43951c9a",
-            "87e6e75195df5753f08c53b5c0a13694b8328edd8df009914ae9e29b5000162d",
+            "lychee-x86_64-unknown-linux-musl.tar.gz",
+            "73657a111819a30c47c08352896796f23d64e4eb2b3ed39b6d32149241566fc5",
+            "5c44b077feb43359fb7ad0fd60452e33e1ed8a7bfdbfe6fdad029a020252943b",
         ),
         asset(
             ("windows", "x64"),
