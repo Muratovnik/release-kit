@@ -1279,11 +1279,14 @@ class SelfHostingTests(unittest.TestCase):
         )
 
     def test_declared_project_commands_exist_in_this_checkout(self) -> None:
-        # Each command names the script or the Cargo binary it runs.
+        # Each command names the script or the Cargo binary it runs; a built-in cargo
+        # command, such as the formatting check, names neither.
         for command in self.release.checks + self.release.smoke:
             script = next((arg for arg in command if arg.endswith(".py")), None)
             if script is None:
                 self.assertEqual("cargo", command[0], command)
+                if command[1] != "run":
+                    continue
                 binary = command[command.index("--bin") + 1]
                 package = command[command.index("-p") + 1]
                 source = ROOT / "crates" / package / "src/bin" / f"{binary}.rs"
