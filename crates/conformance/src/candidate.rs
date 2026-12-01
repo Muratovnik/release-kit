@@ -53,6 +53,10 @@ pub const DIST_WORKSPACE: &str = include_str!("../../../dist-workspace.toml");
 pub const SUMS: &str = "sha256.sum";
 pub const SH_INSTALLER: &str = "relkit-installer.sh";
 pub const PS1_INSTALLER: &str = "relkit-installer.ps1";
+/// The manifest `relkit release bundle` writes beside the files of a CI candidate.
+/// `relkit release prepare --ci-run` downloads that artifact and smokes the directory
+/// with the manifest in it; it is no release file.
+pub const CANDIDATE_MANIFEST: &str = "relkit-candidate.json";
 
 /// What a Python stub prints: a child's output that carries it started Python.
 pub const MARKER: &str = "relkit-candidate-smoke: a child started Python";
@@ -160,11 +164,16 @@ pub fn expected_assets(targets: &[String]) -> BTreeSet<String> {
     names
 }
 
-/// Refuse unless `present` is exactly the release's files for `targets`.
+/// Refuse unless `present` is exactly the release's files for `targets`, beside at most
+/// the [`CANDIDATE_MANIFEST`] of a CI candidate.
 pub fn check_assets(present: &BTreeSet<String>, targets: &[String]) -> Result<(), String> {
     let expected = expected_assets(targets);
     let missing: Vec<&str> = expected.difference(present).map(String::as_str).collect();
-    let extra: Vec<&str> = present.difference(&expected).map(String::as_str).collect();
+    let extra: Vec<&str> = present
+        .difference(&expected)
+        .map(String::as_str)
+        .filter(|name| *name != CANDIDATE_MANIFEST)
+        .collect();
     let mut problems = Vec::new();
     if !missing.is_empty() {
         problems.push(format!("missing {}", missing.join(", ")));
@@ -1215,6 +1224,20 @@ mod tests {
         let problem = check_assets(&extra, &targets()).expect_err("extra");
         assert!(
             problem.contains("not a release file: relkit-x86_64-pc-windows-msvc.zip.sha256"),
+            "{problem}"
+        );
+
+        // The directory `release prepare --ci-run` smokes: the files and the manifest
+        // `release bundle` wrote beside them.
+        let mut downloaded = exact.clone();
+        downloaded.insert("relkit-candidate.json".to_owned());
+        assert_eq!(check_assets(&downloaded, &targets()), Ok(()));
+        // A directory of that name is no manifest.
+        let mut directory = exact.clone();
+        directory.insert("relkit-candidate.json/".to_owned());
+        let problem = check_assets(&directory, &targets()).expect_err("directory");
+        assert!(
+            problem.contains("not a release file: relkit-candidate.json/"),
             "{problem}"
         );
     }
