@@ -1,7 +1,10 @@
 # relkit pin: written by `relkit update`; review a change like code.
 # .github/relkit and .github/relkit.ps1 read it.
 format 1
-version 1.0.0-pilot
-url https://github.com/Muratovnik/release-kit/releases/download/v1.0.0-pilot
-asset x86_64-pc-windows-msvc relkit-x86_64-pc-windows-msvc.zip 10623743 6fc61d51da9f97407909cbeb36b7e15381f3ec3d4d48658dbccacb6447cd1d9d
-asset x86_64-unknown-linux-gnu relkit-x86_64-unknown-linux-gnu.tar.gz 12807142 36f7543ea0130d74c47b0171287a7219a4b14b93c50ad29c878df17ee9f432b0
+version 1.0.0
+url https://github.com/Muratovnik/release-kit/releases/download/v1.0.0
+asset aarch64-apple-darwin relkit-aarch64-apple-darwin.tar.gz 4345909 ffb1c861357e0bbd1e896cd39a187fe6acbd75f6fd33bff9e3c6f60039d430c1
+asset aarch64-unknown-linux-gnu relkit-aarch64-unknown-linux-gnu.tar.gz 4790204 b1e3051c7b70c914673e154131aed41145d66ebc2d3704c0123f8e3198284720
+asset x86_64-apple-darwin relkit-x86_64-apple-darwin.tar.gz 4564350 3193ce5e984e128d6182c02426f192ba378c658118aaba8fb0c1819b02b819c7
+asset x86_64-pc-windows-msvc relkit-x86_64-pc-windows-msvc.zip 4481728 c21117e099696fa7c90979fe2c28910bc3b03f506d155b7a78f6341231ec4f37
+asset x86_64-unknown-linux-gnu relkit-x86_64-unknown-linux-gnu.tar.gz 4809930 fd6e8e570d12dbe709f7526411ffc3b54e3f66bf1bd60ac825f194937628ddbf
