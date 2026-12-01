@@ -605,7 +605,7 @@ impl Scratch {
         if copied == 0 {
             return Err(format!(
                 "no {name} {version} archive in {}: this case needs the official archives. \
-                 Run `python tools/provision_engines.py` to provision the pinned engines \
+                 Run `cargo xtask engines` to provision the pinned engines \
                  into the cache relkit uses for this repository, or point {ENGINE_SOURCE} \
                  at a directory laid out as relkit's engine cache",
                 source.display()

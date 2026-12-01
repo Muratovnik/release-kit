@@ -1,7 +1,8 @@
-# The Rust side of release-kit: the `relkit` implementation, and the black-box
-# conformance suite that runs any executable `relkit` against cases written as data.
+# The Rust side of release-kit: the `relkit` implementation, the black-box
+# conformance suite that runs any executable `relkit` against cases written as data,
+# and `xtask`, the developer and release gates `cargo xtask` runs.
 [workspace]
-members = ["crates/conformance", "crates/relkit"]
+members = ["crates/conformance", "crates/relkit", "crates/xtask"]
 resolver = "3"
 
 [workspace.package]

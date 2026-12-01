@@ -1,0 +1,4 @@
+# `cargo xtask <command>` runs this repository's developer and release gates, which are
+# the crate `crates/xtask`; `cargo xtask --help` lists the commands.
+[alias]
+xtask = "run --quiet --package xtask --"

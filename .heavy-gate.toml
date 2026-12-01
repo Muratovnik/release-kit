@@ -6,6 +6,8 @@
 # `tools/check.py` runs the test suite through the gate's `run` with this file's kind
 # when it finds the gate's `heavy-gate.json` on PATH, and hands K to
 # `tools/parallel_tests.py` as `--jobs`; without the gate it runs the suite directly.
+# `tools/check.py` and `cargo xtask check` run their heavy cargo gates the same way,
+# with the kinds below and K as cargo's `--jobs`.
 # The gate's refusal hook turns away `tools/parallel_tests.py` started by hand outside
 # the gate and offers the same command through it, with `--jobs={k}`. A kind of level
 # `integration` is also refused to a subagent, with the kind's `handoff` command in its
@@ -17,10 +19,11 @@ project = "release-kit"
 # `python tools/check.py`: every gate of the base runner, the `integration` level. It
 # takes its own leases for the kinds below, so the hook lets it through outside the
 # level rule. `--rust` runs only the Rust gates: the `integration` level of work
-# that touches no Python, so it belongs to the kind too.
+# that touches no Python, so it belongs to the kind too, as does `cargo xtask check`,
+# which runs the same Rust gates without Python.
 [[kind]]
 name = "check"
-commands = ["python tools/check.py"]
+commands = ["python tools/check.py", "cargo xtask check"]
 self_gated = true
 level = "integration"
 handoff = 'python -m unittest discover -s tests -p "test_<module>.py" (PYTHONPATH=src) for each changed Python module, python -m ruff check and python -m ruff format --check of the changed Python files; for a Rust change cargo fmt --all --check, cargo clippy -p <crate> --all-targets -- -D warnings of each changed crate, cargo test -p relkit --lib -- <module>:: of each changed module and the conformance cases of what changed, by word, on both ledgers (the Checks section of AGENTS.md)'

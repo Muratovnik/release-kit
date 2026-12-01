@@ -124,6 +124,18 @@ hosted release gates run the same:
 python tools/check.py --rust
 ```
 
+The same gates run without Python, in the same order, with the same heavy-process
+gate kinds and exit codes and the same environment for the conformance cases:
+
+```text
+cargo xtask check
+```
+
+The crate `crates/xtask` behind it also replaces two Python tools:
+`cargo xtask engines` provisions the engines and
+`cargo xtask notices check|generate|provision` is `tools/third_party_licenses.py`.
+The Python tools stay until the Python implementation is removed.
+
 `cargo test` includes the black-box conformance suite in `crates/conformance`, the
 specification any `relkit` implementation must meet. Each file in
 `crates/conformance/cases/` is one case and one test, written as data: fixture
@@ -134,7 +146,7 @@ fails, never skips, without it. `tools/check.py` names the Python reference shim
 check's interpreter), and with `--rust` the built Rust `relkit`. Cases that provision an engine from a local source copy the
 official archives from `RELKIT_CONFORMANCE_ENGINES`, else `RELKIT_CACHE_DIR`, else
 `.cache/release-kit/`; a missing archive fails those cases, and
-`python tools/provision_engines.py` provisions them. With `RELKIT_UNDER_TEST`
+`cargo xtask engines` or `python tools/provision_engines.py` provisions them. With `RELKIT_UNDER_TEST`
 set, run the suite alone, or the cases whose names contain a word, with:
 
 ```text
@@ -226,7 +238,7 @@ integrated head; the release session runs `release`.
 |---|---|---|
 | `edit` | `python -m unittest discover -s tests -p "test_<module>.py"` with `PYTHONPATH=src`; `cargo test -p relkit --lib -- <module>::`; `cargo test -p conformance --test cases -- <word>` with `RELKIT_UNDER_TEST` set | the test module, the module of the Rust `relkit` or the conformance cases you changed |
 | `handoff` | the `edit` tests of what changed; `python -m ruff check` and `python -m ruff format --check` of the changed Python files; for a Rust change `cargo fmt --all --check`, `cargo clippy -p <crate> --all-targets -- -D warnings` of each changed crate, and the conformance cases of what changed, by word, on both ledgers: `RELKIT_UNDER_TEST` naming `target/debug/relkit-reference` with `RELKIT_UNDER_TEST_PYTHON` and `RELKIT_CONFORMANCE_LEDGER=reference`, then `target/debug/relkit` after `cargo build -p relkit` with `RELKIT_CONFORMANCE_LEDGER=rust` | what the task changed |
-| `integration` | `python tools/check.py`, or `python tools/check.py --rust` when the integrated work touches no Python | every gate of the base runner |
+| `integration` | `python tools/check.py`, or `python tools/check.py --rust` or `cargo xtask check` when the integrated work touches no Python | every gate of the base runner |
 | `release` | `relkit release prepare vX.Y.Z --ci-run RUN_ID`, then `plan` and `run`, as docs/distribution.md ("Releasing this repository") gives them | the release set the release workflow built, with the checks, audits and smoke under Verification commands |
 
 Documents are `docs/` and the root `*.md` files except `README*.md` and

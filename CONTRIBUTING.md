@@ -66,9 +66,11 @@ which includes the black-box conformance suite against the Python reference, the
 builds the Rust `relkit` and runs the suite against it with its ledger of cases it does
 not meet yet (see AGENTS.md). `python tools/check.py --rust` runs only the Rust
 gates, for a change that touches no Python: the suite runs once, against the built Rust
-`relkit`, never against the reference. Without `cargo` the check fails. The suite's engine cases need the
-official engine archives: run `python tools/provision_engines.py` once per checkout or
-cache (it downloads and verifies them; a verified cache is reused).
+`relkit`, never against the reference. `cargo xtask check` runs the same Rust gates
+without Python. Without `cargo` the check fails. The suite's engine cases need the
+official engine archives: run `cargo xtask engines` or
+`python tools/provision_engines.py` once per checkout or cache (it downloads and
+verifies them; a verified cache is reused).
 On a machine with a heavy-process gate (`heavy-gate.json` on PATH, protocol 1), the
 tests run through it as the `tests` kind of `.heavy-gate.toml`, and `cargo clippy`,
 `cargo build` and `cargo test` as the `cargo` kind, with the worker count it grants; when it has no room
@@ -127,15 +129,15 @@ local fixtures, not real adopter hooks or live hosted publications.
 
 `THIRD-PARTY-LICENSES.md` carries the license texts of the crates linked into the
 Rust `relkit`, and every release archive ships it. cargo-about generates it from
-`about.toml` and `about.hbs`; `python tools/check.py` and `--rust` fail when it is
-stale. After a change to the dependencies of `crates/relkit` or to `Cargo.lock`,
-regenerate it and commit the result with the change:
+`about.toml` and `about.hbs`; `python tools/check.py`, `--rust` and `cargo xtask check`
+fail when it is stale. After a change to the dependencies of `crates/relkit` or to
+`Cargo.lock`, regenerate it and commit the result with the change:
 
 ```text
-python tools/third_party_licenses.py generate
+cargo xtask notices generate
 ```
 
-The script downloads the pinned cargo-about the first time, into the cache the engines
+`python tools/third_party_licenses.py generate` does the same. Each downloads the pinned cargo-about the first time, into the cache the engines
 use (`RELKIT_CACHE_DIR`, else `.cache/release-kit/`), and refuses an archive without its
 recorded digest. A dependency under a license that
 `about.toml` does not accept fails the generation: read what that license requires
