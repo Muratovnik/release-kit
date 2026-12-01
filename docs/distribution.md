@@ -200,8 +200,8 @@ the publication ends: `resume` requires the tool version that planned the run.
 
    `prepare` requires the run to be the `workflow_dispatch` run of `release.yml` at
    `HEAD` with every candidate job passed, downloads `release-candidate` and checks it
-   against its manifest. It then runs `[release] checks` (`tools/check.py --rust`
-   under the Python found on `PATH`), the worktree and history audits with the
+   against its manifest. It then runs `[release] checks` (`cargo fmt --check`: the
+   candidate's test jobs already ran the Rust gates on that commit), the worktree and history audits with the
    maintainer's owner policy (`owner_audit`), the guard check (`require_guard`) and the
    smoke, which builds `relkit-candidate-smoke` in a Git-free snapshot of the commit and
    runs it on the downloaded files. It creates no tag.

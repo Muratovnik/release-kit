@@ -65,12 +65,14 @@ assets = [
     "relkit-installer.sh",
     "relkit-installer.ps1",
 ]
-checks = [["{python}", "tools/check.py", "--rust"]]
+# The candidate's test jobs ran `tools/check.py --rust` on this commit, and prepare
+# requires every candidate job passed, so the local check is the formatting alone.
+checks = [["cargo", "fmt", "--check"]]
 # Runs from the committed Git-free snapshot against the candidate's exact files. The
 # snapshot has no target/, so this builds the smoke first.
 smoke = [["cargo", "run", "--locked", "--release", "-p", "conformance", "--bin", "relkit-candidate-smoke", "--", "{assets}", "{version}"]]
 smoke_platforms = ["linux", "darwin", "win32"]
-# The Rust gates and the smoke's build dominate the gate's runtime.
+# The smoke's build dominates the gate's runtime.
 command_timeout = 7200
 require_provenance = true
 require_guard = true
