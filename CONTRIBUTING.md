@@ -64,8 +64,9 @@ and format checks with a canonical temporary path, important on macOS, then
 `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`,
 which includes the black-box conformance suite against the Python reference, then
 builds the Rust `relkit` and runs the suite against it with its ledger of cases it does
-not meet yet (see AGENTS.md). `python tools/check.py --rust` runs only these Rust
-gates, for a change that touches no Python. Without `cargo` the check fails. The suite's engine cases need the
+not meet yet (see AGENTS.md). `python tools/check.py --rust` runs only the Rust
+gates, for a change that touches no Python: the suite runs once, against the built Rust
+`relkit`, never against the reference. Without `cargo` the check fails. The suite's engine cases need the
 official engine archives: run `python tools/provision_engines.py` once per checkout or
 cache (it downloads and verifies them; a verified cache is reused).
 On a machine with a heavy-process gate (`heavy-gate.json` on PATH, protocol 1), the

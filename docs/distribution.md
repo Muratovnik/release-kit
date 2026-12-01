@@ -165,7 +165,8 @@ in `[release] candidate_jobs`:
   every target's manifest, which writes `sha256.sum` and the installers; its artifact
   is the release set.
 - `test (<runner>)` on `ubuntu-22.04`, `windows-2022` and `macos-15`:
-  `python tools/check.py --rust`, prepared by `.github/actions/gates/action.yml`.
+  `python tools/check.py --rust`, prepared by `.github/actions/gates/action.yml`: the
+  Rust gates, with the conformance cases against the built Rust `relkit` alone.
 - `smoke (<runner>, <target>)` on six runners, the five build runners and
   `windows-11-arm` with the x64 Windows build under emulation: the candidate smoke on
   the release set, as a user of that platform receives it, with no Python reachable. It

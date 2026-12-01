@@ -115,8 +115,10 @@ when it is missing. The toolchain is pinned in
 `rust-toolchain.toml`; a machine without `cargo`, or where cargo-about cannot be
 provisioned, fails the check. Each gate reports how long it took.
 
-For a change that touches no Python, run only the Rust gates; they skip the
-unittest suite and Ruff, not the conformance runs against both implementations:
+For a change that touches no Python, run only the Rust gates. They skip the
+unittest suite, Ruff and the reference: the Rust `relkit` is built first and one
+`cargo test` of the workspace runs the conformance cases against that build. The
+hosted release gates run the same:
 
 ```text
 python tools/check.py --rust
@@ -129,7 +131,7 @@ repository, command, input, environment and expected exit code, JSON and stderr 
 The suite runs the executable named by the absolute path in `RELKIT_UNDER_TEST` and
 fails, never skips, without it. `tools/check.py` names the Python reference shim
 `relkit-reference` (built by the same `cargo test`, running this source tree under the
-check's interpreter). Cases that provision an engine from a local source copy the
+check's interpreter), and with `--rust` the built Rust `relkit`. Cases that provision an engine from a local source copy the
 official archives from `RELKIT_CONFORMANCE_ENGINES`, else `RELKIT_CACHE_DIR`, else
 `.cache/release-kit/`; a missing archive fails those cases, and
 `python tools/provision_engines.py` provisions them. With `RELKIT_UNDER_TEST`
@@ -153,7 +155,7 @@ result differs and fails once it is met, until it is removed from the ledger; a 
 naming an unknown case or record fails every case, and a harness error (no executable,
 a fixture that cannot be built, a missing engine archive, an invalid case) is never
 absorbed. `tools/check.py` runs the reference with `reference` and the built Rust
-`relkit` with `rust`. When the Rust implementation meets a case, remove the case from
+`relkit` with `rust`; `--rust` runs only the latter. When the Rust implementation meets a case, remove the case from
 `rust.toml` in the same change.
 
 Discovery is the stdlib's, but the tests run across processes through

@@ -70,13 +70,17 @@ class CheckHeavyGateTests(unittest.TestCase):
         return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
     def check(self, *other_gates, argv=()):
-        """Run `check.main` with the stand-in runner as the test suite and this PATH."""
+        """Run `check.main` with the stand-in runner as the test suite and this PATH.
+
+        The full run is the runner and `other_gates`; `--rust` runs `other_gates` alone.
+        """
         tests = str(self.runner)
         output = io.StringIO()
         path = os.pathsep.join((str(self.empty), str(self.bin)))
         with (
             patch.object(check, "TESTS", tests),
             patch.object(check, "GATES", ([tests], *other_gates)),
+            patch.object(check, "RUST_GATES", tuple(other_gates)),
             patch.dict(os.environ, {"PATH": path}),
             contextlib.redirect_stdout(output),
         ):
@@ -239,27 +243,35 @@ class CheckHeavyGateTests(unittest.TestCase):
         self.assertEqual(str(ROOT / "build" / "rust" / "debug" / name), rust[check.UNDER_TEST])
         self.assertEqual("rust", rust[check.LEDGER])
         self.assertEqual("1", rust["KEPT"])
+        self.assertEqual(rust, check.gate_environment(check.RUST_TESTS, environment))
         reference = check.gate_environment([check.CARGO, "test", check.CARGO_JOBS], environment)
         self.assertEqual("reference", reference[check.LEDGER])
         self.assertEqual(environment, check.gate_environment([check.CARGO, "fmt"], environment))
         # The binary is built before the run that tests it.
         self.assertLess(check.GATES.index(check.RUST_BUILD), check.GATES.index(check.RUST_SUITE))
+        rust_gates = check.RUST_GATES
+        self.assertLess(rust_gates.index(check.RUST_BUILD), rust_gates.index(check.RUST_TESTS))
 
-    def test_rust_mode_runs_every_cargo_gate_and_the_license_notices_and_nothing_else(self):
+    def test_rust_mode_runs_the_rust_gates_and_never_the_reference(self):
         self.assertEqual(check.GATES, check.selected(rust_only=False))
         rust = check.selected(rust_only=True)
         self.assertEqual(
             [
-                gate
-                for gate in check.GATES
-                if gate[:1] == [check.CARGO] or gate == ["tools/third_party_licenses.py", "check"]
+                "cargo fmt",
+                "tools/third_party_licenses.py check",
+                "cargo clippy",
+                "cargo build",
+                "cargo test",
             ],
-            list(rust),
+            [" ".join(gate[:2]) for gate in rust],
         )
-        self.assertEqual(
-            ["fmt", "check", "clippy", "test", "build", "test"], [gate[1] for gate in rust]
-        )
-        self.assertIn(check.RUST_SUITE, rust)
+        # Each Rust gate of the full run is here, but the two suite runs are one.
+        for gate in check.GATES:
+            if gate[:1] == [check.CARGO] and gate[1] != "test" or gate == check.NOTICES:
+                self.assertIn(gate, rust)
+        for gate in rust:
+            ledger = check.gate_environment(gate, {}).get(check.LEDGER)
+            self.assertIn(ledger, (None, "rust"), gate)
         # From the command line: the unittest suite does not start.
         code, output = self.check(argv=["--rust"])
         self.assertEqual(0, code, output)
@@ -277,6 +289,9 @@ class CheckHeavyGateTests(unittest.TestCase):
         self.assertEqual(["cargo clippy", "cargo test", "cargo build", "cargo test"], heavy)
         for prefix in heavy:
             self.assertIn(prefix, kind["commands"])
+        for gate in check.RUST_GATES:
+            if check.CARGO_JOBS in gate:
+                self.assertIn(" ".join(gate[:2]), kind["commands"])
         self.assertEqual(check.CARGO_JOBS, kind["suggest"])
 
     def test_the_rules_file_declares_the_kind_check_runs_the_suite_as(self):

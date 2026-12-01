@@ -34,8 +34,10 @@ provisions cargo-about into the engines' cache (`RELKIT_CACHE_DIR`, else the ign
 that script records; a machine where that fails fails the check, naming the cause,
 never skipping the gate.
 
-`--rust` runs only the Rust gates, for a change that touches no Python: the unittest
-suite and Ruff are skipped, the conformance runs against both implementations are not.
+`--rust` runs only the Rust gates, for a change that touches no Python and for the
+hosted release gates and a release's `[release] checks`: the unittest suite, Ruff and the
+reference are skipped. The Rust `relkit` is built first and `cargo test` runs the whole
+workspace once, the conformance cases against that build with the Rust ledger.
 """
 
 from __future__ import annotations
@@ -69,6 +71,9 @@ CARGO_JOBS = "--jobs={k}"
 #: dependency features and reuses that build instead of compiling the suite again.
 RUST_BUILD = [CARGO, "build", "-p", "relkit", "--bin", "relkit", CARGO_JOBS]
 RUST_SUITE = [CARGO, "test", "--workspace", "--test", "cases", CARGO_JOBS]
+#: `--rust`'s one test run: the whole workspace, the conformance cases against the built
+#: Rust `relkit`, so the reference never runs.
+RUST_TESTS = [CARGO, "test", "--workspace", CARGO_JOBS]
 #: The license notices of the Rust `relkit`, regenerated and compared with the committed file.
 NOTICES = ["tools/third_party_licenses.py", "check"]
 GATES = (
@@ -82,6 +87,14 @@ GATES = (
     [CARGO, "test", CARGO_JOBS],
     RUST_BUILD,
     RUST_SUITE,
+)
+#: The gates `--rust` runs: the Rust ones, with the build before the one test run.
+RUST_GATES = (
+    [CARGO, "fmt", "--check"],
+    NOTICES,
+    [CARGO, "clippy", "--all-targets", CARGO_JOBS, "--", "-D", "warnings"],
+    RUST_BUILD,
+    RUST_TESTS,
 )
 #: The file beside the gate's entry points that names how to start it without a shell.
 HEAVY_GATE_ENTRY = "heavy-gate.json"
@@ -220,27 +233,22 @@ def conformance(environment: Mapping[str, str]) -> dict[str, str]:
 
 
 def rust_conformance(environment: Mapping[str, str]) -> dict[str, str]:
-    """What the second suite run adds: the built Rust `relkit` and its ledger."""
+    """What a suite run against Rust adds: the built Rust `relkit` and its ledger."""
     return {UNDER_TEST: str(built(environment, "relkit")), LEDGER: "rust"}
 
 
 def gate_environment(arguments: Sequence[str], environment: Mapping[str, str]) -> dict[str, str]:
     """The environment one gate runs with: a conformance run names its relkit and ledger."""
-    if list(arguments) == RUST_SUITE:
+    if list(arguments) in (RUST_SUITE, RUST_TESTS):
         return {**environment, **rust_conformance(environment)}
     if list(arguments[:2]) == [CARGO, "test"]:
         return {**environment, **conformance(environment)}
     return dict(environment)
 
 
-def is_rust(gate: Sequence[str]) -> bool:
-    """Whether a gate belongs to the Rust implementation: cargo's, and its license notices."""
-    return gate[:1] == [CARGO] or list(gate) == NOTICES
-
-
 def selected(rust_only: bool) -> tuple[list[str], ...]:
     """The gates a run executes: all of them, or with `--rust` only the Rust ones."""
-    return tuple(gate for gate in GATES if not rust_only or is_rust(gate))
+    return RUST_GATES if rust_only else GATES
 
 
 def main(argv: Sequence[str] = ()) -> int:
@@ -248,7 +256,7 @@ def main(argv: Sequence[str] = ()) -> int:
     parser.add_argument(
         "--rust",
         action="store_true",
-        help="run only the Rust gates, for a change that touches no Python",
+        help="run only the Rust gates, without the reference, for a change that touches no Python",
     )
     options = parser.parse_args(list(argv))
     gates = selected(options.rust)
