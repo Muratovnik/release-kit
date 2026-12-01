@@ -1,0 +1,25 @@
+# The SHA-256 of each pinned engine archive as its release publishes it: GitHub's
+# digest of the release asset. The release's own checksum file repeats it where the
+# release has one with SHA-256 (betterleaks' checksums.txt, lychee's per-archive
+# .sha256); git-cliff publishes SHA-512 alone. Recorded from the releases, not from the
+# pins, so the pins in engines/mod.rs are checked against them: a pin change records
+# its release's sums here in the same change.
+#
+# repository release archive sha256
+betterleaks/betterleaks v1.8.1 betterleaks_1.8.1_darwin_arm64.tar.gz 8e80f33b5f2a7426b390347b9fd466033723cb94b6bdffa7572632e2eaec964e
+betterleaks/betterleaks v1.8.1 betterleaks_1.8.1_darwin_x64.tar.gz 6abc37df76f881cffae406aa2cec72bea6e6ae64b4e771b3ed21b4aac472ed10
+betterleaks/betterleaks v1.8.1 betterleaks_1.8.1_linux_arm64.tar.gz bbb578b12a2f65d7082ab436abf37724232bc71d8a078e3c41336574420f1b48
+betterleaks/betterleaks v1.8.1 betterleaks_1.8.1_linux_x64.tar.gz efa407244e1ea8e35f582b8a42becdeac08bdead04f68eb752adda722d583c2a
+betterleaks/betterleaks v1.8.1 betterleaks_1.8.1_windows_arm64.zip aa12beb9ce1f6a911da91e1d0d8a72d7e68daf56a52a53f930038fd81f10f0ba
+betterleaks/betterleaks v1.8.1 betterleaks_1.8.1_windows_x64.zip 94310d028285a1bcce7f160bc19eb62f87de6460c95bfd4319151ef5b501ed3f
+lycheeverse/lychee lychee-v0.24.2 lychee-aarch64-apple-darwin.tar.gz c9d3740ea2d891854d37116c9fba840f37b6e7c89d330e7db84ac333631c4977
+lycheeverse/lychee lychee-v0.24.2 lychee-aarch64-unknown-linux-gnu.tar.gz 91a7bd65685da41b90ccb9bc867a3d649a7818042dae04ff405e55a25bddee4c
+lycheeverse/lychee lychee-v0.24.2 lychee-x86_64-apple-darwin.tar.gz 887503a9cff667d322b8d0892b40bf49976eb9507af8483220a3706cdad55978
+lycheeverse/lychee lychee-v0.24.2 lychee-x86_64-pc-windows-msvc.zip 32975d1493ee1a975d6bb41e4fb56fe419cb442ded628bb772ba2e614acfacad
+lycheeverse/lychee lychee-v0.24.2 lychee-x86_64-unknown-linux-musl.tar.gz 73657a111819a30c47c08352896796f23d64e4eb2b3ed39b6d32149241566fc5
+orhun/git-cliff v2.14.1 git-cliff-2.14.1-aarch64-apple-darwin.tar.gz 2e2d1f60963aa6a201dbd21df14d7f44025328b8bb33437695f15a516598615a
+orhun/git-cliff v2.14.1 git-cliff-2.14.1-aarch64-pc-windows-msvc.zip 6769ff0f5d65d1892ff8a3711ac76b78bf0c13eb124a80bc04147f6cffc03d0c
+orhun/git-cliff v2.14.1 git-cliff-2.14.1-aarch64-unknown-linux-gnu.tar.gz e99dc84135c6bc27aefc9d8226f7297119ed6750a32f45418f4587bc6cb260d8
+orhun/git-cliff v2.14.1 git-cliff-2.14.1-x86_64-apple-darwin.tar.gz d1ca51bfd8b8c2a09434532bdb85bab50179b7c0bde2378aa48f3c1a7dc2fd36
+orhun/git-cliff v2.14.1 git-cliff-2.14.1-x86_64-pc-windows-msvc.zip 791aa263079aa7894e24d4e2f8e978aa6214e9dd9dbf04f79ae5f3565758f1a1
+orhun/git-cliff v2.14.1 git-cliff-2.14.1-x86_64-unknown-linux-gnu.tar.gz dfe9bef0c7a00d05fafe78e6e591a1a280d39dd495b8066764db0a559acde67f

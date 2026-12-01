@@ -90,34 +90,37 @@ fn a_tilde_is_the_home_directory() {
     );
 }
 
-/// The pins are the reference's, archive for archive, while both implementations live.
+/// Every pinned archive digest is the one its release publishes, as recorded in
+/// `release-sums.txt`, and every recorded archive is pinned. The executable digests have
+/// no published counterpart: provisioning refuses an unpacked executable that differs.
 #[test]
-fn the_pins_are_the_references() {
-    let reference = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/releasekit/toolchain.py");
-    let reference = std::fs::read_to_string(&reference)
-        .expect("the reference toolchain")
-        .replace("\r\n", "\n");
+fn the_pins_are_the_sums_their_releases_publish() {
+    let recorded: Vec<[&str; 4]> = include_str!("release-sums.txt")
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| {
+            let fields: Vec<&str> = line.split(' ').collect();
+            fields
+                .try_into()
+                .expect("repository release archive sha256")
+        })
+        .collect();
     let mut assets = 0;
-    for pin in [&BETTERLEAKS, &LYCHEE, &GIT_CLIFF] {
-        let declared = format!(
-            "    name=\"{}\",\n    version=\"{}\",\n    repository=\"{}\",\n    release=\"{}\",\n",
-            pin.name, pin.version, pin.repository, pin.release
-        );
-        assert!(reference.contains(&declared), "{declared}");
+    for pin in &PINS {
         for asset in pin.assets {
-            let declared = format!(
-                "(\"{}\", \"{}\"): Asset(\n            \"{}\",\n            \"{}\",\n            \"{}\",\n        ),",
-                asset.platform.0,
-                asset.platform.1,
-                asset.filename,
-                asset.sha256,
-                asset.executable_sha256
-            );
-            assert!(reference.contains(&declared), "{declared}");
+            let published: Vec<&str> = recorded
+                .iter()
+                .filter(|[repository, release, archive, _]| {
+                    (*repository, *release, *archive)
+                        == (pin.repository, pin.release, asset.filename)
+                })
+                .map(|[.., sha256]| *sha256)
+                .collect();
+            assert_eq!(published, [asset.sha256], "{} {}", pin.name, asset.filename);
             assets += 1;
         }
     }
-    assert_eq!(reference.matches("): Asset(").count(), assets);
+    assert_eq!(recorded.len(), assets, "a recorded archive no pin names");
     assert_eq!(PINS.len(), 3);
     assert_eq!(
         BETTERLEAKS.asset_path(BETTERLEAKS.asset(("linux", "x64")).expect("pinned")),

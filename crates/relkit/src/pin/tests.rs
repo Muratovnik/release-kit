@@ -228,20 +228,20 @@ fn a_url_template_is_refused_rather_than_downloaded_as_written() {
 }
 
 /// A pin names a build by its version, so the build this source makes must not claim a
-/// version a Python release has: those are the Python implementation's, whose version
-/// `src/releasekit/__init__.py` declares, and they are all 0.x.
+/// version a Python release has: those are the Python implementation's 0.x releases.
+/// The version is the one `crates/relkit/Cargo.toml` declares, read from its text.
 #[test]
 fn this_builds_version_orders_after_every_python_release() {
-    let declared = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/releasekit/__init__.py");
-    let declared = std::fs::read_to_string(declared).expect("the Python version");
-    let python = declared
-        .lines()
-        .find_map(|line| line.strip_prefix("__version__ = \"")?.strip_suffix('"'))
-        .expect("__version__");
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    let manifest = std::fs::read_to_string(manifest).expect("the package manifest");
+    let manifest: toml::Table = toml::from_str(&manifest).expect("a TOML manifest");
+    let declared = manifest["package"]["version"]
+        .as_str()
+        .expect("a literal package version");
 
     let version = crate::output::VERSION;
 
-    assert_ne!(version, python);
+    assert_eq!(version, declared);
     assert!(!version.contains('+'), "{version}");
     let release = version
         .split_once('-')
