@@ -1,8 +1,8 @@
 # Authored text is stored as LF on every platform; binary projections are exact.
 * text=auto eol=lf
 *.pyz binary
+# cargo-about's output, which the gates compare byte for byte with a fresh generation.
+/THIRD-PARTY-LICENSES.md -text
 /.github/relkit text eol=lf
 /.github/relkit.ps1 text eol=lf
 /.github/relkit.pin text eol=lf
-# cargo-about's output, which the gates compare byte for byte with a fresh generation.
-/THIRD-PARTY-LICENSES.md -text
