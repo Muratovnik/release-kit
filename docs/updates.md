@@ -67,7 +67,10 @@ back as `HEAD` has it. Review the staged change with `git diff --cached` and com
 - a tree without `relkit.toml`;
 - a repository whose installed guard is the Python release's zipapp guard: only the
   [move from the Python release](#moving-from-the-python-release) records what that
-  guard's restore needs, so move a worktree on the zipapp layout first.
+  guard's restore needs, so move a worktree on the zipapp layout first;
+- a hook that stands where the guard goes and cannot be rewritten, even when no guard
+  is installed: a pre-push hook release-kit did not write, or a `core.hooksPath`
+  dispatcher that does not hand over to the guard.
 
 In a linked worktree of a repository whose guard is the native one already, `--init`
 re-pins only the files it writes, as an update of the version does: a `relkit.toml` the
@@ -115,9 +118,9 @@ The update refuses, before it downloads the release, when:
   ([pin it first](#pinning-a-new-repository));
 - a tracked file has changes (untracked files do not count, and nothing is stashed);
 - an earlier update or move did not finish;
-- a guard is installed and a hook stands where it cannot be rewritten: a pre-push hook
-  release-kit did not write, or a `core.hooksPath` dispatcher that does not hand over to
-  the guard.
+- a guard is installed, or `--init` is given, and a hook stands where it cannot be
+  rewritten: a pre-push hook release-kit did not write, or a `core.hooksPath` dispatcher
+  that does not hand over to the guard.
 
 It runs in a linked worktree as well, and leaves the pin of every other worktree alone.
 
