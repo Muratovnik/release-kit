@@ -375,8 +375,8 @@ checked.
 
 ## Contributing and reporting problems
 
-[CONTRIBUTING.md](CONTRIBUTING.md) describes isolated development setup, the base check
-and the full distribution check. Maintainers use the
+[CONTRIBUTING.md](CONTRIBUTING.md) describes the development setup and the checks.
+Maintainers use the
 [distribution guide](docs/distribution.md) and the
 [publication review](docs/publication-review.md) before making material public. Report
 vulnerabilities privately using [SECURITY.md](SECURITY.md).

@@ -208,8 +208,8 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # The Rust gates on the commit being released, as `python tools/check.py --rust`
-  # runs them locally.
+  # The Rust gates on the commit being released, as `cargo xtask check` runs them
+  # locally.
   test:
     if: github.event_name == 'workflow_dispatch'
     strategy:
@@ -227,7 +227,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/gates
-      - run: python tools/check.py --rust
+      - run: cargo xtask check
 
   # The release set as a user of each platform receives it, without cargo or Python.
   # Windows on Arm runs the x64 build under emulation; there is no arm64 Windows build.

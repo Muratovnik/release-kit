@@ -4,43 +4,21 @@ Use this repository as an independent Git root. Read [AGENTS.md](https://github.
 for ownership and change rules. Report ordinary bugs with a synthetic reproducer;
 use [SECURITY.md](SECURITY.md) for sensitive reports.
 
-## Isolated setup
+## Setup
 
-Install Python 3.11+, Git and [rustup](https://rustup.rs/), which provides the Rust
-toolchain `rust-toolchain.toml` pins. From a reviewed source checkout, create a local
-virtual environment; this repository already ignores `.cache/`:
-
-```text
-python -m venv .cache/dev-venv
-```
-
-In **PowerShell**:
-
-```powershell
-.cache/dev-venv/Scripts/Activate.ps1
-$env:PIP_CACHE_DIR = "$PWD/.cache/pip"
-New-Item -ItemType Directory -Force .cache/install-tmp | Out-Null
-$env:TEMP = "$PWD/.cache/install-tmp"
-$env:TMP = $env:TEMP
-```
-
-In **Bash**:
-
-```bash
-. .cache/dev-venv/bin/activate
-mkdir -p .cache/install-tmp
-export PIP_CACHE_DIR="$PWD/.cache/pip"
-export TMPDIR="$PWD/.cache/install-tmp"
-```
-
-Then install the declared development tools:
+Install Git and [rustup](https://rustup.rs/). In a reviewed source checkout, install
+the Rust toolchain `rust-toolchain.toml` pins, with the rustfmt and clippy components
+it names:
 
 ```text
-python -m pip install --disable-pip-version-check --requirement requirements-dev.txt
+rustup toolchain install
 ```
 
-No editable application install is needed: the runners set the source path.
-Keep cache/temp overrides local to this shell, not global settings.
+Nothing else is installed by hand. The first download of each pinned tool needs the
+network: the first build fetches the crates `Cargo.lock` pins, `cargo xtask check`
+downloads cargo-about and `cargo xtask engines` the engines. cargo-about and the
+engines come from their official releases, are refused without their recorded digests
+and are kept in the ignored `.cache/release-kit/`, where later runs reuse them.
 
 ## Running relkit in this repository
 
@@ -59,42 +37,39 @@ archive with `gh` before it runs.
 
 ## Checks
 
-For CLI development, run `python tools/check.py`. It runs stdlib tests, Ruff lint
-and format checks with a canonical temporary path, important on macOS, then
-`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`,
-which includes the black-box conformance suite against the Python reference, then
-builds the Rust `relkit` and runs the suite against it with its ledger of cases it does
-not meet yet (see AGENTS.md). `python tools/check.py --rust` runs only the Rust
-gates, for a change that touches no Python: the suite runs once, against the built Rust
-`relkit`, never against the reference. `cargo xtask check` runs the same Rust gates
-without Python. Without `cargo` the check fails. The suite's engine cases need the
-official engine archives: run `cargo xtask engines` or
-`python tools/provision_engines.py` once per checkout or cache (it downloads and
-verifies them; a verified cache is reused).
-On a machine with a heavy-process gate (`heavy-gate.json` on PATH, protocol 1), the
-tests run through it as the `tests` kind of `.heavy-gate.toml`, and `cargo clippy`,
-`cargo build` and `cargo test` as the `cargo` kind, with the worker count it grants; when it has no room
-the check exits 75 and says why, and `HEAVY_GATE_WAIT=1` waits instead. Everywhere
-else they run directly.
-
-The Python implementation's zipapp and wheel, which no release publishes from 1.0.0
-on, keep their development check while that implementation is in the tree. Install
-`uv` on PATH using its
-[official instructions](https://docs.astral.sh/uv/getting-started/installation/), then run:
+For CLI development, run the full check:
 
 ```text
-python tools/check_distribution.py
+cargo xtask check
 ```
 
-This checks source, builds a test distribution, validates exact membership/hashes,
-exercises real-scanner onboarding, installs the wheel and checks generated changelogs.
-Missing dependencies and failed subprocesses are failures, not a base-only fallback.
-The source phase alone (`--source-only`) needs neither uv nor the network.
+It runs these gates in order and stops at the first that fails: `cargo fmt --check`,
+the [license notices](#third-party-license-notices) check,
+`cargo clippy --all-targets -- -D warnings`, the build of `relkit`
+(`cargo build -p relkit --bin relkit`), then `cargo test --workspace --no-fail-fast`,
+which includes the black-box conformance suite in `crates/conformance` run against that
+build. Each gate runs with a canonical temporary path, one with no link in it, which
+matters on macOS, and reports how long it took.
 
-Successful run fixtures below `.cache/release-kit-checks/` are removed; failed checks,
-unknown run-root entries and leftover process scratch are retained for inspection.
-Compact JSON reports remain in `reports/`, and their summary is printed to the job
-log.
+The suite's engine cases need the official engine archives: run `cargo xtask engines`
+once per checkout or cache (it downloads and verifies them; a verified cache is
+reused). The suite runs the `relkit` named by the absolute path in `RELKIT_UNDER_TEST`
+and fails without it. To run some cases on their own, run `cargo build -p relkit`, set
+`RELKIT_UNDER_TEST` to the absolute path of `target/debug/relkit` (`relkit.exe` on
+Windows), and give a word of the case names:
+
+```text
+cargo test -p conformance --test cases -- push
+```
+
+Every case must pass. AGENTS.md lists the narrower checks for a change to one module or
+crate.
+
+On a machine with a heavy-process gate (`heavy-gate.json` on PATH, protocol 1),
+`cargo clippy`, `cargo build` and `cargo test` run through it as the kinds
+`cargo-clippy`, `cargo-build` and `cargo` of `.heavy-gate.toml`, with the worker count
+it grants as cargo's `--jobs`; when it has no room the check exits 75 and says why, and
+`HEAVY_GATE_WAIT=1` waits instead. Everywhere else they run directly.
 
 A release of the native `relkit` is built and tested by `.github/workflows/release.yml`
 and published by the maintainer's local coordinator; see
@@ -102,7 +77,8 @@ and published by the maintainer's local coordinator; see
 release workflow runs on a manual dispatch with the version, which builds and tests
 the release set on every target's runner, and on the push of a `v*` tag, which drafts
 the release from that set; the local `relkit release run` checks and publishes the
-draft. The separate check workflow runs only on a manual dispatch. Neither workflow
+draft. The separate check workflow, which runs `cargo xtask check`, runs only on a
+manual dispatch. Neither workflow
 runs on pushes of branches or on PRs, and neither publishes a release.
 
 ## Change and release discipline
@@ -118,8 +94,8 @@ rewriting history. A release sets its version once, in `crates/relkit/Cargo.toml
 and `Cargo.lock` moves with it, as
 [identity and build](docs/distribution.md#identity-and-build) describes. The READMEs
 install from `releases/latest/download` and name no version, so a release changes no
-README and `tools/set_version.py` does not touch them. Never replace published
-assets under an old version, including documentation-only rebuilds.
+README. Never replace published assets under an old version, including
+documentation-only rebuilds.
 
 Publishing, changing visibility and rewriting history are separate maintainer
 actions. Opening or merging a PR does not authorize them. Tests use disposable
@@ -129,16 +105,17 @@ local fixtures, not real adopter hooks or live hosted publications.
 
 `THIRD-PARTY-LICENSES.md` carries the license texts of the crates linked into the
 Rust `relkit`, and every release archive ships it. cargo-about generates it from
-`about.toml` and `about.hbs`; `python tools/check.py`, `--rust` and `cargo xtask check`
-fail when it is stale. After a change to the dependencies of `crates/relkit` or to
-`Cargo.lock`, regenerate it and commit the result with the change:
+`about.toml` and `about.hbs`; `cargo xtask check` fails when it is stale, and
+`cargo xtask notices check` runs that check alone. After a change to the dependencies
+of `crates/relkit` or to `Cargo.lock`, regenerate it and commit the result with the
+change:
 
 ```text
 cargo xtask notices generate
 ```
 
-`python tools/third_party_licenses.py generate` does the same. Each downloads the pinned cargo-about the first time, into the cache the engines
-use (`RELKIT_CACHE_DIR`, else `.cache/release-kit/`), and refuses an archive without its
+It downloads the pinned cargo-about the first time, into the cache the engines use
+(`RELKIT_CACHE_DIR`, else `.cache/release-kit/`), and refuses an archive without its
 recorded digest. A dependency under a license that
 `about.toml` does not accept fails the generation: read what that license requires
 before adding it.

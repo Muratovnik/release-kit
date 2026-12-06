@@ -4,7 +4,9 @@ betterleaks_config = ".gitleaks.toml"
 
 # Synthetic fixtures contain the material the structural rules detect. This is
 # not adoption debt and does not turn off the independent secret scanner. The
-# Rust test modules hold the same kind of fixtures as tests/.
+# conformance cases and the Rust test modules hold them now; tests/ held the Python
+# implementation's tests up to 0.37.x and stays listed, because the history audit
+# judges past commits by these patterns too.
 exclude = [
     "tests/*",
     "crates/conformance/cases/*",
@@ -65,7 +67,7 @@ assets = [
     "relkit-installer.sh",
     "relkit-installer.ps1",
 ]
-# The candidate's test jobs ran `tools/check.py --rust` on this commit, and prepare
+# The candidate's test jobs ran `cargo xtask check` on this commit, and prepare
 # requires every candidate job passed, so the local check is the formatting alone.
 checks = [["cargo", "fmt", "--check"]]
 # Runs from the committed Git-free snapshot against the candidate's exact files. The

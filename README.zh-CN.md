@@ -331,8 +331,8 @@ Python 版 release-kit。可用 bash 或 zsh 的 `type -a relkit`、PowerShell �
 
 ## 参与贡献与问题反馈
 
-[CONTRIBUTING.md](CONTRIBUTING.md)（英文）说明了隔离的开发环境搭建、基础检查与完整的分发
-检查。维护者在公开任何实质内容之前会使用
+[CONTRIBUTING.md](CONTRIBUTING.md)（英文）说明了开发环境搭建与各项检查。维护者在公开任何
+实质内容之前会使用
 [distribution guide](docs/distribution.md) 与
 [publication review](docs/publication-review.md)（英文）。安全漏洞请按
 [SECURITY.md](SECURITY.md)（英文）私下报告。
