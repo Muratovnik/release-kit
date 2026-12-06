@@ -481,6 +481,14 @@ fn update(
         guard_plan.as_ref(),
         &say,
     );
+    // A commit-msg hook of the project's own leaves the commit guard out, as `protect
+    // install` warns.
+    if let Some(reason) = guard_plan
+        .as_ref()
+        .and_then(|plan| plan.commit.skipped.as_ref())
+    {
+        warn(report, "commit_guard", reason);
+    }
     if let Some(planned) = &planned_move {
         for line in planned.lists.lines() {
             say(&line);
@@ -627,6 +635,15 @@ fn update(
             guard_data.insert("removed".into(), removed.into());
         }
         guard_data.insert("cache".into(), cache_state.into());
+        guard_data.insert(
+            "commit_guard".into(),
+            if planned.commit.skipped.is_some() {
+                "skipped"
+            } else {
+                "installed"
+            }
+            .into(),
+        );
     }
     if let Some(pending) = &pending {
         pending
@@ -675,12 +692,18 @@ fn update(
         )),
     }
     match &guard_plan {
-        Some(plan) => say(&format!(
-            "{} the guard: both hooks run {} with relkit {}",
-            if installed { "rewrote" } else { "installed" },
-            plan.commit.copy.display(),
-            plan.pin.version
-        )),
+        Some(plan) => {
+            say(&format!(
+                "{} the guard: {} {} with relkit {}",
+                if installed { "rewrote" } else { "installed" },
+                hooks_run(plan, "run", "runs"),
+                plan.commit.copy.display(),
+                plan.pin.version
+            ));
+            if let Some(reason) = &plan.commit.skipped {
+                say(&format!("commit guard not installed: {reason}"));
+            }
+        }
         None => {
             say("no guard is installed, so none was written; `relkit protect install` installs one")
         }
@@ -1249,14 +1272,18 @@ fn current(
                 "relkit {version} is already pinned, and the guard does not accept this tree: \
                  {problem}; review it, then run `relkit update --refresh-guard`"
             );
-            let mut warning = Map::new();
-            warning.insert("code".into(), "guard_not_current".into());
-            warning.insert("message".into(), message.clone().into());
-            report.warnings.push(Value::Object(warning));
+            warn(report, "guard_not_current", &message);
             say(&message);
         }
     }
     Ok(())
+}
+
+fn warn(report: &mut Report, code: &str, message: &str) {
+    let mut warning = Map::new();
+    warning.insert("code".into(), code.into());
+    warning.insert("message".into(), message.into());
+    report.warnings.push(Value::Object(warning));
 }
 
 /// Refuse a run whose `--plan-hash` is not the plan's.
@@ -1778,6 +1805,15 @@ fn guard_json(plan: &install::Plan) -> Value {
     json
 }
 
+/// The hooks that run the guard's copy once `plan` is written, followed by `plural` or
+/// `singular`: both, or the pre-push hook alone when the commit guard is left out.
+fn hooks_run(plan: &install::Plan, plural: &str, singular: &str) -> String {
+    match plan.commit.skipped {
+        None => format!("both hooks {plural}"),
+        Some(_) => format!("the pre-push hook {singular}"),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn show_plan(
     root: &Path,
@@ -1858,10 +1894,14 @@ fn show_plan(
                 say(&format!("  the guard: writes {}", guard_writes.join(", ")));
             }
             say(&format!(
-                "  both hooks then run relkit {} as {} pins it",
+                "  {} relkit {} as {} pins it",
+                hooks_run(plan, "then run", "then runs"),
                 plan.pin.version,
                 plan.guard.join(guard::native::PIN).display()
             ));
+            if let Some(reason) = &plan.commit.skipped {
+                say(&format!("  commit guard not installed: {reason}"));
+            }
         }
         None => say("  no guard is installed; none is written"),
     }

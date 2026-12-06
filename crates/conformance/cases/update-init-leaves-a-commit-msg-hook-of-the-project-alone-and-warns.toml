@@ -1,0 +1,118 @@
+description = """
+A tree on neither layout whose repository has a commit-msg hook of its own, without the
+guard's marker line, and no guard installed. `relkit update --init --dry-run` plans the
+pre-push guard alone: the plan says the commit guard is not installed and why, and the
+JSON carries the `commit_guard` warning `protect install` gives. An apply with another
+--plan-hash refuses with exit 2 and writes nothing. The reviewed apply installs the
+pre-push guard, says that the pre-push hook alone runs the guard's copy and that the
+commit guard is not installed, reports `guard.commit_guard` as `skipped` with the same
+warning, and leaves the project's commit-msg hook byte for byte as it was. The Rust
+implementation runs the commands itself (RELKIT_DELEGATE=0)."""
+
+[fixture]
+mirror = true
+next_release = true
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[fixture.git_dir."hooks/commit-msg"]
+text = "#!/bin/sh\n# the project's own message check\nexit 0\n"
+
+[[steps]]
+args = ["update", "--release", "v${relkit_version}", "--init", "--dry-run", "--json"]
+capture = { plan = "/data/plan_sha256" }
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${next_mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 0
+stderr = [
+  "relkit update: plan for ${root}: init",
+  "relkit update:   the pre-push hook then runs relkit ${relkit_version} as ",
+  "relkit update:   commit guard not installed: ${root}/.git/hooks/commit-msg is a commit-msg hook release-kit did not write",
+  "relkit update: dry run; nothing was written",
+]
+stderr_absent = ["both hooks"]
+json = """
+{
+  "command": ["update"],
+  "status": "ok",
+  "data": {
+    "mode": "init",
+    "state": "planned",
+    "plan": {"guard": {"commit_guard": {"status": "skipped"}}}
+  },
+  "errors": [],
+  "warnings": [{"code": "commit_guard"}]
+}
+"""
+staged = []
+
+[[steps]]
+args = [
+  "update", "--release", "v${relkit_version}", "--init", "--yes", "--json",
+  "--plan-hash", "0000000000000000000000000000000000000000000000000000000000000000",
+]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${next_mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 2
+stderr = [
+  "reviewed update plan 000000000000 no longer matches the current plan ",
+]
+json = """
+{"status": "refused", "errors": [{"code": "update_error"}]}
+"""
+staged = []
+files_absent = [
+  ".github/relkit.pin",
+  ".github/relkit",
+  ".github/relkit.ps1",
+  ".gitattributes",
+  ".git/hooks/pre-push",
+  ".git/hooks/relkit-guard",
+]
+
+[[steps]]
+args = ["update", "--release", "v${relkit_version}", "--init", "--yes", "--plan-hash", "${captured:plan}", "--json"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${next_mirror}"
+RELKIT_DELEGATE = "0"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 0
+stderr = [
+  "relkit update: installed the guard: the pre-push hook runs ${root}/.git/hooks/relkit-guard/relkit with relkit ${relkit_version}",
+  "relkit update: commit guard not installed: ${root}/.git/hooks/commit-msg is a commit-msg hook release-kit did not write",
+]
+stderr_absent = ["both hooks"]
+json = """
+{
+  "command": ["update"],
+  "status": "ok",
+  "data": {
+    "mode": "init",
+    "state": "installed",
+    "plan_sha256": "${captured:plan}",
+    "guard": {"commit_guard": "skipped"}
+  },
+  "errors": [],
+  "warnings": [{"code": "commit_guard"}]
+}
+"""
+staged = [".gitattributes", ".github/relkit", ".github/relkit.pin", ".github/relkit.ps1"]
+
+[steps.expect.files]
+".git/hooks/commit-msg" = "#!/bin/sh\n# the project's own message check\nexit 0\n"
+".git/hooks/pre-push" = { contains = ["relkit"] }

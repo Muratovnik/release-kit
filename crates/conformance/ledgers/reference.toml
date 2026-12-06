@@ -100,3 +100,4 @@
 "update-init-pins-a-tree-on-neither-layout-and-installs-the-guard-both-hooks-run" = "DIFFERENCES.md#dx-update-4"
 "update-init-in-a-linked-worktree-under-the-native-guard-re-pins-its-policy-only-with-refresh-guard" = "DIFFERENCES.md#dx-update-4"
 "update-init-refuses-a-tree-with-a-pin-or-a-zipapp-naming-the-update-that-applies" = "DIFFERENCES.md#dx-update-4"
+"update-init-leaves-a-commit-msg-hook-of-the-project-alone-and-warns" = "DIFFERENCES.md#dx-update-4"

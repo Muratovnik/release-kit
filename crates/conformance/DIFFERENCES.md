@@ -751,8 +751,9 @@ the pin or the zipapp refuses with exit 2, naming `relkit update` without it; wi
 update` and `relkit protect install` now name `relkit update --init`.
 
 The cases `update-init-pins-a-tree-on-neither-layout-and-installs-the-guard-both-hooks-run`,
-`update-init-in-a-linked-worktree-under-the-native-guard-re-pins-its-policy-only-with-refresh-guard`
-and `update-init-refuses-a-tree-with-a-pin-or-a-zipapp-naming-the-update-that-applies`
+`update-init-in-a-linked-worktree-under-the-native-guard-re-pins-its-policy-only-with-refresh-guard`,
+`update-init-refuses-a-tree-with-a-pin-or-a-zipapp-naming-the-update-that-applies`
+and `update-init-leaves-a-commit-msg-hook-of-the-project-alone-and-warns`
 hold it; the plan's empty earlier pin, the refusal of the drift, the refusals by layout and
 those before a download by the Rust unit tests in `crates/relkit/src/update/tests.rs`, and
 the guard's record planned for the tree before its pin is written, equal to the one its

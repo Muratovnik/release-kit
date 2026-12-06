@@ -341,12 +341,16 @@ nothing; otherwise it is `planned` once the plan stands, `installed` when the up
 applied, and `restored` when, after the tree was written, the candidate check failed or
 the guard's plan no longer held: the error says whether the tree is back as `HEAD` has
 it. A guard
-that no longer accepts the tree in mode `current` is a `guard_not_current` warning.
+that no longer accepts the tree in mode `current` is a `guard_not_current` warning. A
+guard the update writes beside a commit-msg hook release-kit did not write leaves the
+commit guard out: the plan's `guard` says so in its `commit_guard`, and the result adds a
+`commit_guard` warning naming the reason, as `protect install` does.
 
 Once the tree is written, `written` lists the tree's paths the update wrote and staged;
 a move adds `removed` (`.github/relkit.pyz`) and `record`, the path of the move's
 record. An applied update returns `guard`, `null` when no guard is installed, which
-never holds in mode `init`, since it installs one: `written`, the guard's files it wrote, `cache` (`present`, `placed` or `failed`) and, in a move,
+never holds in mode `init`, since it installs one: `written`, the guard's files it wrote, `cache` (`present`, `placed` or `failed`),
+`commit_guard` (`installed` or `skipped`) and, in a move,
 `removed`, the zipapp guard's copy, which only a repository's first move removes.
 
 `update_error` with exit `2` is a refusal before anything in the tree is written. An
