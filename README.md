@@ -161,10 +161,11 @@ to another release.
 
 A repository with neither a pin nor the Python release's zipapp is not set up for
 release-kit, and `relkit update` and `relkit protect install` refuse in it. To pin it,
-copy the pin and both wrappers from this repository's `main` branch, add their
-`.gitattributes` lines and commit them, as
-[pinning a new repository](docs/updates.md#pinning-a-new-repository) describes; from
-then on, `relkit update` moves the pin.
+run `relkit update --init --dry-run` from its root to review the plan, then
+`relkit update --init`: it writes and stages the pin, both wrappers and their
+`.gitattributes` lines and installs the guard, as
+[pinning a new repository](docs/updates.md#pinning-a-new-repository) describes. Commit
+the staged files; from then on, `relkit update` moves the pin.
 
 The pinned build is the repository's code, and it runs unreviewed, the way a Gradle
 wrapper does: before running `relkit` in a checkout you do not trust, set

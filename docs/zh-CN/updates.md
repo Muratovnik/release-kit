@@ -33,24 +33,34 @@ relkit。`relkit update` 会在你复核其计划之后，把这份固定移到�
 
 ## 固定一个新仓库
 
-在既没有固定文件、也没有 Python 版本 zipapp 的仓库中，`relkit update` 与 `relkit protect install`
-都会拒绝执行：这样的仓库尚未为 release-kit 配置。要在本发布版本中固定这样的仓库，请使用
-release-kit 固定其自身 relkit 所用的文件：
+既没有固定文件、也没有 Python 版本 zipapp 的仓库尚未为 release-kit 配置：`relkit update` 与
+`relkit protect install` 在其中会拒绝执行，并指出用来固定它的 `relkit update --init`。仓库需要
+先有自己的 `relkit.toml`，可按[快速开始](../../README.zh-CN.md#在既有项目中的第一次检查)创建。
+在其工作树的根目录中，先预览计划，再应用它：
 
-1. 从 [release-kit](https://github.com/Muratovnik/release-kit) 的 `main` 分支复制
-   `.github/relkit.pin`、`.github/relkit` 与 `.github/relkit.ps1`。固定文件不含所在仓库的任何
-   信息：它的 `format`、`version`、`url` 与 `asset` 行只指明发布版本及其压缩包。
-2. 加入 release-kit 的 `.gitattributes` 中针对它们的几行，让它们保持 LF：
+```text
+relkit update --init --dry-run
+relkit update --init
+```
 
-   ```text
-   /.github/relkit text eol=lf
-   /.github/relkit.ps1 text eol=lf
-   /.github/relkit.pin text eol=lf
-   ```
+与任何更新一样，`--release vX.Y.Z` 选择某个发布版本而不是最新版本，`--yes`、`--plan-hash` 与
+`--json` 的作用见[更新一个项目](#更新一个项目)。计划的模式为 `init`：它创建
+`.github/relkit.pin`、模式为 100755 的 `.github/relkit`、`.github/relkit.ps1`，以及让它们保持
+LF 的 `.gitattributes` 行，并规划[仓库防护](audit.md#仓库防护)。你确认后，它只暂存这些文件，
+运行新构建的 `--version` 与一次工作树审计，然后像 `relkit protect install` 一样安装防护，
+无论之前是否已安装。候选构建未通过时，它删除自己创建的文件，并把 `.gitattributes` 恢复为
+`HEAD` 中的样子。请用 `git diff --cached` 复核已暂存的改动并提交。
 
-3. 提交这三个文件与 `.gitattributes`，并让 `.github/relkit` 可执行：
-   `git add --chmod=+x .github/relkit` 在任何系统上都会记录 100755 模式。
-4. 如需安装[仓库防护](audit.md#仓库防护)，运行 `relkit protect install`。
+在下载发布版本之前，`--init` 会在以下情况拒绝执行：
+
+- 工作树已有固定文件或 zipapp：它会指出适用于那里的更新；
+- 工作树没有 `relkit.toml`；
+- 仓库中安装的是 Python 版本 zipapp 的防护：只有[从 Python 版本迁移](#从-python-版本迁移)
+  会记录恢复该防护所需的内容，因此请先迁移一个 zipapp 布局的工作树。
+
+在一个已使用原生防护的仓库的链接工作树中，`--init` 与版本更新一样只重新固定它自己写入的文件：
+防护尚未接受的 `relkit.toml` 会使其拒绝执行（参见[防护漂移](#已被修改的文件与防护漂移)）。
+复核该文件后，在同一命令中加上 `--refresh-guard`。
 
 此后，`relkit update` 会按下文所述把固定移到另一个发布版本。
 
@@ -69,7 +79,7 @@ relkit update
 `relkit update` 运行的是已安装的 relkit，而不是固定的构建；`.github/relkit update` 则运行固定
 构建自己的更新。
 
-计划会给出其模式（`version`、`refresh`、`current` 或 `move`）、新旧版本、它要创建、写入或删除的
+计划会给出其模式（`version`、`refresh`、`current`、`move` 或 `init`）、新旧版本、它要创建、写入或删除的
 每个文件及其摘要与模式、防护将新接受的每个受防护输入，以及它写入防护的内容。随后它询问
 `Apply these changes? [y/N]`。`--dry-run` 打印同一份计划及其哈希后即停止：它不运行候选构建，
 也不向工作树或钩子写入任何内容。
@@ -83,8 +93,8 @@ relkit update
 在下载发布版本之前，更新会在以下情况拒绝执行：
 
 - `--root` 不是其工作树的顶层；
-- 工作树尚未为 release-kit 配置：它既没有固定文件，也没有 Python 版本的 zipapp
-  （[先固定它](#固定一个新仓库)）；
+- 工作树尚未为 release-kit 配置：它既没有固定文件，也没有 Python 版本的 zipapp，
+  且未提供 `--init`（[先固定它](#固定一个新仓库)）；
 - 某个被跟踪的文件有改动（未跟踪的文件不算，也不会 stash 任何内容）；
 - 之前的某次更新或迁移没有完成；
 - 已安装防护，而钩子位置上有无法重写的内容：release-kit 未写入的 pre-push 钩子，或不把调用

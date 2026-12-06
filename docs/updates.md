@@ -40,26 +40,40 @@ relkit, for example to audit a checkout whose pin you do not trust yet.
 
 ## Pinning a new repository
 
-`relkit update` and `relkit protect install` refuse in a repository that has neither the
-pin nor the Python release's zipapp, as not set up for release-kit. To pin such a
-repository in this release, take the files release-kit pins its own relkit with:
+A repository that has neither the pin nor the Python release's zipapp is not set up for
+release-kit: `relkit update` and `relkit protect install` refuse in it and name
+`relkit update --init`, which pins it. The repository needs its `relkit.toml` first, as
+the [quick start](../README.md#first-check-in-an-existing-project) creates it. From the
+root of its working tree, preview the plan, then apply it:
 
-1. Copy `.github/relkit.pin`, `.github/relkit` and `.github/relkit.ps1` from the `main`
-   branch of [release-kit](https://github.com/Muratovnik/release-kit). The pin holds
-   nothing of the repository it is in: its `format`, `version`, `url` and `asset` lines
-   name only the release and its archives.
-2. Add the lines release-kit's `.gitattributes` has for them, which keep them LF:
+```text
+relkit update --init --dry-run
+relkit update --init
+```
 
-   ```text
-   /.github/relkit text eol=lf
-   /.github/relkit.ps1 text eol=lf
-   /.github/relkit.pin text eol=lf
-   ```
+As in any update, `--release vX.Y.Z` selects a release instead of the latest, and
+`--yes`, `--plan-hash` and `--json` work as [Updating a project](#updating-a-project)
+describes. The plan's mode is `init`: it creates `.github/relkit.pin`, `.github/relkit`
+with mode 100755, `.github/relkit.ps1` and the `.gitattributes` lines that keep them LF,
+and plans the [repository guard](audit.md#repository-guard). After you confirm, it
+stages exactly those files, runs the new build's `--version` and an audit of the tree,
+and installs the guard as `relkit protect install` would, whether or not one was
+installed. A candidate that fails removes the files it created and puts `.gitattributes`
+back as `HEAD` has it. Review the staged change with `git diff --cached` and commit it.
 
-3. Commit the three files and `.gitattributes`, with `.github/relkit` executable:
-   `git add --chmod=+x .github/relkit` records mode 100755 on any system.
-4. To install the [repository guard](audit.md#repository-guard), run
-   `relkit protect install`.
+`--init` refuses, before it downloads the release:
+
+- a tree that has the pin or the zipapp, naming the update that applies there;
+- a tree without `relkit.toml`;
+- a repository whose installed guard is the Python release's zipapp guard: only the
+  [move from the Python release](#moving-from-the-python-release) records what that
+  guard's restore needs, so move a worktree on the zipapp layout first.
+
+In a linked worktree of a repository whose guard is the native one already, `--init`
+re-pins only the files it writes, as an update of the version does: a `relkit.toml` the
+guard has not accepted refuses it (see
+[guard drift](#already-updated-files-and-guard-drift)). Review that file, then add
+`--refresh-guard` to the same command.
 
 From then on, `relkit update` moves the pin to another release as below.
 
@@ -79,11 +93,11 @@ the build names; `--release v1.2.3` selects one. It downloads that release's
 relatives. `relkit update` runs the installed relkit, never the pinned build;
 `.github/relkit update` runs the pinned build's own update instead.
 
-The plan names its mode (`version`, `refresh`, `current` or `move`), the old and new
-version, each file it creates, writes or removes with its digests and mode, each
-guarded input the guard will newly accept, and what it writes to the guard. Then it
-asks `Apply these changes? [y/N]`. `--dry-run` prints the same plan with its hash and
-stops: it runs no candidate and writes nothing to the tree or the hooks.
+The plan names its mode (`version`, `refresh`, `current`, `move` or `init`), the old
+and new version, each file it creates, writes or removes with its digests and mode,
+each guarded input the guard will newly accept, and what it writes to the guard. Then
+it asks `Apply these changes? [y/N]`. `--dry-run` prints the same plan with its hash
+and stops: it runs no candidate and writes nothing to the tree or the hooks.
 
 Without a terminal the update refuses, changing nothing, unless `--yes` is given after
 you reviewed the plan. `--plan-hash HASH`, the hash `--dry-run` printed, binds the run
@@ -97,7 +111,8 @@ The update refuses, before it downloads the release, when:
 
 - `--root` is not the top of its working tree;
 - the tree is not set up for release-kit: it has neither the pin nor the Python
-  release's zipapp ([pin it first](#pinning-a-new-repository));
+  release's zipapp, and `--init` is not given
+  ([pin it first](#pinning-a-new-repository));
 - a tracked file has changes (untracked files do not count, and nothing is stashed);
 - an earlier update or move did not finish;
 - a guard is installed and a hook stands where it cannot be rewritten: a pre-push hook

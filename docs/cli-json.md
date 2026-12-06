@@ -333,8 +333,10 @@ as different.
 `update` runs the installed relkit, never the pinned build ([updating a
 project](updates.md#updating-a-project)). It returns `data.mode`: `version`, `refresh`
 or `current` in a tree on the pin layout, `move` in a tree on the zipapp layout, which
-it moves to the pin once. `data.plan` and `data.plan_sha256` hold the [reviewed
-plan](#reviewed-update-plans). `state` is `unchanged` in mode `current`, which writes
+it moves to the pin once, and `init` with `--init` in a tree on neither layout, which
+it pins for the first time ([pinning a new
+repository](updates.md#pinning-a-new-repository)). `data.plan` and `data.plan_sha256`
+hold the [reviewed plan](#reviewed-update-plans). `state` is `unchanged` in mode `current`, which writes
 nothing; otherwise it is `planned` once the plan stands, `installed` when the update is
 applied, and `restored` when, after the tree was written, the candidate check failed or
 the guard's plan no longer held: the error says whether the tree is back as `HEAD` has
@@ -343,8 +345,8 @@ that no longer accepts the tree in mode `current` is a `guard_not_current` warni
 
 Once the tree is written, `written` lists the tree's paths the update wrote and staged;
 a move adds `removed` (`.github/relkit.pyz`) and `record`, the path of the move's
-record. An applied update returns `guard`, `null` when no guard is installed: `written`,
-the guard's files it wrote, `cache` (`present`, `placed` or `failed`) and, in a move,
+record. An applied update returns `guard`, `null` when no guard is installed, which
+never holds in mode `init`, since it installs one: `written`, the guard's files it wrote, `cache` (`present`, `placed` or `failed`) and, in a move,
 `removed`, the zipapp guard's copy, which only a repository's first move removes.
 
 `update_error` with exit `2` is a refusal before anything in the tree is written. An
@@ -362,14 +364,14 @@ update flags](updates.md#removed-update-flags)).
 
 `update --dry-run --json` writes nothing to the tree or the hooks and runs no
 candidate. Without `--release` it asks the release's repository for its latest
-release, and in modes `version` and `move` it downloads the release's `sha256.sum` and
-archives into a staging directory of the per-user binary cache, removed when the run
+release, and in modes `version`, `move` and `init` it downloads the release's
+`sha256.sum` and archives into a staging directory of the per-user binary cache, removed when the run
 ends. It is not a promise of zero filesystem activity.
 
 The schema-1 plan holds `tool_version`, `root`, `mode`, `pinned` (`version`, and the
 `sha256` of the pin, or of the zipapp in a move, whose `version` is `null` when it
-declares none), `release` (`version`, `url`, `source` and `assets`, each with `target`,
-`file`, `size` and `sha256`), `files` (`path`, `action` `create`, `write`, `mode` or
+declares none; both are `null` in mode `init`), `release` (`version`, `url`, `source`
+and `assets`, each with `target`, `file`, `size` and `sha256`), `files` (`path`, `action` `create`, `write`, `mode` or
 `remove`, `before_sha256`, `after_sha256`, `mode`), `repinned` (each guarded `input`
 whose accepted digests change, with `added` digests and their `worktrees`, and
 `dropped`) and `guard`, the `protect install` plan without the tree's files, or `null`
@@ -383,8 +385,8 @@ and `record`, the path of the move's record. `plan_sha256` is the SHA-256 of the
 as canonical JSON: keys sorted, no whitespace between items and every character outside
 printable ASCII escaped.
 
-After review, repeat the same command, with the same `--release` or `--refresh-guard`,
-passing `--yes`; add `--plan-hash HASH` to bind it to exactly the reviewed plan. A
+After review, repeat the same command, with the same `--release`, `--init` or
+`--refresh-guard`, passing `--yes`; add `--plan-hash HASH` to bind it to exactly the reviewed plan. A
 plan that changed is refused before anything is written. A fingerprint is equality
 evidence, not a signature, sandbox or human approval.
 
