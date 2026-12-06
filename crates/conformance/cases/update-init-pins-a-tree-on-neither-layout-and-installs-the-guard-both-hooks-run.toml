@@ -1,0 +1,187 @@
+description = """
+`relkit update --release vX.Y.Z --init` pins relkit in a tree that has neither
+.github/relkit.pin nor .github/relkit.pyz, with no guard installed. Its dry run plans the
+mode `init`: no earlier pin, and the pin, both wrappers and .gitattributes created, the sh
+wrapper with mode 100755, and the guard's first installation; it writes nothing, and its
+plan_sha256 binds the apply. The apply downloads the release's sha256.sum and archive
+from the mirror, writes and stages exactly those four files, runs the candidate's
+--version and audit, and installs the native guard in the common Git directory, whose
+record accepts the tree's policy and its new pin. `protect check` accepts the guard, and a
+real commit through the commit-msg hook and a real push through the pre-push hook, with
+no mirror named and no Python on PATH, run the build the update placed in the cache. The
+Rust implementation runs the commands itself (RELKIT_DELEGATE=0)."""
+
+[fixture]
+remote = true
+mirror = true
+next_release = true
+without_python = true
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[[steps]]
+args = ["update", "--release", "v${relkit_version}", "--init", "--dry-run", "--json"]
+capture = { plan = "/data/plan_sha256" }
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${next_mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 0
+stderr = [
+  "relkit update: plan for ${root}: init",
+  "relkit update:   relkit none -> ${relkit_version} (from RELKIT_DOWNLOAD_URL)",
+  "relkit update:   create .github/relkit.pin: none -> sha256:",
+  "relkit update:   create .github/relkit: none -> sha256:",
+  ", mode 100755",
+  "relkit update:   create .github/relkit.ps1: none -> sha256:",
+  "relkit update:   create .gitattributes: none -> sha256:",
+  "relkit update:   re-pinned in the guard: relkit.toml: none -> ",
+  "relkit update:   the guard: writes ",
+  "relkit update: apply this plan with --plan-hash ",
+  "relkit update: dry run; nothing was written",
+]
+stderr_absent = ["no guard is installed", "remove "]
+json = """
+{
+  "command": ["update"],
+  "status": "ok",
+  "data": {
+    "mode": "init",
+    "state": "planned",
+    "plan_sha256": "${any}",
+    "plan": {
+      "schema": 1,
+      "mode": "init",
+      "pinned": {"version": null, "sha256": null},
+      "release": {
+        "version": "${relkit_version}",
+        "url": "https://github.com/Muratovnik/release-kit/releases/download/v${relkit_version}",
+        "source": "RELKIT_DOWNLOAD_URL",
+        "assets": [{"file": "${next_archive}", "sha256": "${next_archive_sha256}"}]
+      },
+      "files": [
+        {"path": ".github/relkit.pin", "action": "create", "before_sha256": null, "mode": "100644"},
+        {"path": ".github/relkit", "action": "create", "before_sha256": null, "mode": "100755"},
+        {"path": ".github/relkit.ps1", "action": "create", "before_sha256": null, "mode": "100644"},
+        {"path": ".gitattributes", "action": "create", "before_sha256": null, "mode": "100644"}
+      ],
+      "guard": {"path": "${root}/.git/hooks/pre-push", "before_sha256": null}
+    }
+  },
+  "errors": [],
+  "warnings": []
+}
+"""
+staged = []
+mirror_requests = []
+files_absent = [
+  ".github/relkit.pin",
+  ".github/relkit",
+  ".github/relkit.ps1",
+  ".gitattributes",
+  ".git/hooks/pre-push",
+  ".git/hooks/commit-msg",
+  ".git/hooks/relkit-guard",
+]
+
+[[steps]]
+args = ["update", "--release", "v${relkit_version}", "--init", "--yes", "--plan-hash", "${captured:plan}", "--json"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${next_mirror}"
+RELKIT_DELEGATE = "0"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 0
+stderr = [
+  "relkit update: pinned relkit ${relkit_version} in .github/relkit.pin of ${root} and wrote its wrappers; its candidate passed --version and the audit",
+  "relkit update: installed the guard: both hooks run ${root}/.git/hooks/relkit-guard/relkit with relkit ${relkit_version}",
+  "relkit update: review the staged change with `git diff --cached`, then commit it",
+]
+stderr_absent = ["relkit wrapper:", "recorded the move"]
+json = """
+{
+  "command": ["update"],
+  "status": "ok",
+  "data": {
+    "mode": "init",
+    "state": "installed",
+    "plan_sha256": "${captured:plan}",
+    "written": [".github/relkit.pin", ".github/relkit", ".github/relkit.ps1", ".gitattributes"],
+    "guard": {"cache": "${any}"}
+  },
+  "errors": [],
+  "warnings": []
+}
+"""
+staged = [".gitattributes", ".github/relkit", ".github/relkit.pin", ".github/relkit.ps1"]
+mirror_requests = []
+files_absent = [".git/relkit-pyz-layout"]
+
+[steps.expect.index]
+".github/relkit" = "100755"
+".github/relkit.ps1" = "100644"
+".github/relkit.pin" = "100644"
+".gitattributes" = "100644"
+
+[steps.expect.files]
+".github/relkit.pin" = { contains = [
+  "format 1\nversion ${relkit_version}\nurl https://github.com/Muratovnik/release-kit/releases/download/v${relkit_version}\n",
+  " ${next_archive} ${next_archive_size} ${next_archive_sha256}\n",
+] }
+".gitattributes" = """
+/.github/relkit text eol=lf
+/.github/relkit.ps1 text eol=lf
+/.github/relkit.pin text eol=lf
+"""
+".git/hooks/relkit-guard/relkit.pin" = { contains = ["version ${relkit_version}\n"] }
+".git/hooks/relkit-guard/guard.toml" = { contains = [
+  "\".github/relkit.pin\" = [\"${sha256:.github/relkit.pin}\"]\n",
+  "\"relkit.toml\" = [\"${sha256:relkit.toml}\"]\n",
+] }
+
+[[steps]]
+args = ["protect", "check", "--json"]
+[steps.env]
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 0
+json = """
+{"status": "ok", "data": {"guard": "valid", "commit_guard": "valid"}, "errors": [], "warnings": []}
+"""
+
+# No mirror from here on: the hooks' copy finds the pinned build in the cache.
+[[steps]]
+program = "git"
+args = ["commit", "--quiet", "--message", "build: pin relkit ${relkit_version}"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+[steps.expect]
+exit = 0
+stderr_absent = ["relkit wrapper:", "relkit audit"]
+
+[[steps]]
+program = "git"
+args = ["push", "origin", "main"]
+[steps.env]
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+[steps.expect]
+exit = 0
+stdout = ["relkit audit: passed (2 pushed commit(s) checked) (owner policy enforced)"]
+stderr = ["main -> main"]
+stderr_absent = ["relkit wrapper:", "drifted", "failed"]
+mirror_requests = []

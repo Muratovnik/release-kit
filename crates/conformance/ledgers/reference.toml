@@ -97,3 +97,6 @@
 "update-refresh-without-a-guard-names-protect-install" = "DIFFERENCES.md#dx-update-1"
 "release-run-on-actions-checks-and-publishes-a-draft-the-tag-workflow-left" = "DIFFERENCES.md#dx-actions-1"
 "release-run-on-actions-refuses-a-draft-with-an-asset-the-candidate-lacks" = "DIFFERENCES.md#dx-actions-1"
+"update-init-pins-a-tree-on-neither-layout-and-installs-the-guard-both-hooks-run" = "DIFFERENCES.md#dx-update-4"
+"update-init-in-a-linked-worktree-under-the-native-guard-re-pins-its-policy-only-with-refresh-guard" = "DIFFERENCES.md#dx-update-4"
+"update-init-refuses-a-tree-with-a-pin-or-a-zipapp-naming-the-update-that-applies" = "DIFFERENCES.md#dx-update-4"

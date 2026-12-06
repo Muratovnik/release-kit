@@ -729,6 +729,41 @@ Made under the maintainer's direction of 2026-11-26 to improve the tool for its 
 
 Approved by the maintainer on 2026-11-29.
 
+## <a id="dx-update-4"></a>dx-update-4. `relkit update --init` pins a new repository
+
+**What differs.** In a tree on neither layout, no `.github/relkit.pin` and no
+`.github/relkit.pyz`, `relkit update --init` plans and applies the mode `init`: the
+tree's first pin. The reference has no such flag. `--init` does what the move does ([dx-update-2](#dx-update-2)) with no
+zipapp to remove and no record to keep: it downloads and checks the release, writes and
+stages the pin, both wrappers (`.github/relkit` with mode 100755) and the `.gitattributes`
+lines that keep them LF, checks the candidate's `--version` and audit, and installs the
+native guard in the common Git directory, whether or not a guard was installed. The plan
+names no earlier pin (`pinned` has a `null` version and digest), and `--dry-run`,
+`--plan-hash`, `--yes` and `--json` work as in the other modes; a failed candidate puts the
+tree back as `HEAD` has it. Under an installed native guard, as in a linked worktree beside
+one on the pin layout, it re-pins only the files it writes, as an update of the version
+does: another guarded input the guard does not accept refuses it, naming `relkit update
+--release vX.Y.Z --init --refresh-guard`, which re-pins that input too. It refuses before a
+download a tree without `relkit.toml` and a repository whose installed guard is the zipapp
+guard, which only a move replaces with a record for its restore. `--init` in a tree with
+the pin or the zipapp refuses with exit 2, naming `relkit update` without it; without
+`--init`, a tree on neither layout is refused as before, and the refusals of `relkit
+update` and `relkit protect install` now name `relkit update --init`.
+
+The cases `update-init-pins-a-tree-on-neither-layout-and-installs-the-guard-both-hooks-run`,
+`update-init-in-a-linked-worktree-under-the-native-guard-re-pins-its-policy-only-with-refresh-guard`
+and `update-init-refuses-a-tree-with-a-pin-or-a-zipapp-naming-the-update-that-applies`
+hold it; the plan's empty earlier pin, the refusal of the drift, the refusals by layout and
+those before a download by the Rust unit tests in `crates/relkit/src/update/tests.rs`, and
+the guard's record planned for the tree before its pin is written, equal to the one its
+installation then takes, by those in `crates/relkit/src/guard/install/tests.rs`.
+
+**Why.** Pinning a repository took copying three files from another repository, adding
+their `.gitattributes` lines and installing the guard by hand. One reviewed plan does it
+with the same checks as every other update.
+
+Made under the maintainer's direction of 2026-12-02 for release 1.1.0.
+
 ## <a id="dx-actions-1"></a>dx-actions-1. A draft the tag's workflow leaves
 
 **What differs.** With `publisher = "github-actions"`, when the run of the tag's push

@@ -1,0 +1,60 @@
+description = """
+`relkit update --init` pins only a tree on neither layout. In a tree with
+.github/relkit.pin it refuses with exit 2 and names `relkit update` without --init, which
+moves the pin to another release; in a tree with .github/relkit.pyz and no pin it refuses
+and names the move to the native build. Both refuse before anything is downloaded, and
+nothing is written or staged by them."""
+
+[fixture]
+mirror = true
+pin_layout = true
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[[steps]]
+args = ["update", "--release", "v1.2.3", "--init", "--yes", "--json"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 2
+stderr = [
+  "relkit update: ${root} has .github/relkit.pin already, so --init does not apply; `relkit update` without --init moves the pin to another release or re-pins the guard",
+]
+json = """
+{"command": ["update"], "status": "refused", "errors": [{"code": "update_error"}]}
+"""
+staged = []
+mirror_requests = []
+files_absent = [".gitattributes", ".git/hooks/pre-push"]
+
+# Only the file's name tells the layout, so the pin renamed is a tree on the zipapp
+# layout for this refusal.
+[[steps]]
+program = "git"
+args = ["mv", ".github/relkit.pin", ".github/relkit.pyz"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["update", "--release", "v1.2.3", "--init", "--yes", "--json"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 2
+stderr = [
+  "relkit update: ${root} is on the zipapp layout (.github/relkit.pyz and no .github/relkit.pin), so --init does not apply; `relkit update` without --init moves it to the native build",
+]
+json = """
+{"command": ["update"], "status": "refused", "errors": [{"code": "update_error"}]}
+"""
+staged = [".github/relkit.pin", ".github/relkit.pyz"]
+mirror_requests = []
+files_absent = [".gitattributes", ".git/hooks/pre-push"]
