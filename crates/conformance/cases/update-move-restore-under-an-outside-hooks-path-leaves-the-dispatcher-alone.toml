@@ -4,9 +4,11 @@ which run the hooks of the Git common directory, the move reads the zipapp guard
 from <common>/hooks and writes the native guard there, and its record names that
 directory as `hooks_path` and the dispatchers' directory as `core_hooks_path`. The
 restore order of docs/updates.md, followed into `hooks_path`, puts the zipapp hooks back:
-the zipapp's own `protect check` passes and a commit and a push run through the
-dispatchers into the restored hooks, while every dispatcher keeps its bytes. The Rust
-implementation runs the commands itself (RELKIT_DELEGATE=0)."""
+each restored hook and the commit guard's copy has the digest the record holds, while
+every dispatcher keeps its bytes and core.hooksPath still names their directory. Running
+the restored zipapp, and a commit and a push through its hooks, needs Python, so it is
+not part of the case. The Rust implementation runs the commands itself
+(RELKIT_DELEGATE=0)."""
 
 [fixture]
 remote = true
@@ -150,14 +152,16 @@ args = ["remove", ".git/hooks/relkit-guard"]
 exit = 0
 files_absent = [".git/hooks/relkit-guard"]
 
-# 3. The check: the restored hooks are the record's, the dispatchers are as they were,
-# and the zipapp's own guard accepts the tree through them.
+# 3. The check: the restored hooks and the commit guard's copy are the record's, and the
+# dispatchers are as they were. Running the restored zipapp needs Python, which the
+# suite's Rust run does not have.
 [steps.expect.files]
 ".git/relkit-pyz-layout/record.json" = { json = """
 {
   "hooks": {
     "pre-push": {"sha256": "${sha256:.git/hooks/pre-push}"},
-    "commit-msg": {"sha256": "${sha256:.git/hooks/commit-msg}"}
+    "commit-msg": {"sha256": "${sha256:.git/hooks/commit-msg}"},
+    "relkit-commit-guard.pyz": {"sha256": "${sha256:.git/hooks/relkit-commit-guard.pyz}"}
   }
 }
 """ }
@@ -172,31 +176,10 @@ exec "$(git rev-parse --git-common-dir)/hooks/pre-push" "$@"
 exec "$(git rev-parse --git-common-dir)/hooks/commit-msg" "$@"
 """
 
-[[steps]]
-program = "python"
-args = [".github/relkit.pyz", "protect", "check"]
-[steps.env]
-RELKIT_PRIVATE_ROOT = "${private}"
-[steps.expect]
-exit = 0
-
+# The restore leaves Git's own setting on the dispatchers' directory.
 [[steps]]
 program = "git"
-args = ["commit", "--quiet", "--message", "build: restore the zipapp layout"]
-[steps.env]
-RELKIT_PRIVATE_ROOT = "${private}"
+args = ["config", "--get", "core.hooksPath"]
 [steps.expect]
 exit = 0
-
-[[steps]]
-program = "git"
-args = ["push", "origin", "main"]
-[steps.env]
-RELKIT_PRIVATE_ROOT = "${private}"
-RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
-STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
-[steps.expect]
-exit = 0
-stdout = ["relkit audit: passed"]
-stderr = ["main -> main"]
-stderr_absent = ["native guard", "relkit-guard"]
+stdout = ["${scratch}/dispatch"]
