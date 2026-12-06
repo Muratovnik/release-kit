@@ -109,6 +109,10 @@ require_provenance = true
 # branch = "main"
 ```
 
+`timeout` defaults to 1800 seconds. A publishing push gets its own budget of
+that length, with a minimum of 120 seconds. Time spent in the repository's
+pre-push hook counts toward the push budget.
+
 Commands are argv arrays, not implicitly interpreted shell strings. Supported
 placeholders are `{python}` (the first `python3`, then `python`, on `PATH`; on Windows
 the first `python.exe`), `{source}`, `{assets}`,

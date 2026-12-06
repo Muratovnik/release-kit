@@ -32,6 +32,7 @@ from ..result import Result
 from . import candidate as candidates
 from . import changelog, failure, lockfile, settings, stagelog, versions
 from .backend import (
+    COMMAND_TIMEOUT,
     CommandError,
     GitHub,
     MaskedLog,
@@ -1206,12 +1207,13 @@ def _prepare(
         _save(path, state)
         return held
     _save(path, state)
-    print("relkit release: push planned refs", flush=True)
+    push_timeout = max(COMMAND_TIMEOUT, release.timeout)
+    print(f"relkit release: push planned refs (timeout {push_timeout}s)", flush=True)
     _stage(path, state, "push")
     # Existing pre-push hooks run inside this stage, so their time lands in the log here.
     with stagelog.stage(runner, "push"):
         try:
-            runner.git("push", "--atomic", release.remote, *value["pushes"])
+            runner.git("push", "--atomic", release.remote, *value["pushes"], timeout=push_timeout)
         except (CommandError, Pending):
             # A lost response is not proof that the remote write failed.
             pushed, _ = _reconcile(runner, github, state)

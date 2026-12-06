@@ -13,12 +13,14 @@ from urllib.parse import quote
 
 from .. import processes, semver, storage
 
+COMMAND_TIMEOUT = 120
+
 
 def _transfer_timeout(size: int) -> int:
     bytes_per_second = 32 * 1024
     size = min(size, 2 * 1024**3)
     seconds = (size + bytes_per_second - 1) // bytes_per_second
-    return max(600, 120 + seconds)
+    return max(600, COMMAND_TIMEOUT + seconds)
 
 
 class ReleaseError(RuntimeError):
@@ -115,7 +117,7 @@ class Runner:
         args: list[str],
         *,
         cwd: Path | None = None,
-        timeout: int = 120,
+        timeout: int = COMMAND_TIMEOUT,
         binary: bool = False,
         output: Path | None = None,
     ) -> str | bytes:
@@ -172,8 +174,8 @@ class Runner:
         value = result.stdout or b""
         return value if binary else value.decode("utf-8", errors="strict")
 
-    def git(self, *args: str) -> str:
-        return self.call(["git", *args]).strip()
+    def git(self, *args: str, timeout: int = COMMAND_TIMEOUT) -> str:
+        return self.call(["git", *args], timeout=timeout).strip()
 
 
 class GitHub:

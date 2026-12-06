@@ -125,7 +125,17 @@ impl<'a> Repo<'a> {
 
     /// The standard output of a command that must succeed, as UTF-8.
     pub fn call(&self, program: &str, arguments: &[&str]) -> Result<String> {
-        let ran = self.run(program, arguments, TIMEOUT)?;
+        self.call_with_timeout(program, arguments, TIMEOUT)
+    }
+
+    /// Standard output from a command with its own deadline.
+    pub fn call_with_timeout(
+        &self,
+        program: &str,
+        arguments: &[&str],
+        timeout: Duration,
+    ) -> Result<String> {
+        let ran = self.run(program, arguments, timeout)?;
         if ran.code != 0 {
             return Err(Error::Refused(failed(program, arguments, ran.code)));
         }

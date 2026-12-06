@@ -25,7 +25,7 @@ use super::checks::{Phase, Runner, clean, commands, list2cmdline, local_checks, 
 use super::github::{GitHub, Provenance};
 use super::lock::{self, Lock};
 use super::plan::{plan, platform, source_tree};
-use super::repo::Repo;
+use super::repo::{Repo, TIMEOUT};
 use super::saved::{self, saved_settings};
 use super::scratch::Scratch;
 use super::semver::Version;
@@ -1064,7 +1064,8 @@ fn prepare(
         return Ok(candidate_assets);
     }
     save(path, state)?;
-    push(runner, store, state, path, &release.remote)?;
+    let push_timeout = Duration::from_secs(u64::from(release.timeout)).max(TIMEOUT);
+    push(runner, store, state, path, &release.remote, push_timeout)?;
     Ok(candidate_assets)
 }
 
@@ -1076,15 +1077,19 @@ fn push(
     state: &mut Value,
     path: &Path,
     remote: &str,
+    timeout: Duration,
 ) -> Result<()> {
-    runner.say("relkit release: push planned refs");
+    runner.say(&format!(
+        "relkit release: push planned refs (timeout {}s)",
+        timeout.as_secs()
+    ));
     stage(runner, path, state, "push", "running")?;
     let pushes = state["plan"]["pushes"].clone();
     let mut arguments = vec!["push", "--atomic", remote];
     arguments.extend(pushes.as_array().into_iter().flatten().map(text));
     // The repository's pre-push hooks run inside this stage, so their time is its own.
     runner.stage("push", || {
-        if let Err(error) = runner.repo.call("git", &arguments) {
+        if let Err(error) = runner.repo.call_with_timeout("git", &arguments, timeout) {
             if !matches!(error, Error::Refused(_) | Error::Pending(_)) {
                 return Err(error);
             }
