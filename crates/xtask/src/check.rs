@@ -7,7 +7,7 @@
 //!    where that fails fails the check, naming the cause, never skipping the gate;
 //! 3. `cargo clippy --all-targets -- -D warnings`;
 //! 4. the build of the Rust `relkit` (`cargo build -p relkit --bin relkit`);
-//! 5. `cargo test --workspace`, whose conformance suite runs that build
+//! 5. `cargo test --workspace --no-fail-fast`, whose conformance suite runs that build
 //!    (`RELKIT_UNDER_TEST`) with the Rust ledger (`RELKIT_CONFORMANCE_LEDGER=rust`).
 //!
 //! Every gate runs in the repository root with the canonical temporary directory, one
@@ -71,8 +71,9 @@ pub const GATES: [Gate; 5] = [
     Gate::Cargo(&["clippy", "--all-targets", JOBS, "--", "-D", "warnings"]),
     Gate::Cargo(&["build", "-p", "relkit", "--bin", "relkit", JOBS]),
     // The whole workspace, so Cargo resolves the same dependency features as the build
-    // above and reuses it.
-    Gate::Cargo(&["test", "--workspace", JOBS]),
+    // above and reuses it, and every test target, so one failing target does not hide
+    // the results of the targets after it.
+    Gate::Cargo(&["test", "--workspace", "--no-fail-fast", JOBS]),
 ];
 
 /// The heavy-process gate kind of a cargo gate, or None for one that runs directly.

@@ -45,7 +45,7 @@ fn the_gates_are_the_rust_gates_in_their_order() {
             "notices",
             "cargo clippy --all-targets --jobs={k} -- -D warnings",
             "cargo build -p relkit --bin relkit --jobs={k}",
-            "cargo test --workspace --jobs={k}",
+            "cargo test --workspace --no-fail-fast --jobs={k}",
         ]
     );
 }
