@@ -24,13 +24,15 @@ in the reviewed checkout or an explicitly approved disposable clone. Do not repl
 local tags/refs or follow unrelated private siblings without reviewing that effect.
 PR/MR/change refs that are not fetched remain outside local scanning.
 
-Run the existing full check and publication audit, with the source import path set
-to this checkout: `$env:PYTHONPATH = "src"` in PowerShell or
-`export PYTHONPATH=src` in Bash. See [contributing](../CONTRIBUTING.md) for setup:
+Run the existing full check, then the publication audit with the `relkit` built from
+this checkout. Set `RELKIT_DELEGATE=0` for the audit, `$env:RELKIT_DELEGATE = "0"` in
+PowerShell or `export RELKIT_DELEGATE=0` in Bash, so that this build does not hand it
+to the build `.github/relkit.pin` names. See [contributing](../CONTRIBUTING.md) for
+setup:
 
 ```text
-python tools/check_distribution.py
-python -m releasekit.cli audit --history
+cargo xtask check
+cargo run -p relkit -- audit --history
 ```
 
 Use the actual owner policy and `--owner` when there are owner-private values to

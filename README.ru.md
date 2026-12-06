@@ -371,8 +371,8 @@ issues GitHub, журналы Actions и незабранную историю. 
 
 ## Участие и сообщения о проблемах
 
-[CONTRIBUTING.md](CONTRIBUTING.md) (English) описывает изолированную настройку
-разработки, базовую проверку и полную проверку дистрибуции. Сопровождающие используют
+[CONTRIBUTING.md](CONTRIBUTING.md) (English) описывает настройку среды разработки и
+проверки. Сопровождающие используют
 [distribution guide](docs/distribution.md) и
 [publication review](docs/publication-review.md) (English), прежде чем сделать
 что-либо существенное публичным. Об уязвимостях сообщайте приватно, как описано в

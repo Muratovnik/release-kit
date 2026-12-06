@@ -4,9 +4,7 @@ Users install the [published CLI](../README.md#install). This page is for mainta
 how a release of the native `relkit` is built, what it contains, how its files can be
 verified and how this repository releases itself.
 
-From 1.0.0 a release is the Rust `relkit` alone. The Python implementation's zipapp and
-wheel builders under `tools/` stay in the tree until that implementation is removed; no
-release publishes what they build.
+From 1.0.0 a release is the Rust `relkit` alone.
 
 ## Identity and build
 
@@ -165,8 +163,9 @@ in `[release] candidate_jobs`:
   every target's manifest, which writes `sha256.sum` and the installers; its artifact
   is the release set.
 - `test (<runner>)` on `ubuntu-22.04`, `windows-2022` and `macos-15`:
-  `python tools/check.py --rust`, prepared by `.github/actions/gates/action.yml`: the
-  Rust gates, with the conformance cases against the built Rust `relkit` alone.
+  `cargo xtask check`, after `.github/actions/gates/action.yml` installs the toolchain
+  and provisions the engines: every gate, with the conformance cases against the built
+  `relkit`.
 - `smoke (<runner>, <target>)` on six runners, the five build runners and
   `windows-11-arm` with the x64 Windows build under emulation: the candidate smoke on
   the release set, as a user of that platform receives it, with no Python reachable. It
@@ -201,10 +200,11 @@ the publication ends: `resume` requires the tool version that planned the run.
    `prepare` requires the run to be the `workflow_dispatch` run of `release.yml` at
    `HEAD` with every candidate job passed, downloads `release-candidate` and checks it
    against its manifest. It then runs `[release] checks` (`cargo fmt --check`: the
-   candidate's test jobs already ran the Rust gates on that commit), the worktree and history audits with the
-   maintainer's owner policy (`owner_audit`), the guard check (`require_guard`) and the
-   smoke, which builds `relkit-candidate-smoke` in a Git-free snapshot of the commit and
-   runs it on the downloaded files. It creates no tag.
+   candidate's test jobs already ran `cargo xtask check` on that commit), the worktree
+   and history audits with the maintainer's owner policy (`owner_audit`), the guard
+   check (`require_guard`) and the smoke, which builds `relkit-candidate-smoke` in a
+   Git-free snapshot of the commit and runs it on the downloaded files. It creates no
+   tag.
 3. Plan and review: `RELKIT_DELEGATE=0 target/release/relkit release plan vX.Y.Z`.
 4. Publish with the reviewed plan hash:
 
