@@ -23,5 +23,6 @@ New-Item -ItemType Directory -Force .cache
 
 Both native scanners stay enabled. No private policy, Git hook or release
 configuration is required. Run from the target project's root, not
-from this examples directory. The full distribution check uses these same files
-in a disposable adopter and exercises real worktree, staged and history audits.
+from this examples directory. The release's candidate smoke copies these same files
+into a disposable adopter and audits its worktree with and without a synthetic
+credential.
