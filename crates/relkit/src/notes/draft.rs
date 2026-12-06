@@ -258,6 +258,7 @@ fn github_repository(root: &Path, declared: &str, cancel: &Cancel) -> Result<Str
     command
         .args(["remote", "get-url", "origin"])
         .current_dir(root);
+    git::apart_from_the_machine(&mut command);
     let remote = match git::run_bounded(command, None, TIMEOUT, cancel, |_| String::new()) {
         Ok(output) if output.success() => Some(output.stdout),
         Err(fault @ (Fault::Interrupted | Fault::CleanupUnconfirmed(_))) => return Err(fault),
@@ -290,6 +291,7 @@ pub fn github_remote(remote: &str) -> Option<String> {
 fn git_command(root: &Path, arguments: &[&str]) -> Command {
     let mut command = Command::new("git");
     command.args(arguments).current_dir(root);
+    git::apart_from_the_machine(&mut command);
     command
 }
 

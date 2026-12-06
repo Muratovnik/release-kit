@@ -42,7 +42,19 @@ pub fn command(root: &Path, arguments: &[&str]) -> Command {
         .args(arguments)
         .current_dir(root)
         .env("GIT_NO_REPLACE_OBJECTS", "1");
+    apart_from_the_machine(&mut command);
     command
+}
+
+/// In a unit test, `command` reads no global Git configuration: the repositories the
+/// tests make see neither the hooks of the machine that runs them nor its other
+/// settings, as on CI and as in the conformance cases. Elsewhere it leaves `command` as
+/// it is.
+pub fn apart_from_the_machine(command: &mut Command) {
+    if cfg!(test) {
+        // Git for Windows reads `/dev/null` as its null device too.
+        command.env("GIT_CONFIG_GLOBAL", "/dev/null");
+    }
 }
 
 /// Run Git in `root` with `arguments` and `stdin`, keeping its output.

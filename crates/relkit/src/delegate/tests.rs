@@ -247,15 +247,19 @@ fn a_pin_that_is_not_a_file_is_refused_by_name() {
 }
 
 fn git(directory: &Path, words: &[&str]) {
-    let status = std::process::Command::new("git")
+    let mut command = std::process::Command::new("git");
+    command
         .args(words)
         .current_dir(directory)
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .expect("git");
-    assert!(status.success(), "git {words:?}");
+        .stdout(std::process::Stdio::null());
+    crate::git::apart_from_the_machine(&mut command);
+    let output = command.output().expect("git");
+    assert!(
+        output.status.success(),
+        "git {words:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 #[test]

@@ -1832,16 +1832,17 @@ mod tests {
     }
 
     fn git(root: &Path, words: &[&str]) -> String {
-        let output = std::process::Command::new("git")
+        let mut command = std::process::Command::new("git");
+        command
             .args(words)
             .current_dir(root)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_AUTHOR_NAME", "Example Maintainer")
             .env("GIT_AUTHOR_EMAIL", "maintainer@example.invalid")
             .env("GIT_COMMITTER_NAME", "Example Maintainer")
-            .env("GIT_COMMITTER_EMAIL", "maintainer@example.invalid")
-            .output()
-            .expect("git");
+            .env("GIT_COMMITTER_EMAIL", "maintainer@example.invalid");
+        crate::git::apart_from_the_machine(&mut command);
+        let output = command.output().expect("git");
         assert!(output.status.success(), "git {words:?}");
         String::from_utf8(output.stdout)
             .expect("UTF-8")
