@@ -1,6 +1,6 @@
 description = """
-`relkit update` in a tree on the zipapp layout, with the reference's own guard installed
-by its zipapp, moves the tree to the native build once (mode `move`). The plan names the
+`relkit update` in a tree on the zipapp layout, with the guard of release-kit 0.37.x
+installed by its zipapp, moves the tree to the native build once (mode `move`). The plan names the
 zipapp it removes and lists, without changing them, the Python update's receipt and
 backup with their total size and the tracked file that mentions relkit.pyz; a dry run
 writes nothing. Applied, the
@@ -35,7 +35,7 @@ push = true
 """
 "README.md" = "# Example\n\nRun `python .github/relkit.pyz audit` before a push.\n"
 
-# The reference's guard as its `protect install` leaves it: both hooks, and the copy of
+# The guard of 0.37.x as its `protect install` left it: both hooks, and the copy of
 # the zipapp the commit guard runs.
 [fixture.git_dir."hooks/pre-push"]
 guard = "pre-push"
@@ -54,7 +54,7 @@ text = "#!/bin/sh\necho merged\n"
 executable = true
 
 # What the zipapp's own update left: its receipt and one backup of 15 bytes. The receipt
-# names no inputs, so the reference's update refuses it before it asks GitHub for the
+# names no inputs, so the update of 0.37.x refused it before it asked GitHub for the
 # release, which no case serves.
 [fixture.git_dir."relkit-update.json"]
 text = '{"schema": 1, "state": "installed"}'

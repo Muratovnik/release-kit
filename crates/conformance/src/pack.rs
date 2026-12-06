@@ -8,8 +8,8 @@
 //!
 //! The suite has no archive dependency, and it needs none: the members are stored, not
 //! compressed (deflate's stored blocks inside the gzip, method 0 in the ZIP), which
-//! every reader accepts and which keeps the packer a few dozen lines. The reference's
-//! zipapp is deflated with the fixed codes, each byte a literal.
+//! every reader accepts and which keeps the packer a few dozen lines. The stand-in
+//! zipapp of the legacy layout is deflated with the fixed codes, each byte a literal.
 
 use std::path::Path;
 
@@ -231,8 +231,8 @@ fn tar_header(name: &str, mode: u32, size: u64, kind: u8) -> Result<[u8; 512], S
 }
 
 /// A ZIP archive of deflated files (name, bytes, Unix mode), each under its own name, as
-/// the Python reference's zipapp is built: no member's text can be read in the archive's
-/// bytes, so an audit of a tree that tracks it judges it as it judges the real one.
+/// the zipapps of release-kit 0.37.x were built: no member's text can be read in the
+/// archive's bytes, so an audit of a tree that tracks it judges it as it judges a real one.
 pub fn deflated_zip(files: &[(&str, &[u8], u32)]) -> Result<Vec<u8>, String> {
     zip_of(files, true)
 }

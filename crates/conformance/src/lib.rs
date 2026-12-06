@@ -9,11 +9,9 @@
 //! with its own expectations; a step's `capture` names values of its JSON envelope for
 //! the steps after it.
 //!
-//! For the Python reference, `relkit-reference` (a binary of this crate) runs
-//! `python -B -m releasekit.cli` from this source tree, or a built zipapp named by
-//! `RELKIT_UNDER_TEST_PYZ`; `RELKIT_UNDER_TEST_PYTHON` names the interpreter. Variables
-//! starting with `RELKIT_UNDER_TEST_` are the only ones passed through to the command
-//! besides those a process needs to start.
+//! The cases are the specification of `relkit`: every case must be met, and where the
+//! verdict differs from release-kit 0.37.x, the Python implementation it replaces, the
+//! difference is recorded in `DIFFERENCES.md`.
 //!
 //! Every case has the stand-ins of [`stand_in`] first on `PATH`: `gh` serves GitHub as
 //! `[fixture.github]` seeds it ([`github`]), `ssh` carries an SSH `origin` to the bare
@@ -44,19 +42,16 @@
 //! string. Fixture values that say so expand both as the fixture is built. A fixture's
 //! Git directory files
 //! (`fixture.git_dir`) and receipts also expand `${sha256:PATH}`, the digest of a
-//! repository file, which an installed guard pins; `guards/` holds the hooks they copy,
-//! as the Python reference writes them. A step's expectations expand it too, from the
-//! file as the step left it.
+//! repository file, which an installed guard pins; `guards/` holds the hooks they copy
+//! (see [`case::GitFile::guard`]). A step's expectations expand it too, from the file as
+//! the step left it.
 //!
 //! The release mirror (`fixture.mirror`) and the Python-free `PATH`
 //! (`fixture.without_python`) belong to the case: the mirror serves every step, and
 //! every step runs with that `PATH`, the stand-ins still first on it. What runs
 //! (`program`) and what it must leave (`index`, `staged`, `modes`) belong to each step.
 //! Besides relkit and `git`, a step may run the case's `gh` or `relkit-case-command`
-//! stand-in, as someone else changing GitHub or a file between two commands, or the
-//! Python on its `PATH`, for a zipapp the tree carries (`fixture.zipapp`).
-//!
-//! What an implementation is known not to meet is listed in a ledger; see [`ledger`].
+//! stand-in, as someone else changing GitHub or a file between two commands.
 
 pub mod candidate;
 pub mod case;
@@ -65,11 +60,9 @@ pub mod fixture;
 pub mod github;
 pub mod inspect;
 pub mod isolation;
-pub mod ledger;
 pub mod matching;
 pub mod mirror;
 pub mod pack;
-pub mod parity;
 pub mod pin_layout;
 pub mod process;
 pub mod pyjson;
@@ -111,7 +104,7 @@ pub fn under_test(value: Option<OsString>) -> Result<PathBuf, String> {
     let value = value.filter(|value| !value.is_empty()).ok_or_else(|| {
         format!(
             "{UNDER_TEST} is not set: name the absolute path of the relkit to test, such as \
-             the Python reference shim target/debug/relkit-reference built by this crate"
+             target/debug/relkit after cargo build -p relkit"
         )
     })?;
     let path = PathBuf::from(value);
@@ -468,7 +461,6 @@ impl World<'_> {
                 "relkit-case-command{}",
                 std::env::consts::EXE_SUFFIX
             )),
-            Program::Python => isolation::python(&environment)?,
         };
         let journal = github::Paths::new(&scratch.base);
         let before = github::journal(&journal)?.len();

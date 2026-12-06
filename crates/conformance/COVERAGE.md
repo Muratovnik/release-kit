@@ -5,8 +5,9 @@ must meet and a gap is visible. One row per surface item: a command or flag, a
 `relkit.toml` key, an owner-policy file or setting, a finding kind or a behaviour the
 documentation promises. A case file may cover several rows.
 
-Where the Rust implementation is meant to differ from the Python reference,
-[DIFFERENCES.md](DIFFERENCES.md) records the difference and its approval.
+Where `relkit` is meant to differ from release-kit 0.37.x, the Python implementation
+it replaces and *the reference* below, [DIFFERENCES.md](DIFFERENCES.md) records the
+difference and its approval.
 
 Status:
 
@@ -15,7 +16,7 @@ Status:
 - **withdrawn**: not carried; no case, and a new implementation may refuse it.
 - **later slice**: carried, specified by cases of a later slice (another scope or command).
 - **not black-box**: carried, but no observable command result distinguishes it; the
-  Python unit tests named in the note keep it.
+  unit tests named in the note keep it, or the note says that none does.
 
 This table covers `relkit audit` in the worktree scope (the default) with owner policy
 and engines; the index, commit, push and history scopes and published history have
@@ -96,7 +97,7 @@ case that exercises a real engine sets only the other engine's stand-in.
 | invalid pattern refused | port | `audit-invalid-owner-pattern-is-refused` |
 | `.publication-owner.toml` `version` other than 1, or a key it does not know, refused | port | `audit-owner-semantic-policy-other-version-refuses`, `audit-owner-semantic-policy-unknown-key-refuses` |
 | an owner policy file that is not UTF-8 refused | port | `audit-owner-private-values-not-utf8-refuses`, `audit-owner-semantic-policy-not-utf8-refuses` |
-| an owner policy file that exists but is not a regular file refused | port | `audit-owner-private-values-that-are-a-directory-refuse`, `audit-owner-semantic-policy-that-is-a-directory-refuses`; broken links and links to a directory by the unit tests in `tests/test_owner.py` and `crates/relkit/src/owner/tests.rs` |
+| an owner policy file that exists but is not a regular file refused | port | `audit-owner-private-values-that-are-a-directory-refuse`, `audit-owner-semantic-policy-that-is-a-directory-refuses`; broken links and links to a directory by the unit tests in `crates/relkit/src/owner/tests.rs` |
 | pattern syntax: look-around, backreferences and `(?a)` refused at load, `$` only at the end of the text ([D2](DIFFERENCES.md#d2)) | port, simplified | `audit-owner-pattern-with-look-around-is-refused`, `audit-owner-pattern-with-ascii-flag-is-refused`, `audit-owner-pattern-dollar-before-a-final-newline`; backreferences, atomic groups and conditionals by the Rust unit tests in `crates/relkit/src/owner/tests.rs` |
 | a provider also declared as an owner workflow is refused | port | `audit-provider-cannot-be-an-owner-workflow` |
 | empty or missing policy is no owner pass | port | `audit-owner-without-policy-refuses` |
@@ -137,7 +138,7 @@ case that exercises a real engine sets only the other engine's stand-in.
 | `archive-path` | port | `audit-archive-entries-cannot-escape-the-artifact`, `audit-archive-symlinks` |
 | `archive-limit` | port | `audit-unreadable-archive-is-archive-limit`, `audit-archive-nested-deeper-than-the-limit`; a member that cannot be read: `audit-archive-with-a-corrupt-member-is-archive-limit` ([D9](DIFFERENCES.md#d9)); a central directory said to start before the file: `audit-archive-whose-directory-starts-before-it-is-archive-limit` ([D11](DIFFERENCES.md#d11)); the member and size budgets: Rust unit tests held to the reference's table (`crates/relkit/tests/python/archives.json`) |
 | archive contents (`private-value` in an entry, nested, by content) | port | `audit-private-values-inside-archives`, `audit-archive-nested-deeper-than-the-limit`; under an excluded path, by the owner's rules: `audit-excluded-archive-is-judged-by-the-owners-rules` |
-| `hosted-ci` | port | `audit-hosted-ci-public-only`; the workflow reading: Rust unit tests held to the reference's table (`crates/relkit/tests/python/hosted_ci.json`) |
+| `hosted-ci` | port | `audit-hosted-ci-public-only`; the workflow reading: Rust unit tests held to the table the reference produced (`crates/relkit/tests/python/hosted_ci.json`) |
 | overlay kinds | withdrawn | — |
 | Betterleaks findings (engine exit `10`) | port | `engine-stand-in-finding`, `audit-project-secret-policy-is-used`, `engine-default-rules-find-a-credential` |
 | Lychee link findings (engine exit `2`) | port | `audit-broken-local-link` |
@@ -150,8 +151,8 @@ case that exercises a real engine sets only the other engine's stand-in.
 | untracked, unignored candidates are judged; ignored files are not | port | `audit-untracked-candidate-is-scanned` |
 | the worktree is read, not the index: an unstaged edit or deletion counts | port | `audit-worktree-reads-the-worktree-not-the-index` |
 | a skip-worktree path is judged by its indexed bytes, present in the worktree or not | port | `audit-skip-worktree-path-is-judged-by-its-indexed-bytes` |
-| symlinks, junctions and reparse points in the worktree | not black-box | portable fixtures cannot make them on every host; the Python scope tests keep them |
-| engine scratch cleanup, `engine_cleanup_unconfirmed` | not black-box | needs an engine that cannot be stopped; the Python engine tests keep it |
+| symlinks, junctions and reparse points in the worktree | not black-box | portable fixtures cannot make them on every host; for symlinks the Rust unit tests `a_path_below_a_symlink_is_not_in_the_worktree_but_the_symlink_is` in `crates/relkit/src/inventory.rs` and `a_symlink_is_judged_by_the_target_it_records` in `crates/relkit/src/exposure/scan/tests.rs`; junctions and reparse points have no test since the Python implementation was removed (the tree of tag `v1.0.0` keeps the Python scope tests) |
+| engine scratch cleanup, `engine_cleanup_unconfirmed` | not black-box | needs an engine that cannot be stopped; no test holds it since the Python implementation was removed (the tree of tag `v1.0.0` keeps the Python engine tests) |
 | engine provisioning from a verified local archive | port | `engine-local-archive`, `engine-tampered-archive`, `audit-no-download-without-a-cached-engine-refuses` |
 | engine download from the pinned release address over HTTPS, the proxy from the environment only ([D1](DIFFERENCES.md#d1)) | not black-box | a case cannot reach the release host; the Rust unit tests in `crates/relkit/src/engines/provision/tests.rs` download from a local HTTPS server under a test certificate authority, directly and through a proxy |
 | operator-provisioned engines (`RELKIT_BETTERLEAKS`, `RELKIT_LYCHEE`), only their version checked | port | `engine-stand-in-finding`, `audit-engine-operational-exit-refuses`, and every case run with the stand-ins |
@@ -178,8 +179,8 @@ whatever the worktree holds. The harness stages changes without committing them 
 | `--owner` with `--staged`: owner values in the indexed bytes, the pre-push guard required, the commit guard a warning | port | `staged-owner-audit-judges-the-index-and-requires-the-guard` |
 | `--owner` with `--staged`: the pre-push guard is checked against the worktree's relkit.toml, and cannot be verified when that copy does not load | port | `staged-owner-guard-with-an-unloadable-worktree-policy-cannot-be-verified` |
 | text output and `--json` | port | `staged-policy-is-read-from-the-index` (text), every other index case (`--json`) |
-| the indexed bytes are read in pieces bounded by bytes, one Git process each, not one per file | not black-box | the Rust unit tests in `crates/relkit/src/exposure/index.rs`; `test_a_staged_scan_reads_indexed_bytes_in_bounded_batches` in `tests/test_audit.py` |
-| a worktree junction or symlinked directory does not change the index audit | not black-box | portable fixtures cannot make them on every host; the Python scope tests in `tests/test_audit.py` keep it |
+| the indexed bytes are read in pieces bounded by bytes, one Git process each, not one per file | not black-box | the Rust unit tests in `crates/relkit/src/exposure/index.rs` |
+| a worktree junction or symlinked directory does not change the index audit | not black-box | portable fixtures cannot make them on every host; no test holds it since the Python implementation was removed (the tree of tag `v1.0.0` keeps the Python scope tests in `tests/test_audit.py`) |
 
 ## Commit scope (`audit --commit`)
 
@@ -258,11 +259,11 @@ refs with `fixture.refs` and `[[fixture.tags]]`, makes commits on other branches
 | a pushed object the checkout lacks: exit 2, `check_error` | port | `push-of-an-object-this-checkout-lacks-refuses` |
 | `--push` without `--remote`, `--remote` without `--push`, `--push --strict`, `--push --sandbox`: exit 2, `invalid_arguments` | port | `push-needs-a-remote`, `push-remote-needs-the-push-scope`, `push-refuses-strict`, `push-refuses-sandbox` |
 | `--push --require-overlay` refused | withdrawn | — (`--require-overlay` is withdrawn) |
-| standard input from a terminal is refused | not black-box | a case's standard input is never a terminal; no Python test exercises it either |
+| standard input from a terminal is refused | not black-box | a case's standard input is never a terminal, and no unit test exercises it |
 | `--owner` requires the pre-push guard; a guard problem alone gives no rewrite hint | port | `push-missing-guard-alone-asks-no-rewrite` |
 | `owner_identities`: an owner commit may not credit an agent; a contributor's commit may; a push of contributors' commits only is no misspelt identity; an identity matching nobody fails | port | `push-owner-commit-may-not-credit-an-agent`, `push-of-contributor-commits-leaves-their-attribution-to-them`, `push-misspelt-owner-identity-fails` |
 | the secret scanner runs over the pushed commits: its finding exit refuses with exit 1, another failure with exit 2, `engine_error` | port | `push-secret-finding-refuses`, `push-secret-scanner-failure-refuses` |
-| the scanner is given exactly the pushed range as its log options | not black-box | the engine stand-in does not read Git objects; `tests/test_push_audit.py` (`test_the_secret_scanner_is_given_the_pushed_range_and_no_other_ref`) and the Rust unit test of the same name in `crates/relkit/src/exposure/push/tests.rs` keep it |
+| the scanner is given exactly the pushed range as its log options | not black-box | the engine stand-in does not read Git objects; the Rust unit test `the_secret_scanner_is_given_the_pushed_range_and_no_other_ref` in `crates/relkit/src/exposure/push/tests.rs` keeps it |
 | the pre-push hook `protect install` writes runs `audit --push --owner --remote "$1"`; a real `git push` through it, a tag push and a deletion, a changed pinned projection | port | the native hook on the pin layout ([dx-guard-1](DIFFERENCES.md#dx-guard-1)), from a PATH without Python, with a changed pin as the changed pinned tool: `protect-install-writes-the-native-guard-that-a-real-push-runs`; the suite builds no zipapp the reference's hook could run |
 | an older whole-history guard is recognised, refreshable and named with its adoption command; a pinned projection without `--push` refuses the guard | port, simplified | refreshed by `protect install`: `protect-install-replaces-an-older-whole-history-guard`; a zipapp older than `audit --push` refused naming `relkit update`: `protect-install-refuses-a-zipapp-too-old-to-run-the-push-audit`; the older template's own verdict is withdrawn ([D7](DIFFERENCES.md#d7)): `audit-owner-previous-guard-template-is-withdrawn` |
 
@@ -290,7 +291,7 @@ remote-tracking refs, tags and `refs/pull`, `refs/merge-requests`, `refs/changes
 | a replace ref and an `info/grafts` file are refused, naming how to remove them | port | `history-replace-refs-and-grafts-are-refused` |
 | `owner_identities` narrows attribution to the owners' commits | port | `history-owner-identities` |
 | `allowed_identities`: commit and tag identities outside the list | withdrawn | — (the key is withdrawn, see `audit-withdrawn-policy-key-refuses`) |
-| a Git inventory that fails refuses with exit 2, `check_error` | not black-box | needs a Git that misbehaves; `test_history_inventory_failure_is_an_operational_error` in `tests/test_publication.py` keeps it |
+| a Git inventory that fails refuses with exit 2, `check_error` | not black-box | needs a Git that misbehaves; no test holds it since the Python implementation was removed (the tree of tag `v1.0.0` keeps `test_history_inventory_failure_is_an_operational_error` in `tests/test_publication.py`) |
 | `--history` with `--staged`, `--push` or `--commit` refused as two scopes | port | the Rust unit tests in `crates/relkit/src/cli.rs` |
 
 ## Published history
@@ -314,15 +315,15 @@ or `[release] remote` for the history audit, the pushed-to remote for a push.
 | the worktree a release ships is still judged | port | `published-tree-a-release-ships-is-still-judged` |
 | `[release] remote` decides which remote's history counts | port | `published-release-remote-decides-what-is-published` |
 | nothing counts as published, saying why: a remote at a local path, no tracking refs, an unconfigured remote, a name that cannot be a remote | port | `published-remote-at-a-local-path-publishes-nothing`, `published-remote-without-tracking-refs-publishes-nothing`, `history-clean-history-passes`, `push-to-a-url-subtracts-nothing` |
-| which URLs Git reaches on this machine (`file://`, a path, `C:/` only on Windows) | not black-box | the unit tests `test_urls_are_read_as_git_reads_them` in `tests/test_published_history.py` and `urls_are_read_as_git_reads_them` in `crates/relkit/src/exposure/published.rs` keep the table |
+| which URLs Git reaches on this machine (`file://`, a path, `C:/` only on Windows) | not black-box | the unit test `urls_are_read_as_git_reads_them` in `crates/relkit/src/exposure/published.rs` keeps the table |
 | without an owner policy nothing is looked up: `already_published` is null | port | `published-nothing-is-looked-up-without-an-owner-policy` |
 | `release prepare` names the listing and where its log is | later slice (`release`) | — |
 
 ## Owner guards (`protect install`, `protect check`)
 
-`protect install` writes the guards of the tree's layout: the reference its zipapp
-guard, the Rust implementation the native guard of the pin layout. The shared cases give
-the tree both layouts, so each implementation reaches the hooks it would write.
+`protect install` writes the native guard of the pin layout, where the reference wrote
+its zipapp guard. Cases give the tree both layouts, so `relkit` reaches the hooks it
+would write.
 
 | Behaviour | Status | Cases |
 | --- | --- | --- |
@@ -342,10 +343,9 @@ the tree both layouts, so each implementation reaches the hooks it would write.
 `update` on the pin layout is the Rust implementation's ([dx-update-1](DIFFERENCES.md#dx-update-1)),
 and so are the move of a tree on the zipapp layout to it ([dx-update-2](DIFFERENCES.md#dx-update-2))
 and the first pin of a tree on neither layout ([dx-update-4](DIFFERENCES.md#dx-update-4)):
-the reference updates `.github/relkit.pyz`. A move case's tree carries a zipapp
-(`fixture.zipapp`): against the reference, its own, built from this source; against the
-Rust implementation, which judges a zipapp without running it, a stand-in written member
-for member, so the suite reads no Python source there. The cases serve a second release of the relkit
+the reference updated `.github/relkit.pyz`. A move case's tree carries a zipapp
+(`fixture.zipapp`): since `relkit` judges a zipapp without running it, a stand-in
+written member for member. The cases serve a second release of the relkit
 under test on a mirror of its own (`fixture.next_release`), so an update of the version
 downloads, checks and runs a real candidate.
 
@@ -365,7 +365,7 @@ downloads, checks and runs a real candidate.
 | mode `move` ([dx-update-2](DIFFERENCES.md#dx-update-2)): a tree on the zipapp layout moved once: the record written `pending` first, the pin and wrappers written and staged (sh wrapper 100755), `.github/relkit.pyz` removed with `git rm`, the candidate checked, the native guard written last, the record then `moved`; the Python update's receipt and backups with their total size and tracked files naming `relkit.pyz` listed, not changed; a real commit and push through the new hooks without Python | port | `update-move-moves-a-zipapp-tree-to-the-pin-and-records-what-it-replaced`; the record's bytes in both states, the hook bytes it keeps and the lists by the Rust unit tests in `crates/relkit/src/update/moving/tests.rs` |
 | a move of a linked worktree: its own pin, wrappers and `git rm`, the record gaining only its tree; the guard accepting both trees | port | `update-move-in-a-linked-worktree-adds-its-tree-to-the-record`; a later move's entry by the Rust unit tests |
 | the restore order of `docs/updates.md`: each restored file's SHA-256 equal to the record's, the commit guard's copy among them, `relkit-guard/` gone, `relkit protect check` finding the owner's pre-push and commit guards installed; the `moved` record beside those hooks refusing with exit 2 until its directory is renamed `relkit-pyz-layout.restored-<UTC time>`; under a `core.hooksPath` of dispatchers outside the repository, the record naming `<common>/hooks` as `hooks_path` and the restore there leaving the dispatchers' bytes and `core.hooksPath` as they were; the `moved` record beside a deleted native pre-push hook whose guard record still parses refusing with exit 2 in either worktree, naming the installation that writes the hook again, after which the move of the other tree passes, and so beside a pre-push hook of neither guard ([dx-update-2](DIFFERENCES.md#dx-update-2)) | port | `update-move-restore-puts-the-zipapp-tree-and-its-hooks-back-from-the-record`, `update-move-restore-under-an-outside-hooks-path-leaves-the-dispatcher-alone`, `update-move-of-a-branch-from-before-the-move-without-the-pre-push-hook-names-the-installation-on-the-pin-layout`; a hook of neither guard, and an intact zipapp template left to the restore's last step, by the Rust unit tests in `crates/relkit/src/update/tests.rs` |
-| the restore's own check: `python .github/relkit.pyz protect check` passing on the restored tree, and a commit and a push through the restored zipapp hooks | not black-box | running the restored zipapp needs Python, and the suite's Rust run has none: no case runs it |
+| the restore's own check: `python .github/relkit.pyz protect check` passing on the restored tree, and a commit and a push through the restored zipapp hooks | not black-box | running the restored zipapp needs Python, which the suite never runs: no case runs it |
 | an interrupted move: the pending record refuses with exit 2 naming the restore order, nothing changed or downloaded | port | `update-move-interrupted-leaves-a-pending-record-that-names-the-restore`, `update-refuses-while-an-earlier-update-is-pending` |
 | a move in a repository without a guard: the record `moved` with nothing written outside the tree, a later update not refused as after a restore | port | `update-move-without-a-guard-lets-the-next-update-run` |
 | a move over a guard that does not accept the tree: exit 2 naming the change and the command that re-pins it ([dx-update-3](DIFFERENCES.md#dx-update-3)); under the native guard without its record, naming the installation from a worktree on the pin layout, after which the move passes | port | `update-move-refuses-a-tree-the-zipapp-guard-does-not-accept`, `update-move-of-a-branch-from-before-the-move-without-the-guard-record-names-the-installation-on-the-pin-layout` |
@@ -394,8 +394,8 @@ default there, `legacy`, is withdrawn ([D6](DIFFERENCES.md#d6),
 | standard output is the entry alone and the summary goes to standard error; on failure standard output stays empty | port | `notes-prints-the-entry-byte-for-byte-and-reports-on-stderr`, `notes-missing-version-fails-with-empty-stdout`, `notes-changelog-that-is-not-utf8-refuses` |
 | `--output`: the same bytes in the file, relative to the root, the summary on standard output; a changelog's CRLF and hard breaks kept | port | `notes-output-writes-the-entry-and-reports-on-stdout`, `notes-crlf-and-markdown-hard-breaks-are-kept-in-the-export` |
 | `--output` refused, exit 2, when it would replace the changelog or `relkit.toml`, or its directory is missing; the file left as it was | port | `notes-output-may-not-replace-the-changelog`, `notes-output-may-not-replace-the-policy`, `notes-output-into-a-missing-directory-refuses` |
-| `--output` naming a hard link to the changelog refused | not black-box | the fixture cannot make a hard link; `test_output_must_not_replace_source_policy_or_a_hardlink_to_source` in `tests/test_notes.py` keeps it, and `an_output_naming_the_changelog_or_the_policy_is_refused_by_any_name` in `crates/relkit/src/notes/tests.rs` |
-| a failed replacement keeps the previous file and leaves no temporary file | not black-box | needs a replacement that fails; `test_output_errors_preserve_existing_notes_and_remove_temporary_file` in `tests/test_notes.py` keeps it, and `a_failed_replacement_keeps_what_was_there_and_leaves_no_temporary_file` in `crates/relkit/src/notes/tests.rs` |
+| `--output` naming a hard link to the changelog refused | not black-box | the fixture cannot make a hard link; `an_output_naming_the_changelog_or_the_policy_is_refused_by_any_name` in `crates/relkit/src/notes/tests.rs` keeps it |
+| a failed replacement keeps the previous file and leaves no temporary file | not black-box | needs a replacement that fails; `a_failed_replacement_keeps_what_was_there_and_leaves_no_temporary_file` in `crates/relkit/src/notes/tests.rs` keeps it |
 | `--json`: `data.version`, `data.notes`, `data.output`; the summary on standard error | port | `notes-json-carries-the-entry-in-data`, `notes-json-output-names-the-written-file` |
 | `--changelog` | port | `notes-changelog-flag-reads-another-file` |
 | `--root`: the policy, the changelog and a relative `--output` there; no Git repository needed | port | `notes-root-names-the-policy-changelog-and-output-without-git` |
@@ -438,7 +438,7 @@ worktree, and the annotated tag this checkout holds.
 
 The cases reach GitHub, the SSH remote and the project's commands through the
 stand-ins every case has first on `PATH` (`gh`, `ssh`, `relkit-case-command`; see
-`src/stand_in.rs`), and seed receipts as the reference writes them. The other actions
+`src/stand_in.rs`), and seed receipts as the reference wrote them. The other actions
 and publishers are later slices.
 
 | Behaviour | Status | Cases |
@@ -452,8 +452,7 @@ The cases publish to `stand-in-gh` with `publisher = "github"`, where relkit cre
 draft and publishes it, and with `publisher = "github-actions"` and
 `release.candidate_jobs`, where a tagless run built the candidate and the run of the
 tag's push publishes it: the stand-in shows that run and its release only once the tag
-is in `${remote}`. The tag reaches `${remote}` over `stand-in-ssh`. The Python tests
-these cases replace are in [PYTHON-TESTS.md](PYTHON-TESTS.md).
+is in `${remote}`. The tag reaches `${remote}` over `stand-in-ssh`.
 
 | Behaviour | Status | Cases |
 | --- | --- | --- |
@@ -487,8 +486,7 @@ these cases replace are in [PYTHON-TESTS.md](PYTHON-TESTS.md).
 The Actions cases serve the tagless candidate run, its artifact and the run the tag's
 push starts from `stand-in-gh` (`[[fixture.github.runs]]`); the release CI publishes
 appears once the tag is on `${remote}`. `{ stages = [...] }` checks a log's stage
-lines without their times. The Python tests these replace are in
-[PYTHON-TESTS.md](PYTHON-TESTS.md).
+lines without their times.
 
 | Behaviour | Status | Cases |
 | --- | --- | --- |
@@ -515,8 +513,7 @@ answers. The `directory` publisher needs neither a remote nor GitHub: its cases
 configure no `gh`, so any call would fail them. The release lock is seeded in the Git
 directory (`fixture.git_dir`) with an owner that has ended (`${dead_pid}`) or the
 suite's own running process (`${live_pid}`), and receipts dated before or after it
-(`age_seconds`). The Python tests these cases replace are in
-[PYTHON-TESTS.md](PYTHON-TESTS.md).
+(`age_seconds`).
 
 | Behaviour | Status | Cases |
 | --- | --- | --- |
@@ -542,15 +539,14 @@ suite's own running process (`${live_pid}`), and receipts dated before or after 
 | `release unlock` removes a lock whose owner has ended, with its proof in `data.unlock`; without a version, whatever tag holds it; one without a host on its other evidence; no lock is reported | port | `release-unlock-removes-a-lock-whose-owner-is-gone-and-a-release-can-then-run`, `release-unlock-without-a-version-removes-the-lock-of-any-tag`, `release-unlock-judges-a-lock-without-a-host-on-the-evidence-it-has`, `release-unlock-reports-that-no-lock-exists` |
 | refused, the lock left: a running PID, an unreadable owner record, another root, tag or host, a publication flag | port | `release-unlock-refuses-a-lock-whose-owner-pid-is-running`, `release-unlock-refuses-a-lock-whose-owner-record-is-not-json`, `release-unlock-refuses-a-lock-whose-owner-record-names-no-owner`, `release-unlock-refuses-a-lock-whose-owner-record-pid-is-not-a-number`, `release-unlock-refuses-a-lock-taken-for-another-root`, `release-unlock-refuses-a-lock-taken-for-another-tag`, `release-unlock-refuses-a-lock-taken-for-another-host`, `release-unlock-accepts-no-publication-flags` |
 | receipts written under the lock: unconfirmed cleanup in a release receipt or a candidate attempt, or a receipt that cannot be read, refuses; an older receipt is not this lock's evidence | port | `release-unlock-refuses-while-a-receipt-records-unconfirmed-cleanup`, `release-unlock-refuses-while-a-candidate-attempt-records-unconfirmed-cleanup`, `release-unlock-refuses-while-a-receipt-cannot-be-read`, `release-unlock-ignores-a-receipt-older-than-the-lock` |
-| in a tree on the zipapp layout, `release unlock`, `release abandon` and `release notes --publish` refuse, name `relkit update` and leave the lock as it was; the reference carries them out ([dx-release-1](DIFFERENCES.md#dx-release-1)) | port | `release-unlock-and-abandon-refuse-in-a-tree-on-the-zipapp-layout` |
+| in a tree on the zipapp layout, `release unlock`, `release abandon` and `release notes --publish` refuse, name `relkit update` and leave the lock as it was; the reference carried them out ([dx-release-1](DIFFERENCES.md#dx-release-1)) | port | `release-unlock-and-abandon-refuse-in-a-tree-on-the-zipapp-layout` |
 | PID liveness (the caller itself, an unknown answer), a lock changed between two reads, a receipt left mid-stage by platform | not black-box | the unit tests of `release/lock.rs` |
 
 ## Receipts, republished notes and versions (`release status`, `release notes`)
 
-The cases seed receipts as the reference writes them, or publish through the `github`
+The cases seed receipts as the reference wrote them, or publish through the `github`
 publisher first and then verify or republish. The previous and next version are in
-[Next release number](#next-release-number-release-next). The Python tests these cases
-replace are in [PYTHON-TESTS.md](PYTHON-TESTS.md).
+[Next release number](#next-release-number-release-next).
 
 | Behaviour | Status | Cases |
 | --- | --- | --- |
@@ -559,7 +555,7 @@ replace are in [PYTHON-TESTS.md](PYTHON-TESTS.md).
 | a hosted body already equal to the entry: nothing edited, the revision recorded once, as not edited | port | `release-notes-a-rerun-edits-nothing-and-records-the-revision-once` |
 | an edit GitHub accepts that the read-back does not show: exit 2, no revision | port | `release-notes-a-body-that-does-not-read-back-records-nothing` |
 | refused, exit 2, with nothing edited: no receipt, a receipt that records no publication, a changelog with uncommitted or staged changes, HEAD not descending from the release commit, an entry the profile refuses, another release holding the lock, `--plan-hash`, `--no-download`, `--reason`, the `directory` publisher | port | `release-notes-refuses-without-a-receipt`, `release-notes-refuses-a-receipt-that-records-no-publication`, `release-notes-refuses-a-changelog-that-is-not-committed`, `release-notes-refuses-a-head-that-does-not-descend-from-the-tag`, `release-notes-refuses-an-entry-the-profile-refuses`, `release-notes-refuses-while-another-release-holds-the-lock`, `release-notes-refuses-the-flags-of-other-actions`, `release-notes-the-directory-publisher-refuses-to-rewrite-notes` |
-| an edit that times out names `release notes --publish` again, not `release resume` | not black-box | the `gh` call would have to outlast its 120-second timeout; `test_a_timed_out_edit_points_back_to_release_notes_and_records_nothing` in `tests/test_release_notes.py` keeps it |
+| an edit that times out names `release notes --publish` again, not `release resume` | not black-box | the `gh` call would have to outlast its 120-second timeout; no test holds it since the Python implementation was removed (the tree of tag `v1.0.0` keeps `test_a_timed_out_edit_points_back_to_release_notes_and_records_nothing` in `tests/test_release_notes.py`) |
 | `release verify` expects the plan's entry without a revision and, with one, the entry at the latest revision's commit, extracted again; a revision whose fingerprint is not that entry's, and a body changed by hand, refused | port | `release-verify-checks-a-recorded-notes-revision-against-git`, `release-verify-refuses-a-hosted-body-changed-without-release-notes` |
 | `release verify` checks the publication again: a corrupt download, a moved local tag and an unavailable signed release statement fail it; a release never created is refused, and nothing is prepared or published | port | `release-verify-refuses-a-corrupt-download-and-a-moved-tag`, `release-verify-checks-the-signed-release-statement-each-time`, `release-verify-refuses-a-release-that-was-never-published` |
 | `release verify` of a receipt an older version wrote, its settings lacking a later key: verified, the plan and its fingerprint kept, the current verifier version recorded | port | `release-verify-accepts-a-compatible-receipt-of-an-older-version` |
@@ -569,15 +565,14 @@ replace are in [PYTHON-TESTS.md](PYTHON-TESTS.md).
 | `release status` of a receipt with malformed notes revisions: refused, exit 2 | port | `release-status-refuses-a-malformed-notes-revision` |
 | `release status` re-checks saved notes with the current changelog rules, so a receipt published before a stricter markup rule is refused, exit 2: current behaviour, characterized, which a later decision may change | port | `release-status-refuses-saved-notes-a-later-markup-rule-rejects` |
 | `release plan` with the `github` publisher: no previous release when only a higher unpublished tag exists; the text plan says no command ran and names the JSON plan's fingerprint | port | `release-plan-ignores-an-unpublished-higher-tag-and-explains-itself` |
-| the changes of a skipped candidate are carried into the current entry | not black-box | a case would need a changelog naming fixture commit hashes; `test_skipped_candidate_changes_must_be_in_curated_current_entry` in `tests/test_release_versions.py` keeps it |
+| the changes of a skipped candidate are carried into the current entry | not black-box | a case would need a changelog naming fixture commit hashes; no test holds it since the Python implementation was removed (the tree of tag `v1.0.0` keeps `test_skipped_candidate_changes_must_be_in_curated_current_entry` in `tests/test_release_versions.py`) |
 
 ## CI candidates, cleanup and withdrawn release surfaces (`bundle`, `promote`, `draft`, `--ci-run`)
 
 The Actions adapter with `publisher = "github-actions"` and `candidate_jobs`: a step's
 `GITHUB_*` variables stand for the run `release bundle` runs in, and `stand-in-gh`
 serves the workflow, the runs with their jobs and the `release-candidate` artifact, whose
-files are what a step before wrote. The Python tests these cases replace are in
-[PYTHON-TESTS.md](PYTHON-TESTS.md).
+files are what a step before wrote.
 
 | Behaviour | Status | Cases |
 | --- | --- | --- |
@@ -605,8 +600,7 @@ files are what a step before wrote. The Python tests these cases replace are in
 from the engine archives (`fixture.engines`) and state the draft byte for byte, its date
 as `${today}`; cases that check what git-cliff is asked and how its failures are reported
 run `stand-in-git-cliff` (`src/bin/stand-in-git-cliff.rs`), selected by
-`RELKIT_GIT_CLIFF` and `RELKIT_GIT-CLIFF` at once. The Python tests these cases replace
-are in [PYTHON-TESTS.md](PYTHON-TESTS.md).
+`RELKIT_GIT_CLIFF` and `RELKIT_GIT-CLIFF` at once.
 
 | Behaviour | Status | Cases |
 | --- | --- | --- |
@@ -617,7 +611,7 @@ are in [PYTHON-TESTS.md](PYTHON-TESTS.md).
 | `RELKIT_GIT_CLIFF` names the operator's git-cliff; `RELKIT_GIT-CLIFF` is still read when it is not set | port | `notes-draft-reads-the-git-cliff-override-without-a-hyphen` |
 | a failing git-cliff: exit 2, `generation_error` with its exit code and its diagnostic without colours, from standard output when standard error has no text, readable around bytes that are not UTF-8 | port | `notes-draft-failing-git-cliff-reports-its-diagnostic`, `notes-draft-failing-git-cliff-without-a-diagnostic-reports-its-stdout`, `notes-draft-silent-git-cliff-failure-reports-its-exit-status`, `notes-draft-git-cliff-diagnostic-that-is-not-utf8-keeps-its-cause` |
 | an empty draft, or output that is not UTF-8, refused | port | `notes-draft-empty-git-cliff-output-is-refused`, `notes-draft-git-cliff-output-that-is-not-utf8-is-refused` |
-| the diagnostic bounded to 4096 characters keeping both ends; git-cliff's process tree ended at the timeout; an unconfirmed cleanup | not black-box | `test_failed_generator_bounds_diagnostics_and_keeps_both_ends` and `test_timed_out_generator_cannot_leave_a_child_writing_after_return` in `tests/test_changelog_generation.py`, `test_unknown_generation_cleanup_remains_an_explicit_structured_refusal` in `tests/test_draft_export.py`; the bound and the colours in `a_diagnostic_loses_its_colours_and_keeps_both_ends_within_its_bound` in `crates/relkit/src/notes/draft/tests.rs` |
+| the diagnostic bounded to 4096 characters keeping both ends; git-cliff's process tree ended at the timeout; an unconfirmed cleanup | not black-box | the bound and the colours in `a_diagnostic_loses_its_colours_and_keeps_both_ends_within_its_bound` in `crates/relkit/src/notes/draft/tests.rs`; the timeout and the unconfirmed cleanup have no test since the Python implementation was removed (the tree of tag `v1.0.0` keeps `test_timed_out_generator_cannot_leave_a_child_writing_after_return` in `tests/test_changelog_generation.py` and `test_unknown_generation_cleanup_remains_an_explicit_structured_refusal` in `tests/test_draft_export.py`) |
 | `[changelog.generator]`: no generator, no engine, an unknown engine or key refused; `[changelog] units` other than `commits` or `first-parent` refused | port | `notes-draft-without-a-generator-refuses`, `notes-draft-generator-without-an-engine-refuses`, `notes-draft-unknown-generator-engine-refuses`, `notes-draft-unknown-generator-key-refuses`, `notes-draft-unknown-units-refuse` |
 | `--from-tag`: the range from that exact tag as one entry; a name that is no local tag, a tag outside the history of `HEAD` or one named like a branch refused before git-cliff runs | port | `notes-draft-from-tag-keeps-only-its-tag-as-the-boundary`, `notes-draft-from-tag-refuses-a-name-that-is-no-local-tag`, `notes-draft-from-tag-refuses-a-tag-outside-the-history-of-head`, `notes-draft-from-tag-refuses-a-tag-named-like-a-branch` |
 | `units = "first-parent"`: one line per first-parent commit, with `--from-tag` and without it, with the built-in and the project's template; what the unit hides in `data.hidden_changes` and on standard error; refused when it hides every releasable commit | port | `notes-draft-first-parent-lists-merges-and-direct-commits`, `notes-draft-first-parent-without-from-tag-drafts-after-the-latest-tag`, `notes-draft-first-parent-renders-with-the-project-template`, `notes-draft-first-parent-does-not-flag-a-break-the-merge-carries`, `notes-draft-first-parent-names-the-merges-that-hide-every-releasable-commit` |

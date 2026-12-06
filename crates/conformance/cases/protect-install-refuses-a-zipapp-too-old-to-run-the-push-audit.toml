@@ -2,10 +2,10 @@ description = """
 A tree whose pinned zipapp is release-kit 0.32.0, older than `audit --push`, which the
 guard runs on every push: a guard installed there would refuse every push, so `protect
 install` refuses with exit 2 and a protection_error that names `relkit update`, and
-writes nothing. The reference refuses this zipapp for its version; the Rust
-implementation writes no guard in a tree on the zipapp layout at all
-(`protect-install-refuses-a-tree-on-the-zipapp-layout`). Both refuse here and name the
-same next step."""
+writes nothing. Release-kit 0.37.x refused this zipapp for its version; relkit writes
+no guard in a tree on the zipapp layout at all
+(`protect-install-refuses-a-tree-on-the-zipapp-layout`), so it refuses here too and
+names the same next step."""
 
 [[fixture.commits]]
 message = "build: pin release-kit 0.32.0"

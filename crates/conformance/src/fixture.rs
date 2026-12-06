@@ -30,9 +30,6 @@ const PASSED_THROUGH: &[&str] = if cfg!(windows) {
     &["PATH"]
 };
 
-/// Prefix of variables passed to the executable under test, to configure a shim.
-pub const UNDER_TEST_PREFIX: &str = "RELKIT_UNDER_TEST_";
-
 /// Directory holding the engine archives cases copy, laid out as relkit's cache.
 pub const ENGINE_SOURCE: &str = "RELKIT_CONFORMANCE_ENGINES";
 
@@ -85,7 +82,6 @@ impl Scratch {
                 PASSED_THROUGH
                     .iter()
                     .any(|kept| name.eq_ignore_ascii_case(kept))
-                    || name.starts_with(UNDER_TEST_PREFIX)
             })
             .collect();
         // Git finds no repository above the scratch directory, and so no pin a relkit

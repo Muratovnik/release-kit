@@ -130,7 +130,7 @@ pub struct Fixture {
     pub pushes: Vec<String>,
     /// GitHub as `stand-in-gh` serves it; without it every `gh` call fails the case.
     pub github: Option<crate::github::Fixture>,
-    /// Release receipts by tag, written as the reference writes them; see
+    /// Release receipts by tag, written as release-kit 0.37.x wrote them; see
     /// [`crate::receipts`].
     #[serde(default)]
     pub receipts: BTreeMap<String, crate::receipts::Seed>,
@@ -140,26 +140,27 @@ pub struct Fixture {
     /// `mirror`.
     #[serde(default)]
     pub pin_layout: bool,
-    /// Give the tree the Python reference's zipapp, built from this source tree (see
-    /// [`crate::zipapp`]), as `.github/relkit.pyz` before the first commit, which then
-    /// carries it: a tree on the zipapp layout whose guard the reference's own zipapp
-    /// checks.
+    /// Give the tree the suite's stand-in zipapp (see [`crate::zipapp`]) as
+    /// `.github/relkit.pyz` before the first commit, which then carries it: a tree on
+    /// the zipapp layout of release-kit 0.37.x and earlier.
     #[serde(default)]
     pub zipapp: bool,
 }
 
 /// One file of [`Fixture::git_dir`]: exactly one of `text`, `guard`, `hex` and `copy`.
 ///
-/// In `text` and a `guard` of the Python reference, `${sha256:PATH}` is the SHA-256
+/// In `text` and a `guard` of release-kit 0.37.x, `${sha256:PATH}` is the SHA-256
 /// digest of the repository file PATH as it is when the file is written, in lowercase
 /// hexadecimal, and the path and revision placeholders are expanded.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GitFile {
     pub text: Option<String>,
-    /// A file of `guards/` by name: a hook as the Python reference writes it, generated
-    /// by `guards/regenerate.py`, or a native hook (`native-pre-push`,
-    /// `native-commit-msg`), which is written as it is, without expanding anything.
+    /// A file of `guards/` by name: a hook as release-kit 0.37.x wrote it (`pre-push`,
+    /// its previous template `pre-push-v2` and `commit-msg`), kept as the bytes 0.37.x
+    /// wrote with each pinned digest as a `${sha256:PATH}` placeholder, or a native hook
+    /// (`native-pre-push`, `native-commit-msg`), which is written as it is, without
+    /// expanding anything.
     pub guard: Option<String>,
     /// Hexadecimal bytes, written as they are.
     pub hex: Option<String>,
@@ -317,9 +318,6 @@ pub enum Program {
     /// commands, such as a prepared candidate.
     #[serde(rename = "relkit-case-command")]
     CaseCommand,
-    /// The first of `python`, `python3` and `py` on the case's `PATH` that runs, found
-    /// as the reference's hooks find it: for a step that runs a zipapp itself.
-    Python,
 }
 
 #[derive(Debug, Deserialize)]

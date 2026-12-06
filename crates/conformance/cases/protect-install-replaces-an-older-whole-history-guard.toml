@@ -20,7 +20,7 @@ message = "build: run relkit from the pin"
 "README.md" = "# Example\n"
 
 [fixture.commits.hex]
-# An empty ZIP archive stands in for the zipapp the reference runs.
+# An empty ZIP archive stands in for the zipapp of the legacy layout.
 ".github/relkit.pyz" = "504b0506000000000000000000000000000000000000"
 
 [fixture.git_dir."hooks/pre-push"]

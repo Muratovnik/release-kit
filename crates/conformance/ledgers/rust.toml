@@ -1,7 +1,0 @@
-# The cases the Rust relkit does not meet yet, with the surface each one needs.
-#
-# Selected with RELKIT_CONFORMANCE_LEDGER=rust. Every case still runs: a case listed
-# here passes while its result differs, and fails the run once the Rust relkit meets
-# it, until it is removed from this list.
-
-[pending]

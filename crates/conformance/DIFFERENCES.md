@@ -1,9 +1,14 @@
-# Intended differences from the Python reference
+# Intended differences from release-kit 0.37.x
 
-The Rust implementation of `relkit` must reach the verdicts of the Python reference,
-release 0.37.0. A verdict may differ only where an entry below records the difference,
-and every entry is approved by the maintainer. Each entry names the cases of this suite
-or the tests inside the crates that hold the difference.
+The Rust implementation of `relkit` must reach the verdicts of release-kit 0.37.x, the
+Python implementation it replaces, called *the reference* below. A verdict may differ
+only where an entry below records the difference, and every entry is approved by the
+maintainer. Each entry names the cases of this suite or the tests inside the crates that
+hold the difference.
+
+The reference is no longer part of this repository; the tree of tag `v1.0.0` still holds
+it. The entries describe its behaviour as it was, and the cases of this suite are the
+specification `relkit` meets.
 
 Each entry has a stable id, used as its anchor: an entry is never renumbered, and the id
 of a removed entry is not reused.
@@ -209,7 +214,7 @@ goes on (`audit-archive-whose-directory-starts-before-it-is-archive-limit`). The
 reference's verdict depends on its interpreter's `zipfile`: under Python 3.13
 `is_zipfile` answers yes, the archive cannot be opened, and the reference reports the
 same finding, which the case holds. Under Python 3.15, whose `zipfile` the Rust
-implementation's ZIP reading is otherwise held to (`tools/python_tables.py`),
+implementation's ZIP reading is otherwise held to (`crates/relkit/tests/python/archives.json`),
 `is_zipfile` raises `ValueError` from a negative seek instead of answering, and the
 reference's audit stops: it exits 2 with `internal_error` under `--json` and 1 with a
 traceback otherwise. The table of archives records that `ValueError`.

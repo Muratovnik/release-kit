@@ -1,13 +1,11 @@
-//! The suite's own controls: it must fail a wrong relkit, refuse to run without one,
-//! accept only ledgers that name real cases and real records, and fail a case whose
-//! command reaches a stand-in the case does not configure or asks it for a call it does
-//! not model.
+//! The suite's own controls: it must fail a wrong relkit, refuse to run without one, and
+//! fail a case whose command reaches a stand-in the case does not configure or asks it
+//! for a call it does not model.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use conformance::ledger::Ledger;
-use conformance::{Tools, Verdict, case_files, case_name, run_case, under_test};
+use conformance::{Tools, Verdict, run_case, under_test};
 
 fn tools() -> Tools {
     Tools {
@@ -145,29 +143,9 @@ fn a_command_that_cannot_run_is_a_harness_error_not_a_result() {
 
     let outcome = run_case(&case("audit-usage-error-json"), &missing, &tools());
 
-    // An error, not a verdict, so no ledger entry can turn it into a pass.
+    // An error, not a verdict: the relkit was never judged.
     let problem = outcome.expect_err("a relkit that does not start has no result");
     assert!(problem.contains("cannot start"), "{problem}");
-}
-
-#[test]
-fn every_checked_in_ledger_names_only_cases_and_records_that_exist() {
-    let names: Vec<String> = case_files()
-        .expect("the cases")
-        .iter()
-        .map(|path| case_name(path))
-        .collect();
-    let mut loaded = Vec::new();
-    for entry in std::fs::read_dir(conformance::ledger::directory()).expect("ledgers/") {
-        let path = entry.expect("a ledger file").path();
-        let name = case_name(&path);
-        let ledger = Ledger::load(Some(name.clone().into()), &names)
-            .unwrap_or_else(|problem| panic!("{problem}"));
-        assert_eq!(ledger.name, name);
-        loaded.push(name);
-    }
-    loaded.sort();
-    assert_eq!(loaded, ["reference", "rust"]);
 }
 
 /// Run a case written here with `relkit-calls`, a relkit that runs its arguments as one
@@ -226,7 +204,7 @@ fn a_stand_in_the_case_does_not_configure_fails_it_as_a_harness_error() {
 
         let outcome = run_calls(&text);
 
-        // An error, not a verdict, so no ledger entry can turn it into a pass.
+        // An error, not a verdict: the relkit was never judged.
         let problem = outcome.expect_err(refusal);
         assert!(problem.contains(refusal), "{problem}");
         assert!(problem.contains("harness error"), "{problem}");

@@ -2,7 +2,7 @@ description = """
 In a tree that runs the pinned Python zipapp, `.github/relkit.pyz` without a
 `.github/relkit.pin`, release unlock, release abandon and release notes --publish write
 no release state: they refuse, name `relkit update` and the zipapp, and leave the lock
-as it was. The Python reference has no such refusal: it removes the stale lock and reads
+as it was. Release-kit 0.37.x had no such refusal: it removed the stale lock and read
 the missing receipt (DIFFERENCES.md#dx-release-1)."""
 
 [[fixture.commits]]

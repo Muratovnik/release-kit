@@ -1,8 +1,8 @@
 description = """
 Only the guard template `relkit protect install` writes now is an intact guard. A guard
 of the previous template, with the current pins, fails --owner as a drifted guard that is
-not an intact supported template, and names the fix. The reference still accepts it
-(DIFFERENCES.md, d7)."""
+not an intact supported template, and names the fix. Release-kit 0.37.x still
+accepted it (DIFFERENCES.md, d7)."""
 
 [fixture.private]
 ".publication-private-values" = "Someservice\n"

@@ -1,8 +1,8 @@
 description = """
 A release command that uses {python} names the interpreter found on PATH, so with no
 Python on PATH release plan refuses it with exit 2, naming the placeholder, before any
-command runs and before anything is written. The reference names the interpreter that
-runs relkit and plans."""
+command runs and before anything is written. Release-kit 0.37.x named the interpreter
+that ran it and planned (DIFFERENCES.md#dx-python-1)."""
 
 [fixture]
 without_python = true

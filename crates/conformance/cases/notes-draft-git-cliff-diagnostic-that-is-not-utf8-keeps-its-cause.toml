@@ -1,8 +1,8 @@
 description = """
 A git-cliff diagnostic that is not valid UTF-8 is still reported: the readable cause and
 hint around the invalid bytes survive. How the invalid bytes are spelt is not asserted:
-the reference replaces each by U+FFFD, and its standard error on Windows writes that
-character in its own escaped form."""
+release-kit 0.37.x replaced each by U+FFFD, and its standard error on Windows wrote
+that character in its own escaped form."""
 
 [[fixture.commits]]
 message = "feat: initial API"

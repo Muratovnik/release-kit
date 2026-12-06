@@ -9,7 +9,7 @@
 //! A stand-in that is reached but not configured by the case, or asked for something it
 //! does not model, records a refusal in `${scratch}/stand-ins/refusals.log` and exits
 //! with [`REFUSED_EXIT`]. The suite turns any refusal into a harness error: the case
-//! is wrong or the stand-in must learn the call first, and no ledger absorbs that.
+//! is wrong or the stand-in must learn the call first, and never a result.
 
 use std::ffi::OsString;
 use std::io::Write;
@@ -100,8 +100,8 @@ pub fn refusals(scratch: &Path) -> Result<(), String> {
     match std::fs::read_to_string(scratch.join(REFUSALS)) {
         Ok(text) if !text.trim().is_empty() => Err(format!(
             "a stand-in refused a call: the case does not configure it, or it does not model \
-             the call yet. This is a harness error, which no ledger absorbs; configure the \
-             stand-in in the case, or model the call first in a case the reference meets.\n{}",
+             the call yet. This is a harness error, never a result; configure the stand-in \
+             in the case, or model the call in the stand-in first.\n{}",
             text.trim_end()
         )),
         _ => Ok(()),

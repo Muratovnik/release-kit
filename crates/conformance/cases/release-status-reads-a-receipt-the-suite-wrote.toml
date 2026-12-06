@@ -1,10 +1,9 @@
 description = """
-release status reads a receipt the suite wrote in the reference's form: the plan's
+release status reads a receipt the suite wrote in the form of release-kit 0.37.x: the plan's
 fingerprint over its canonical JSON (keys sorted, no spaces, every character beyond
 ASCII escaped, one beyond the Basic Multilingual Plane as a surrogate pair), checked
 against the committed configuration and changelog. A fingerprint computed any other
-way is refused, so a pass here shows the suite fingerprints a plan as the reference
-does."""
+way is refused, so a pass here shows the suite fingerprints a plan as relkit does."""
 
 [[fixture.commits]]
 message = "feat: start the project"

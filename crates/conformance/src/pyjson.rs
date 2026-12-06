@@ -1,9 +1,9 @@
-//! JSON written as the Python reference writes it, so the suite can seed a receipt the
-//! reference accepts as its own.
+//! JSON written as release-kit 0.37.x wrote it, so the suite can seed a receipt in the
+//! form a release store holds.
 //!
-//! The reference fingerprints a release plan as the SHA-256 of
+//! 0.37.x fingerprinted a release plan as the SHA-256 of
 //! `json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)` and
-//! writes a receipt with `json.dump(value, indent=2, sort_keys=True)` and a newline.
+//! wrote a receipt with `json.dump(value, indent=2, sort_keys=True)` and a newline.
 //! Both sort keys by code point, which is the order of Rust strings, and escape every
 //! character outside printable ASCII as `\uXXXX`, a character beyond the Basic
 //! Multilingual Plane as its surrogate pair. A float is refused: Python and Rust spell
@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use crate::sha256;
 
-/// The canonical text the reference fingerprints.
+/// The canonical text a plan's fingerprint is taken over.
 pub fn canonical(value: &Value) -> Result<String, String> {
     let mut text = String::new();
     write(value, None, 0, &mut text)?;
@@ -25,7 +25,7 @@ pub fn fingerprint(value: &Value) -> Result<String, String> {
     Ok(sha256::hex_digest(canonical(value)?.as_bytes()))
 }
 
-/// The bytes of a receipt as the reference writes it: indented by two, keys sorted,
+/// The bytes of a receipt as 0.37.x wrote it: indented by two, keys sorted,
 /// ASCII only, and a final newline.
 pub fn pretty(value: &Value) -> Result<String, String> {
     let mut text = String::new();
@@ -131,8 +131,9 @@ mod tests {
         })
     }
 
-    /// The expected texts and digest were printed by CPython 3.13 with the reference's
-    /// own calls on the same value, so they are an oracle independent of this module.
+    /// The expected texts and digest were printed by CPython 3.13 with the calls of
+    /// release-kit 0.37.x on the same value, so they are an oracle independent of this
+    /// module.
     #[test]
     fn canonical_text_and_fingerprint_equal_the_references() {
         let u = '\\';

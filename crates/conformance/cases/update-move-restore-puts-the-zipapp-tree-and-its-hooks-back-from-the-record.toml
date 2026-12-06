@@ -44,7 +44,7 @@ executable = true
 [fixture.git_dir."hooks/relkit-commit-guard.pyz"]
 copy = ".github/relkit.pyz"
 
-# The receipt names no inputs, so the reference's update refuses it before it asks GitHub
+# The receipt names no inputs, so the update of 0.37.x refused it before it asked GitHub
 # for the release, which no case serves.
 [fixture.git_dir."relkit-update.json"]
 text = '{"schema": 1, "state": "installed"}'

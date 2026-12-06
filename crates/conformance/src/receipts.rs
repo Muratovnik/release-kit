@@ -1,14 +1,14 @@
-//! `[fixture.receipts."TAG"]`: a release receipt the suite writes as the reference
-//! writes its own, at `.git/relkit/releases/TAG/state.json`.
+//! `[fixture.receipts."TAG"]`: a release receipt the suite writes as a release writes
+//! its own, at `.git/relkit/releases/TAG/state.json`.
 //!
 //! `state` is the receipt as JSON. Its strings expand the fixture's placeholders once
 //! it is parsed, so a path with backslashes stays valid JSON, and `${sha256:PATH}`
 //! names the digest of a repository file, such as the `source_config_sha256` of
 //! `relkit.toml`. When the receipt has no `plan_sha256`, the suite adds the
-//! fingerprint of its `plan` as the reference computes it; a case that wants a wrong
-//! one writes it. The file is written in the reference's form ([`crate::pyjson`]).
-//! A receipt the reference reads as valid therefore proves that the suite's
-//! fingerprint equals the reference's.
+//! fingerprint of its `plan` as release-kit 0.37.x computed it; a case that wants a
+//! wrong one writes it. The file is written in the form 0.37.x wrote
+//! ([`crate::pyjson`]). A receipt the relkit under test reads as valid therefore proves
+//! that the suite's fingerprint equals its own.
 
 use std::collections::BTreeMap;
 
