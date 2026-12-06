@@ -371,16 +371,19 @@ if ($windows -and $file.EndsWith('.zip')) {
     if ($LASTEXITCODE -ne 0) { Stop-Wrapper "cannot make $staged executable" }
 }
 
-# The entry's directory appears only now, and the entry only by a move that creates its
-# name: an existing entry is never written over, and a run that loses the race runs
-# the winner's file.
+# The entry's directory appears only now, and the entry only by a step that creates its
+# name and fails on an existing one: an existing entry is never written over, and a run
+# that loses the race runs the winner's file. On Windows that step is a move. Elsewhere
+# .NET's move looks for the name first and then renames over whatever another run
+# published meanwhile, so it is a hard link, as the sh wrapper makes.
 [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($entry))
-try {
-    [IO.File]::Move($staged, $entry)
-} catch {
-    if (-not [IO.File]::Exists($entry)) {
-        Stop-Wrapper "cannot publish relkit $version as $entry"
-    }
+if ($windows) {
+    try { [IO.File]::Move($staged, $entry) } catch { }
+} else {
+    & ln $staged $entry 2>$null
+}
+if (-not [IO.File]::Exists($entry)) {
+    Stop-Wrapper "cannot publish relkit $version as $entry"
 }
 Remove-Staging
 $part = $null
