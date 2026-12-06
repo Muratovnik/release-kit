@@ -56,7 +56,9 @@ LF 的 `.gitattributes` 行，并规划[仓库防护](audit.md#仓库防护)。�
 - 工作树已有固定文件或 zipapp：它会指出适用于那里的更新；
 - 工作树没有 `relkit.toml`；
 - 仓库中安装的是 Python 版本 zipapp 的防护：只有[从 Python 版本迁移](#从-python-版本迁移)
-  会记录恢复该防护所需的内容，因此请先迁移一个 zipapp 布局的工作树；
+  会记录恢复该防护所需的内容，因此请先迁移一个 zipapp 布局的工作树；如果已没有使用
+  zipapp 布局的工作树，也可以把该防护的 pre-push 钩子移到别处，但在 `--init` 安装原生
+  防护之前，仓库将没有防护；
 - 防护所在的位置上有无法重写的钩子，即使尚未安装防护也是如此：release-kit 未写入的
   pre-push 钩子，或不把调用转交给防护的 `core.hooksPath` 调度器。
 

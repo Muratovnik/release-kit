@@ -804,10 +804,17 @@ fn a_first_pin_needs_the_policy_and_refuses_to_replace_the_zipapp_guard() {
             "the guard installed at {} is the zipapp guard, which a first pin would replace \
              with the native one without keeping what a restore needs; move a worktree on the \
              zipapp layout to the native build with `relkit update` there first, which \
-             records it, then run `relkit update --init` here again",
+             records it, then run `relkit update --init` here again; or, when no worktree is \
+             on the zipapp layout any more, move that pre-push hook aside, which leaves the \
+             repository unguarded until `relkit update --init` installs the native guard",
             pre_push.display()
         )
     );
+    // The way out the refusal names: with that hook moved aside, nothing refuses.
+    let aside = common.join("hooks").join("pre-push.zipapp");
+    std::fs::rename(&pre_push, &aside).expect("move the hook aside");
+    assert_eq!(init_preconditions(&tree), Ok(()));
+    std::fs::rename(&aside, &pre_push).expect("put the hook back");
 
     // The native guard's hook is rewritten as by any installation.
     std::fs::write(&pre_push, guard::native::PRE_PUSH).expect("hook");

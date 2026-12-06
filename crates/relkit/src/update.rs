@@ -842,9 +842,11 @@ fn init_preconditions(tree: &Tree) -> Result<(), Stop> {
             "the guard installed at {} is the zipapp guard, which a first pin would replace \
              with the native one without keeping what a restore needs; move a worktree on \
              the zipapp layout to the native build with `relkit update` there first, which \
-             records it, then run {} here again",
+             records it, then run {init} here again; or, when no worktree is on the zipapp \
+             layout any more, move that pre-push hook aside, which leaves the repository \
+             unguarded until {init} installs the native guard",
             pre_push.display(),
-            guard::native::INIT
+            init = guard::native::INIT
         )));
     }
     Ok(())

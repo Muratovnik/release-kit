@@ -67,7 +67,9 @@ back as `HEAD` has it. Review the staged change with `git diff --cached` and com
 - a tree without `relkit.toml`;
 - a repository whose installed guard is the Python release's zipapp guard: only the
   [move from the Python release](#moving-from-the-python-release) records what that
-  guard's restore needs, so move a worktree on the zipapp layout first;
+  guard's restore needs, so move a worktree on the zipapp layout first, or, when no
+  worktree is on the zipapp layout any more, move that guard's pre-push hook aside,
+  which leaves the repository unguarded until `--init` installs the native guard;
 - a hook that stands where the guard goes and cannot be rewritten, even when no guard
   is installed: a pre-push hook release-kit did not write, or a `core.hooksPath`
   dispatcher that does not hand over to the guard.
