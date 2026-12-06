@@ -762,7 +762,7 @@ installation then takes, by those in `crates/relkit/src/guard/install/tests.rs`.
 their `.gitattributes` lines and installing the guard by hand. One reviewed plan does it
 with the same checks as every other update.
 
-Made under the maintainer's direction of 2026-12-02 for release 1.1.0.
+Made under the maintainer's direction of 2026-11-30 for release 1.1.0.
 
 ## <a id="dx-actions-1"></a>dx-actions-1. A draft the tag's workflow leaves
 
