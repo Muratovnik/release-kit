@@ -1,9 +1,11 @@
 //! The text functions held to the tables Python 3.15.2 produced.
 //!
-//! `tools/python_tables.py` computes every expected value with the Python reference and
-//! writes it to `crates/relkit/tests/python/`; its `--check` fails when a committed table
-//! and Python disagree. Each check here takes the implementation as a parameter, so a
-//! control can hand it a plausible wrong one and see the table reject it.
+//! Every expected value was computed with the reference under Python 3.15.2 by
+//! the generator `tools/python_tables.py` of tag `v1.0.0`, which wrote it to
+//! `crates/relkit/tests/python/`; the tables are data now, and that generator's
+//! `--check` is where a table and Python are compared again. Each check here takes the
+//! implementation as a parameter, so a control can hand it a plausible wrong one and see
+//! the table reject it.
 
 use std::fmt::Debug;
 

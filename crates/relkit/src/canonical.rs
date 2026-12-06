@@ -1,5 +1,5 @@
-//! The two JSON encodings of the release store, both taken from the reference byte for
-//! byte: the canonical text every fingerprint that crosses a process boundary is taken
+//! The two JSON encodings of the release store, both taken from release-kit 0.37.x byte
+//! for byte: the canonical text every fingerprint that crosses a process boundary is taken
 //! over (a release plan's `plan_sha256`, a directory publication's identity), and the
 //! pretty text a receipt is written in.
 //!
@@ -7,8 +7,8 @@
 //! ensure_ascii=True)`: keys sorted by code point, which is the order of Rust strings,
 //! no whitespace between items, every character outside printable ASCII escaped as
 //! `\uXXXX` (one beyond the Basic Multilingual Plane as its surrogate pair), and numbers
-//! as Python writes them. A receipt written by either implementation keeps its
-//! fingerprint when the other reads it. The pretty text is `json.dump(value, indent=2,
+//! as Python writes them. A receipt 0.37.x wrote keeps its fingerprint when relkit reads
+//! it, and the reverse. The pretty text is `json.dump(value, indent=2,
 //! sort_keys=True)` and a newline: the same, laid out one item a line.
 
 use serde_json::Value;

@@ -47,7 +47,8 @@ pub(crate) struct Class {
 
 impl Class {
     /// The class spelled so in a builtin pattern; `None` names a class the generator
-    /// does not compute, which `tools/python_tables.py` must then add.
+    /// does not compute, which the generator `tools/python_tables.py` of tag `v1.0.0`
+    /// must then add.
     pub(crate) fn named(spelling: &str) -> Option<Class> {
         python_classes::CLASSES
             .iter()

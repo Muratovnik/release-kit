@@ -1,7 +1,7 @@
 //! The builtin patterns and rules held to what Python 3.15.2 reports.
 //!
-//! Two tables from `tools/python_tables.py`: `patterns.json` puts each character at an
-//! edge of each builtin pattern (before a match, inside a literal, at a word boundary,
+//! Two tables from the generator `tools/python_tables.py` of tag `v1.0.0`:
+//! `patterns.json` puts each character at an edge of each builtin pattern (before a match, inside a literal, at a word boundary,
 //! inside a captured name) and records what Python's pattern finds; `rules.json` is a
 //! corpus of texts, paths and owner policies with the findings the reference reports,
 //! kind and detail in the reference's order.

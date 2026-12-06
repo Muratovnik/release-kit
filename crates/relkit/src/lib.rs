@@ -2,6 +2,11 @@
 //!
 //! Every module of the implementation is declared here once, so work on one module
 //! never edits a manifest another depends on.
+//!
+//! Where a comment names *the reference*, it means release-kit 0.37.x, the Python
+//! implementation relkit replaces, which is no longer in this repository (the tree of
+//! tag `v1.0.0` keeps it). relkit reproduces its behaviour except where
+//! `crates/conformance/DIFFERENCES.md` records a difference.
 
 pub mod audit;
 pub mod binary_cache;

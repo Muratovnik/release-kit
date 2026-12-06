@@ -1,5 +1,6 @@
 //! The hosted CI check held to the table the reference produced
-//! (`tools/python_tables.py`, `hosted_ci.json`), and the finding the scan reports.
+//! (`hosted_ci.json`, written by the generator `tools/python_tables.py` of tag
+//! `v1.0.0`), and the finding the scan reports.
 //!
 //! Each table check takes the implementation as a parameter, so a control can hand it a
 //! plausible wrong one and see the table reject it.

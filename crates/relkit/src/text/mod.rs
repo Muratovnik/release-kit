@@ -2,7 +2,8 @@
 //!
 //! The audit's findings are defined by what the Python reference computes, so each
 //! function here reproduces one Python function or method and names it. The tests hold
-//! them to tables Python 3.15.2 produced (`tools/python_tables.py`).
+//! them to tables Python 3.15.2 produced (the generator `tools/python_tables.py` of tag
+//! `v1.0.0`).
 
 pub mod classes;
 pub mod decode;

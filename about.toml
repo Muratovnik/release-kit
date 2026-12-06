@@ -1,9 +1,8 @@
 # cargo-about's configuration for THIRD-PARTY-LICENSES.md, the license notices of the
-# crates linked into the released `relkit` executable. `cargo xtask notices` (and
-# `tools/third_party_licenses.py`) runs cargo-about with `--manifest-path
-# crates/relkit/Cargo.toml` and without `--workspace`, so the graph is the `relkit`
-# package's alone: the conformance crate and every other workspace member that does
-# not ship stay out.
+# crates linked into the released `relkit` executable. `cargo xtask notices` runs
+# cargo-about with `--manifest-path crates/relkit/Cargo.toml` and without
+# `--workspace`, so the graph is the `relkit` package's alone: the conformance crate
+# and every other workspace member that does not ship stay out.
 
 # The licenses the graph needs, in the order cargo-about prefers one of a crate's
 # alternatives. A dependency that brings a license not listed here fails the generation;

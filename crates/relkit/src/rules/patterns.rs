@@ -106,7 +106,7 @@ fn next_boundary(text: &str, index: usize) -> usize {
 
 fn class(name: &str, spelling: &str) -> Class {
     Class::named(spelling).unwrap_or_else(|| {
-        panic!("builtin pattern {name}: class {spelling} is not generated; add it to tools/python_tables.py")
+        panic!("builtin pattern {name}: class {spelling} is not generated; add it to tools/python_tables.py of tag v1.0.0")
     })
 }
 

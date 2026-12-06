@@ -1,6 +1,7 @@
 //! Archive inspection held to the table the reference produced
-//! (`tools/python_tables.py`, `archives.json`): each archive there is built field by
-//! field, many of them malformed, and judged by `audit._archive_details`.
+//! (`archives.json`, written by the generator `tools/python_tables.py` of tag `v1.0.0`):
+//! each archive there is built field by field, many of them malformed, and judged by
+//! `audit._archive_details`.
 //!
 //! Where the reference raises instead of reporting (a corrupt compressed stream, a name
 //! flagged as UTF-8 that is not), the table names the exception and the archive is
