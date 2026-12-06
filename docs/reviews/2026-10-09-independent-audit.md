@@ -6,7 +6,9 @@ The reviewed baseline is commit `0b3f05fe205efeb4151b581df8f4040d14b6d544`
 (release-kit 0.31.0). The review covers the CLI, optional MCP adapter, release
 selection and recovery, publication audits, updater and guard boundaries, build
 inputs, distributed documentation, and the source/package verification pipeline.
-The correction targets release-kit 0.32.0.
+The correction targets release-kit 0.32.0. The paths below name files of that
+commit; the Python sources and tools were later removed from `main` and remain in
+its history.
 
 Review combined independent subsystem inspection, actual Git and child-process
 fixtures, before/after regressions, pinned native-engine runs, and cross-review of
@@ -74,10 +76,10 @@ vulnerability or a failure caused by D17.
 | R10 | Medium; documentation | The Node/Angular example implied that stock generator output was a stdout draft compatible with the bounded changelog profile, without establishing either output or layout compatibility. | The [Node generator documentation](../notes.md#generators) now declares a project-owned script with exact argv, requires the script or project metadata to select the version and range, and explains the stdout option and stock Angular heading/section differences. The writer must satisfy the selected profile; no version or range is injected into a custom command. This correction was checked against source and documentation only. No Node execution is claimed. |
 | R11 | Medium | Failed changelog generation exposed only the final output line, discarding an actionable cause when a generic backtrace hint followed it. | The displayed diagnostic retains at most 4096 Unicode characters of normalized stderr, falling back to stdout when stderr has no text. Longer diagnostics preserve their head and tail with an explicit omission marker. Real failing-command and CLI controls retain the cause, final hint and native exit status; network, success-output and cleanup behavior are unchanged. |
 
-Implementation: [SemVer](../../src/releasekit/semver.py),
-[release selection](../../src/releasekit/release/versions.py),
-[changelog parser](../../src/releasekit/release/changelog.py),
-[generator](../../src/releasekit/generation.py), [CLI](../../src/releasekit/cli.py),
+Implementation: SemVer (`src/releasekit/semver.py`),
+release selection (`src/releasekit/release/versions.py`),
+changelog parser (`src/releasekit/release/changelog.py`),
+generator (`src/releasekit/generation.py`), CLI (`src/releasekit/cli.py`),
 MCP model (`src/releasekit_mcp/models.py`, removed in 0.33.0) and
 MCP routing (`src/releasekit_mcp/bridge.py`, removed in 0.33.0).
 Discriminating controls include `test_semver`, `test_release_prerelease`,
@@ -102,13 +104,13 @@ Discriminating controls include `test_semver`, `test_release_prerelease`,
 | P12 | High | Scanner timeout killed only the direct process while a worker could continue writing after return. | Scanners use the shared process owner. Lychee reads an owned file list outside source/runtime. Unconfirmed cleanup retains the complete workspace and returns `engine_cleanup_unconfirmed`. |
 | P13 | Medium | Lychee's line/comment/glob input grammar could skip Markdown files with line breaks or leading `#`, or expand literal wildcard names to other files. Actual broken links then produced a clean audit. | Relative filenames are escaped for the native input grammar. Ordinary paths retain a scalable file list; line-breaking paths use bounded argv batches under one engine deadline. Native operational errors outrank findings. The real scanner checks exactly one intended link in each of 48 clean/broken, worktree/index filename cases. |
 
-Implementation: [publication audit](../../src/releasekit/exposure/audit.py),
-[rules](../../src/releasekit/exposure/rules.py),
-[engines](../../src/releasekit/engines.py),
-[publication results](../../src/releasekit/publication.py),
-[guard validation](../../src/releasekit/protection.py),
-[storage](../../src/releasekit/storage.py), and
-[overlay verification](../../src/releasekit/overlay/verify.py).
+Implementation: publication audit (`src/releasekit/exposure/audit.py`),
+rules (`src/releasekit/exposure/rules.py`),
+engines (`src/releasekit/engines.py`),
+publication results (`src/releasekit/publication.py`),
+guard validation (`src/releasekit/protection.py`),
+storage (`src/releasekit/storage.py`), and
+overlay verification (`src/releasekit/overlay/verify.py`).
 An earlier publication-safety suite passed, running 266 tests. After the final Lychee
 and carriage-return inventory corrections, the affected audit, engine and
 publication suite passed, running 126 tests in 21.315 seconds. Each packet explicitly
@@ -139,15 +141,15 @@ verified literal filename selection with the actual pinned Lychee executable.
 | D17 | Medium; baseline product defect | The packaged Windows launcher measured runtime and alias paths with Python character counts instead of UTF-16 code units. Non-BMP names could pass the existing DLL-loader budget while exceeding it in Windows units. | Both loader decisions and the smoke fixture's padding now count UTF-16 units without altering the path. Actual-loader regressions reject the original 291-unit and 297-unit false acceptances, preserve valid aliases and keep the existing threshold and refusal. Focused controls passed on Linux/Python 3.11 and 3.12; native DLL loading and qualification of the changed payload require separate evidence. |
 | D18 | Medium; baseline compatibility and documentation | The plugin used an extended-path cache without checking the upstream wheel installer's physical path budget, and documentation claimed that nested caches could exceed the legacy limit. Native Windows installation failed when a cached script and its parent acquired different prefix forms. | The launcher validates the physical disk-cache budget before runtime initialization, retains the existing owned `.runtime/cache`, and asks for a shorter installation path when needed. DLL alias/UTF-16 checks stay separate; this disk-path check adds no new UNC restriction. Focused controls passed on Linux/Python 3.11 and 3.12; corrected native installation remains pending. |
 
-Implementation: [synchronous runner](../../src/releasekit/processes.py),
+Implementation: synchronous runner (`src/releasekit/processes.py`),
 MCP executor (`src/releasekit_mcp/process.py`, removed in 0.33.0),
-[installed launcher](../../src/releasekit/launcher.py),
+installed launcher (`src/releasekit/launcher.py`),
 packaged plugin launcher (`plugins/release-kit/scripts/launch.py`, removed in 0.33.0),
-[updater](../../src/releasekit/update.py),
-[release builder](../../tools/build_release.py),
-[version transaction](../../tools/set_version.py),
-[distribution check](../../tools/check_distribution.py), and
-[parallel test runner](../../tools/parallel_tests.py).
+updater (`src/releasekit/update.py`),
+release builder (`tools/build_release.py`),
+version transaction (`tools/set_version.py`),
+distribution check (`tools/check_distribution.py`), and
+parallel test runner (`tools/parallel_tests.py`).
 
 ## Coverage and preserved architecture
 
