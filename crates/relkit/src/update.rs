@@ -28,6 +28,10 @@
 //!   update does, removes the zipapp with `git rm`, and replaces the zipapp guard with the
 //!   native one, whose hooks start no Python. Before the first change it records what a
 //!   manual restore needs ([`moving`]); `docs/updates.md` gives the restore's order.
+//! - `init`: `--init` in a tree on neither layout, no pin and no zipapp. The update pins
+//!   relkit in it for the first time as a move does, with no zipapp to remove and no
+//!   record to keep, since Git holds the tree and no hook of an earlier guard is replaced,
+//!   and installs the native guard whether or not one was installed.
 
 use std::io::{BufRead, ErrorKind, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -144,6 +148,8 @@ pub struct Request<'a> {
     /// `--release`: the tag, with or without its `v`; empty for the latest release.
     pub release: &'a str,
     pub refresh_guard: bool,
+    /// `--init`: pin relkit in a tree on neither layout.
+    pub init: bool,
     pub dry_run: bool,
     pub yes: bool,
     pub plan_hash: &'a str,
@@ -160,6 +166,7 @@ pub enum Mode {
     Refresh,
     Current,
     Move,
+    Init,
 }
 
 impl Mode {
@@ -169,7 +176,13 @@ impl Mode {
             Mode::Refresh => "refresh",
             Mode::Current => "current",
             Mode::Move => "move",
+            Mode::Init => "init",
         }
+    }
+
+    /// Whether the mode downloads a release and writes a pin.
+    fn pins(self) -> bool {
+        matches!(self, Mode::Version | Mode::Move | Mode::Init)
     }
 }
 
@@ -270,12 +283,9 @@ fn update(
     let cancel = process::interrupts();
     let say = |line: &str| console.say(&format!("relkit update: {line}"));
     let tree = locate(root, cancel)?;
-    // A tree on neither layout is refused first: no update runs in it, so the remedies
-    // the other refusals name, which end in running `relkit update` again, cannot work
-    // from it.
     let layout = pin::layout(root)?;
-    if layout == Layout::Neither {
-        return Err(refused(guard::native::not_set_up(root)));
+    if let Some(refusal) = layout_refusal(root, layout, request.init) {
+        return Err(refused(refusal));
     }
     preconditions(&tree)?;
     let before = match layout {
@@ -285,7 +295,10 @@ fn update(
             moving::refuse_callers(&tree)?;
             Before::zipapp(root)?
         }
-        Layout::Neither => unreachable!("refused above"),
+        Layout::Neither => {
+            init_preconditions(&tree)?;
+            Before::unpinned()
+        }
     };
     let source = Source::new(
         BUILD_REPOSITORY,
@@ -296,6 +309,7 @@ fn update(
     );
     let version = selected_version(request, &before.version, &source, cancel)?;
     let mode = match &before.pin {
+        None if layout == Layout::Neither => Mode::Init,
         None => Mode::Move,
         Some(pinned) if version != pinned.version => Mode::Version,
         Some(_) if request.refresh_guard => Mode::Refresh,
@@ -305,9 +319,10 @@ fn update(
     let tag = format!("v{version}");
     let release = Release {
         version: version.clone(),
-        url: match mode {
-            Mode::Version | Mode::Move => source.canonical(&tag)?,
-            Mode::Refresh | Mode::Current => before.url.clone(),
+        url: if mode.pins() {
+            source.canonical(&tag)?
+        } else {
+            before.url.clone()
         },
         source: source.shown(&tag),
     };
@@ -340,8 +355,9 @@ fn update(
     }
 
     // A hook the guard cannot be installed over refuses before anything is downloaded.
+    // A first pin installs the guard whether or not one is installed.
     let installed = install::installed(root).map_err(Stop::Refused)?;
-    if installed {
+    if installed || mode == Mode::Init {
         install::check_hooks(root, &tree.project()).map_err(Stop::Refused)?;
     } else if mode == Mode::Refresh {
         return Err(refused(format!(
@@ -352,9 +368,10 @@ fn update(
 
     // The release's archives, checked, and the pin they make.
     let cache = binary_cache::root()?;
-    let staging = match mode {
-        Mode::Version | Mode::Move => Some(Staging::create(&cache)?),
-        Mode::Refresh | Mode::Current => None,
+    let staging = if mode.pins() {
+        Some(Staging::create(&cache)?)
+    } else {
+        None
     };
     let (new_pin, host_archive) = match &staging {
         Some(staging) => {
@@ -388,7 +405,7 @@ fn update(
         mode == Mode::Move,
     )?;
 
-    let guard_plan = if installed {
+    let guard_plan = if installed || mode == Mode::Init {
         Some(
             install::plan_with_pin(
                 root,
@@ -474,13 +491,15 @@ fn update(
         ));
     }
     match mode {
-        Mode::Version if !request.refresh_guard => {
+        // A guard installed for the first time accepted nothing before, and the plan names
+        // every input it takes.
+        Mode::Version | Mode::Init if !request.refresh_guard && installed => {
             let drifted = drifted(
                 guard_plan.as_ref().map_or(&[][..], |plan| &plan.changes),
                 &written_inputs,
             );
             if !drifted.is_empty() {
-                return Err(refused(drift_refusal(&drifted, &version)));
+                return Err(refused(drift_refusal(&drifted, &version, mode)));
             }
         }
         Mode::Move => {
@@ -645,13 +664,20 @@ fn update(
             "pinned relkit {version} in {}; its candidate passed --version and the audit",
             pin::PIN_PATH
         )),
+        Mode::Init => say(&format!(
+            "pinned relkit {version} in {} of {} and wrote its wrappers; its candidate passed \
+             --version and the audit",
+            pin::PIN_PATH,
+            root.display()
+        )),
         _ => say(&format!(
             "relkit {version} stays pinned; its candidate passed --version and the audit"
         )),
     }
     match &guard_plan {
         Some(plan) => say(&format!(
-            "rewrote the guard: both hooks run {} with relkit {}",
+            "{} the guard: both hooks run {} with relkit {}",
+            if installed { "rewrote" } else { "installed" },
             plan.commit.copy.display(),
             plan.pin.version
         )),
@@ -726,14 +752,79 @@ impl Before {
         })
     }
 
+    /// A tree on neither layout, which runs no relkit of its own.
+    fn unpinned() -> Before {
+        Before {
+            pin: None,
+            version: String::new(),
+            sha256: String::new(),
+            url: String::new(),
+        }
+    }
+
     /// What the plan says the tree runs now.
     fn shown(&self) -> String {
         match (&self.pin, self.version.as_str()) {
             (Some(_), version) => version.to_owned(),
+            (None, _) if self.sha256.is_empty() => "none".to_owned(),
             (None, "") => format!("of no declared version in {}", pin::ZIPAPP_PATH),
             (None, version) => format!("{version} in {}", pin::ZIPAPP_PATH),
         }
     }
+}
+
+/// The refusal of a tree whose layout the request does not fit, naming the mode that
+/// does: a tree on neither layout runs no update but `--init`, which pins it, and
+/// `--init` refuses a tree that has a pin or a zipapp. It comes before every other
+/// refusal: the remedies those name end in running `relkit update` again, which would
+/// refuse again for the layout.
+fn layout_refusal(root: &Path, layout: Layout, init: bool) -> Option<String> {
+    match (layout, init) {
+        (Layout::Neither, false) => Some(format!(
+            "{}; pin relkit in it with {}",
+            guard::native::not_set_up(root),
+            guard::native::INIT
+        )),
+        (Layout::Pin, true) => Some(format!(
+            "{} has {} already, so --init does not apply; `relkit update` without --init \
+             moves the pin to another release or re-pins the guard",
+            root.display(),
+            pin::PIN_PATH
+        )),
+        (Layout::Zipapp, true) => Some(format!(
+            "{} is on the zipapp layout ({} and no {}), so --init does not apply; \
+             `relkit update` without --init moves it to the native build",
+            root.display(),
+            pin::ZIPAPP_PATH,
+            pin::PIN_PATH
+        )),
+        _ => None,
+    }
+}
+
+/// Refuse a first pin, before the release is looked up, where its guard could not be
+/// written: a tree without the policy the guard and the candidate's audit read, and a
+/// repository whose installed guard is the zipapp guard, which a first pin would replace
+/// without the record a move keeps for its restore. A hook of neither guard is left to
+/// [`install::check_hooks`], which names it.
+fn init_preconditions(tree: &Tree) -> Result<(), Stop> {
+    config::load(tree.root).map_err(|error| refused(error.to_string()))?;
+    let pre_push = tree.common.join("hooks").join("pre-push");
+    let zipapp_guard = std::fs::read(&pre_push).is_ok_and(|bytes| {
+        String::from_utf8_lossy(&bytes).contains(guard::MARKER)
+            && bytes != guard::native::PRE_PUSH.as_bytes()
+    });
+    if zipapp_guard && !guard::native_installed(tree.root) {
+        return Err(refused(format!(
+            "the guard installed at {} is the zipapp guard, which a first pin would replace \
+             with the native one without keeping what a restore needs; move a worktree on \
+             the zipapp layout to the native build with `relkit update` there first, which \
+             records it, then run {} here again",
+            pre_push.display(),
+            guard::native::INIT
+        )));
+    }
+    Ok(())
 }
 
 /// The refusal of `--refresh-guard` in a tree on the zipapp layout, which names both
@@ -1080,7 +1171,8 @@ fn selected_version(
     if !request.release.is_empty() {
         return parse_release(request.release);
     }
-    if request.refresh_guard {
+    // A first pin has no pinned release to refresh at.
+    if request.refresh_guard && !request.init {
         return Ok(pinned.to_owned());
     }
     if source.mirror.is_some() {
@@ -1540,9 +1632,9 @@ pub fn drifted(
         .collect()
 }
 
-/// The refusal of an update of the version over guarded inputs the guard does not
-/// accept.
-fn drift_refusal(drifted: &[(String, String, Vec<PathBuf>)], version: &str) -> String {
+/// The refusal of an update of the version, or of a first pin (`mode`), over guarded
+/// inputs the guard does not accept.
+fn drift_refusal(drifted: &[(String, String, Vec<PathBuf>)], version: &str, mode: Mode) -> String {
     let named: Vec<String> = drifted
         .iter()
         .map(|(input, digest, worktrees)| {
@@ -1553,10 +1645,14 @@ fn drift_refusal(drifted: &[(String, String, Vec<PathBuf>)], version: &str) -> S
             format!("{input} {} in {}", short(digest), carriers.join(", "))
         })
         .collect();
+    let (update, flag) = match mode {
+        Mode::Init => ("a first pin", " --init"),
+        _ => ("an update of the version", ""),
+    };
     format!(
-        "the guard does not accept {}; an update of the version re-pins only the files it \
-         writes, so review these, then run `relkit update --release v{version} \
-         --refresh-guard`, which re-pins them too",
+        "the guard does not accept {}; {update} re-pins only the files it writes, so review \
+         these, then run `relkit update --release v{version}{flag} --refresh-guard`, which \
+         re-pins them too",
         named.join("; ")
     )
 }
@@ -1593,7 +1689,13 @@ pub fn plan_json(parts: &PlanParts) -> Value {
             .filter(|version| !version.is_empty())
             .into(),
     );
-    pinned.insert("sha256".into(), parts.pinned.1.into());
+    // A tree pinned for the first time has neither a pin nor a zipapp to digest.
+    pinned.insert(
+        "sha256".into(),
+        Some(parts.pinned.1)
+            .filter(|digest| !digest.is_empty())
+            .into(),
+    );
     plan.insert("pinned".into(), Value::Object(pinned));
     let mut release = Map::new();
     release.insert("version".into(), parts.release.version.clone().into());

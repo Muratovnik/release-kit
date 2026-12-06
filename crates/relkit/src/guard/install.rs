@@ -266,7 +266,10 @@ fn check_located(root: &Path, project: &Path) -> Result<Located, String> {
 /// guard's copy may take that pin. `None` reads the pin the tree holds. A tree on the
 /// zipapp layout is planned so only with a `pin`, as `relkit update` moves it: as on the
 /// pin layout, with its zipapp kept in `[legacy]` for the branches from before the move
-/// ([`keep_moved_zipapps`]). The hooks stay inside `project`, as [`check_hooks`] says.
+/// ([`keep_moved_zipapps`]). A tree on neither layout is planned so only with a `pin`
+/// too, as `relkit update --init` pins it: its other inputs taken as the pin layout
+/// reads them ([`record::Built::take_unpinned`]). The hooks stay inside `project`, as
+/// [`check_hooks`] says.
 pub fn plan_with_pin(
     root: &Path,
     cancel: &Cancel,
@@ -279,12 +282,16 @@ pub fn plan_with_pin(
     // from this tree, not with a retry here that refuses again.
     match layout {
         Layout::Pin => {}
-        Layout::Zipapp if pin.is_some() => {}
+        // A tree about to get the pin `relkit update` writes: moved from the zipapp, or
+        // pinned for the first time.
+        Layout::Zipapp | Layout::Neither if pin.is_some() => {}
         Layout::Zipapp => return Err(zipapp_refusal(root, &Located::find(root)?)),
         Layout::Neither => {
             return Err(format!(
-                "{}; check out a branch that has the pin",
-                native::not_set_up(root)
+                "{}; pin relkit in it with {}, which installs the guard too, or check out a \
+                 branch that has the pin",
+                native::not_set_up(root),
+                native::INIT
             ));
         }
     }
@@ -306,7 +313,10 @@ pub fn plan_with_pin(
             )
         });
 
-    let built = record::build(root, cancel)?;
+    let mut built = record::build(root, cancel)?;
+    if layout == Layout::Neither {
+        built.take_unpinned(root, &config, cancel)?;
+    }
     let mut sets = built.sets;
     let previous =
         read_optional(&guard.join(native::RECORD))?.and_then(|bytes| record::parse(&bytes).ok());

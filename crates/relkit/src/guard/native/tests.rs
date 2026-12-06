@@ -263,15 +263,11 @@ fn a_tree_on_neither_layout_is_told_of_the_installation_from_a_tree_on_the_pin_l
         super::super::install::plan(&repository.root, &Cancel::new())
             .expect_err("refused on neither layout")
     };
-    assert_eq!(
-        refusal(),
-        format!("{not_set_up}; check out a branch that has the pin")
-    );
+    let pin_it = "pin relkit in it with `relkit update --init`, which installs the guard too, \
+                  or check out a branch that has the pin";
+    assert_eq!(refusal(), format!("{not_set_up}; {pin_it}"));
     repository.hook("pre-push", "#!/bin/sh\nexit 0\n");
-    assert_eq!(
-        refusal(),
-        format!("{not_set_up}; check out a branch that has the pin")
-    );
+    assert_eq!(refusal(), format!("{not_set_up}; {pin_it}"));
 
     // A deleted pre-push hook beside a record that parses: the native guard judges, and
     // names the installation that works, which is not the one in this tree.

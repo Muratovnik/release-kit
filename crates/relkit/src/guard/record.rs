@@ -337,6 +337,31 @@ pub struct Built {
     pub skipped: Vec<(PathBuf, String)>,
 }
 
+impl Built {
+    /// Take the worktree at `root`, on neither layout, which [`build`] skipped, as it is
+    /// about to get its first pin (`relkit update --init`): its inputs other than the pin
+    /// and the wrappers, which the installation then records as it is about to write them.
+    pub fn take_unpinned(
+        &mut self,
+        root: &Path,
+        config: &Config,
+        cancel: &Cancel,
+    ) -> Result<(), String> {
+        let skipped = self
+            .skipped
+            .iter()
+            .position(|(worktree, _)| same_path(worktree, root));
+        // Spelled as the other worktrees are, as `build` would have taken it.
+        let worktree = match skipped {
+            Some(at) => self.skipped.remove(at).0,
+            None => root.to_path_buf(),
+        };
+        let observed = observe(&worktree, config, Layout::Neither);
+        self.sets
+            .take(&worktree, observed, |path| tracked(&worktree, path, cancel))
+    }
+}
+
 impl Sets {
     /// Accept `entry` for `input` in `section`, as `worktree` carries it.
     pub fn add(&mut self, section: Section, input: &str, entry: &str, worktree: &Path) {

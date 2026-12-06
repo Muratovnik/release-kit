@@ -91,6 +91,9 @@ pub(super) fn reinstall(layout: Layout) -> &'static str {
     }
 }
 
+/// The command that pins relkit in a tree on neither layout and installs the guard.
+pub const INIT: &str = "`relkit update --init`";
+
 /// Why the tree at `root`, on neither layout, is not one release-kit can judge, install
 /// or update.
 pub fn not_set_up(root: &Path) -> String {

@@ -680,3 +680,140 @@ fn a_pending_python_update_names_the_tree_its_rollback_runs_in() {
         )
     );
 }
+
+#[test]
+fn a_layout_the_request_does_not_fit_is_refused_naming_the_mode_that_applies() {
+    let root = Path::new("/work/tree");
+    // Without --init only a tree on neither layout is refused, and told of --init.
+    assert_eq!(
+        layout_refusal(root, Layout::Neither, false),
+        Some(format!(
+            "{} has neither .github/relkit.pin nor .github/relkit.pyz, so it is not set up for \
+             release-kit; pin relkit in it with `relkit update --init`",
+            root.display()
+        ))
+    );
+    assert_eq!(layout_refusal(root, Layout::Pin, false), None);
+    assert_eq!(layout_refusal(root, Layout::Zipapp, false), None);
+
+    // --init applies only to a tree on neither layout; elsewhere it names the update that
+    // does apply.
+    assert_eq!(layout_refusal(root, Layout::Neither, true), None);
+    assert_eq!(
+        layout_refusal(root, Layout::Pin, true),
+        Some(format!(
+            "{} has .github/relkit.pin already, so --init does not apply; `relkit update` \
+             without --init moves the pin to another release or re-pins the guard",
+            root.display()
+        ))
+    );
+    assert_eq!(
+        layout_refusal(root, Layout::Zipapp, true),
+        Some(format!(
+            "{} is on the zipapp layout (.github/relkit.pyz and no .github/relkit.pin), so \
+             --init does not apply; `relkit update` without --init moves it to the native \
+             build",
+            root.display()
+        ))
+    );
+}
+
+#[test]
+fn a_first_pin_plans_no_earlier_pin_and_its_drift_names_the_first_pin_with_refresh_guard() {
+    let release = Release {
+        version: "1.1.0".to_owned(),
+        url: "https://github.com/example/release-kit/releases/download/v1.1.0".to_owned(),
+        source: DOWNLOAD_URL.to_owned(),
+    };
+    let before = Before::unpinned();
+    assert_eq!(before.shown(), "none");
+    let plan = plan_json(&PlanParts {
+        root: Path::new("/tree"),
+        mode: Mode::Init,
+        pinned: (&before.version, &before.sha256),
+        release: &release,
+        assets: &[],
+        files: &[],
+        repinned: &[],
+        guard: None,
+    });
+    assert_eq!(plan["mode"], "init");
+    assert_eq!(
+        plan["pinned"],
+        serde_json::json!({"version": null, "sha256": null})
+    );
+    // A version update still names the digest of the pin it replaces.
+    assert_eq!(fixed_plan()["pinned"]["sha256"], digest('a'));
+
+    let drifted = [(
+        "relkit.toml".to_owned(),
+        digest('d'),
+        vec![PathBuf::from("/work/tree")],
+    )];
+    let named = format!("relkit.toml {} in /work/tree", short(&digest('d')));
+    assert_eq!(
+        drift_refusal(&drifted, "1.1.0", Mode::Init),
+        format!(
+            "the guard does not accept {named}; a first pin re-pins only the files it writes, \
+             so review these, then run `relkit update --release v1.1.0 --init \
+             --refresh-guard`, which re-pins them too"
+        )
+    );
+    assert_eq!(
+        drift_refusal(&drifted, "1.1.0", Mode::Version),
+        format!(
+            "the guard does not accept {named}; an update of the version re-pins only the \
+             files it writes, so review these, then run `relkit update --release v1.1.0 \
+             --refresh-guard`, which re-pins them too"
+        )
+    );
+}
+
+#[test]
+fn a_first_pin_needs_the_policy_and_refuses_to_replace_the_zipapp_guard() {
+    let repository = Repository::new();
+    let common = repository.root.join(".git");
+    let cancel = Cancel::new();
+    let tree = Tree {
+        root: &repository.root,
+        common: common.clone(),
+        cancel: &cancel,
+    };
+    let refusal = |tree: &Tree| match init_preconditions(tree) {
+        Err(Stop::Refused(message)) => message,
+        other => panic!("not refused: {other:?}"),
+    };
+
+    // The guard and the candidate's audit read the policy.
+    assert!(
+        refusal(&tree).starts_with("relkit.toml is missing from "),
+        "{}",
+        refusal(&tree)
+    );
+    repository.write("relkit.toml", "[exposure]\n");
+    assert_eq!(init_preconditions(&tree), Ok(()));
+
+    // The zipapp guard: replacing it would lose what a move records for its restore.
+    let pre_push = common.join("hooks").join("pre-push");
+    std::fs::create_dir_all(pre_push.parent().expect("hooks")).expect("hooks directory");
+    let pins = vec![("relkit.toml".to_owned(), String::new())];
+    std::fs::write(&pre_push, guard::hook_content(&pins)).expect("hook");
+    assert_eq!(
+        refusal(&tree),
+        format!(
+            "the guard installed at {} is the zipapp guard, which a first pin would replace \
+             with the native one without keeping what a restore needs; move a worktree on the \
+             zipapp layout to the native build with `relkit update` there first, which \
+             records it, then run `relkit update --init` here again",
+            pre_push.display()
+        )
+    );
+
+    // The native guard's hook is rewritten as by any installation.
+    std::fs::write(&pre_push, guard::native::PRE_PUSH).expect("hook");
+    assert_eq!(init_preconditions(&tree), Ok(()));
+    // A hook of neither guard is not called the zipapp guard: the installation's own
+    // check refuses it, naming it.
+    std::fs::write(&pre_push, "#!/bin/sh\nexit 0\n").expect("hook");
+    assert_eq!(init_preconditions(&tree), Ok(()));
+}

@@ -86,6 +86,10 @@ struct Update {
     /// Re-pin every guarded input the live worktrees carry, each one the plan names
     #[arg(long)]
     refresh_guard: bool,
+    /// Pin relkit in a repository that has neither .github/relkit.pin nor
+    /// .github/relkit.pyz, and install the guard
+    #[arg(long)]
+    init: bool,
     /// Require the exact reviewed plan
     #[arg(long, default_value = "")]
     plan_hash: String,
@@ -592,6 +596,7 @@ fn run_update(arguments: &Update, json: bool) -> Ended {
         root: &arguments.root,
         release: &arguments.release,
         refresh_guard: arguments.refresh_guard,
+        init: arguments.init,
         dry_run: arguments.dry_run,
         yes: arguments.yes,
         plan_hash: &arguments.plan_hash,
@@ -967,6 +972,7 @@ mod tests {
             "--dry-run",
             "--yes",
             "--refresh-guard",
+            "--init",
             "--plan-hash",
             "abc",
             "--no-download",
@@ -978,7 +984,7 @@ mod tests {
         };
         assert_eq!(arguments.root, Path::new("repository"));
         assert_eq!(arguments.release, "v1.1.0");
-        assert!(arguments.dry_run && arguments.yes && arguments.refresh_guard);
+        assert!(arguments.dry_run && arguments.yes && arguments.refresh_guard && arguments.init);
         assert!(arguments.no_download && invocation.json);
         assert!(arguments.withdrawn().is_empty());
         let invocation = parse(&[

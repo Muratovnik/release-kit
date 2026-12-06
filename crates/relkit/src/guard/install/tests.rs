@@ -275,6 +275,63 @@ fn an_installed_guard_passes_and_a_second_installation_writes_nothing() {
 }
 
 #[test]
+fn a_tree_planned_with_its_first_pin_takes_the_record_the_pinned_tree_takes() {
+    // A tree on neither layout, as `relkit update --init` finds it: the policy, no pin and
+    // no wrappers.
+    let repository = Repository::new("1.0.0");
+    let wrapper_paths: Vec<&str> = wrappers::ALL.iter().map(|wrapper| wrapper.path).collect();
+    let mut removed = vec!["rm", "-q", "--", pin::PIN_PATH];
+    removed.extend(&wrapper_paths);
+    repository.git(&removed);
+    assert_eq!(
+        pin::layout(&repository.root).expect("layout"),
+        Layout::Neither
+    );
+    let pin = pin_text("1.1.0");
+    let root = &repository.root;
+    let project = project(root, &root.join(".git"));
+
+    // Without the pin it is about to get, the tree is refused, as `protect install` is.
+    assert!(
+        plan_with_pin(root, &Cancel::new(), None, &project)
+            .expect_err("refused")
+            .contains("pin relkit in it with `relkit update --init`")
+    );
+
+    let planned =
+        plan_with_pin(root, &Cancel::new(), Some(pin.as_bytes()), &project).expect("planned");
+    assert!(planned.skipped.is_empty(), "{:?}", planned.skipped);
+    let policy = hex_digest(b"[exposure]\n");
+    for (input, digest) in [
+        ("relkit.toml", policy.as_str()),
+        (pin::PIN_PATH, &hex_digest(pin.as_bytes())),
+    ] {
+        assert!(
+            planned.changes.iter().any(|change| matches!(
+                change,
+                Change::Added { input: named, digest: added, .. }
+                    if named == input && added == digest
+            )),
+            "{input} {digest} in {:?}",
+            planned.changes
+        );
+    }
+
+    // Once the update wrote the pin and the wrappers, the installation's own plan takes
+    // the same record, which the update's rewrite of the guard requires.
+    repository.write(root, pin::PIN_PATH, &pin);
+    for wrapper in wrappers::ALL {
+        repository.write(root, wrapper.path, wrapper.text);
+    }
+    let fresh = repository.plan();
+    assert_eq!(
+        fresh.json["guard"]["record"]["after_sha256"],
+        planned.json["guard"]["record"]["after_sha256"]
+    );
+    assert!(!planned.json["guard"]["record"]["after_sha256"].is_null());
+}
+
+#[test]
 fn a_file_that_changed_since_the_plan_is_not_written_over() {
     let repository = Repository::new("1.0.0");
     let plan = repository.plan();
