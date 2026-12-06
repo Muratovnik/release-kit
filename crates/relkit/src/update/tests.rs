@@ -411,6 +411,16 @@ fn the_release_tag_and_its_source() {
             .canonical("v1.1.0")
             .is_err()
     );
+    // A first pin has no url of a pin at all, so the refusal speaks of the tree's pin as
+    // one it may lack.
+    assert_eq!(
+        Source::new("", "", None).canonical("v1.1.0"),
+        Err(refused(format!(
+            "the release's address cannot be told: this build names no repository and the \
+             tree has no {} whose url is a release's download address",
+            pin::PIN_PATH
+        )))
+    );
 }
 
 #[test]

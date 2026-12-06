@@ -1161,7 +1161,7 @@ impl Source {
             Some(prefix) => Ok(format!("{prefix}/releases/download/{tag}")),
             None => Err(refused(format!(
                 "the release's address cannot be told: this build names no repository and \
-                 the url of {} is not a release's download address",
+                 the tree has no {} whose url is a release's download address",
                 pin::PIN_PATH
             ))),
         }
@@ -1207,8 +1207,8 @@ fn selected_version(
     }
     let Some(prefix) = &source.prefix else {
         return Err(refused(format!(
-            "the latest release cannot be found: this build names no repository and the url \
-             of {} is not a release's download address; pass --release vX.Y.Z with \
+            "the latest release cannot be found: this build names no repository and the tree \
+             has no {} whose url is a release's download address; pass --release vX.Y.Z with \
              {DOWNLOAD_URL}",
             pin::PIN_PATH
         )));
