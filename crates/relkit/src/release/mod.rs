@@ -207,7 +207,7 @@ impl<'a> Publisher<'a> {
             Publisher::Directory(directory) => {
                 directory.download(tag, asset["name"].as_str().unwrap_or_default(), destination)
             }
-            Publisher::GitHub(github) => github.download(&asset["id"], destination),
+            Publisher::GitHub(github) => github.download(asset, destination),
         }
     }
 }

@@ -15,8 +15,16 @@ use super::{Error, Published, Result, refused};
 use crate::output;
 use crate::text::pystr;
 
-/// How long the transfer of one release file may take.
-const TRANSFER: Duration = Duration::from_secs(600);
+const MIN_TRANSFER_TIME: Duration = Duration::from_secs(600);
+const TRANSFER_BYTES_PER_SECOND: u64 = 32 * 1024;
+const GITHUB_ASSET_SIZE_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
+
+fn transfer_timeout(size: u64) -> Duration {
+    let seconds = size
+        .min(GITHUB_ASSET_SIZE_LIMIT)
+        .div_ceil(TRANSFER_BYTES_PER_SECOND);
+    MIN_TRANSFER_TIME.max(TIMEOUT + Duration::from_secs(seconds))
+}
 
 /// `release.repository` on github.com, read through `gh api`.
 pub struct GitHub<'a> {
@@ -265,9 +273,13 @@ impl GitHub<'_> {
     /// Upload the file `path` to the draft of `tag`. Never with `--clobber`: a resumed
     /// upload reconciles what the draft already has first.
     pub fn upload(&self, tag: &str, path: &Path) -> Result<()> {
+        let size = path
+            .metadata()
+            .map_err(|error| refused(format!("{}: {error}", path.display())))?
+            .len();
         let path = path.to_string_lossy();
         let arguments = ["release", "upload", tag, &path, "--repo", &self.repository];
-        self.call(&arguments, TRANSFER).map(drop)
+        self.call(&arguments, transfer_timeout(size)).map(drop)
     }
 
     /// Publish the draft of `tag`, titled with the tag alone.
@@ -304,12 +316,15 @@ impl GitHub<'_> {
         Ok(assets)
     }
 
-    /// Download the asset `identifier` to `destination`, which must not exist yet. The
+    /// Download `asset` to `destination`, which must not exist yet. The
     /// file is written only once the whole download arrived.
-    pub fn download(&self, identifier: &Value, destination: &Path) -> Result<()> {
-        let identifier = identifier
+    pub fn download(&self, asset: &Value, destination: &Path) -> Result<()> {
+        let identifier = asset["id"]
             .as_u64()
             .ok_or_else(|| refused("release asset lacks uploaded identity"))?;
+        let size = asset["size"]
+            .as_u64()
+            .ok_or_else(|| refused("release asset lacks uploaded size"))?;
         let path = format!("repos/{}/releases/assets/{identifier}", self.repository);
         let arguments = [
             "api",
@@ -322,7 +337,7 @@ impl GitHub<'_> {
             "Accept: application/octet-stream",
         ];
         // The log takes the download's exit, not the file's bytes.
-        let ran = self.call_logged(&arguments, TRANSFER, Logged::ExitOnly)?;
+        let ran = self.call_logged(&arguments, transfer_timeout(size), Logged::ExitOnly)?;
         std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -506,7 +521,7 @@ impl GitHub<'_> {
                 "--format",
                 "json",
             ];
-            let verified = self.call(&attestation, TRANSFER)?;
+            let verified = self.call(&attestation, Duration::from_secs(600))?;
             let results: Value = serde_json::from_slice(&verified.stdout)
                 .map_err(|_| refused("gh returned invalid attestation JSON"))?;
             if !provenance.signed(&self.repository, &results) {
@@ -608,6 +623,13 @@ fn quote(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_large_asset_has_time_to_transfer_at_the_minimum_rate() {
+        assert_eq!(transfer_timeout(4_096), Duration::from_secs(600));
+        assert_eq!(transfer_timeout(121_471_394), Duration::from_secs(3_828));
+        assert_eq!(transfer_timeout(u64::MAX), Duration::from_secs(65_656));
+    }
 
     #[test]
     fn a_tag_is_quoted_as_python_quotes_it() {

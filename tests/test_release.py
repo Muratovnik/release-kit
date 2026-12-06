@@ -1125,15 +1125,23 @@ class BackendTests(unittest.TestCase):
             ):
                 github.create_draft("v1.0.0", "a" * 40, "owned draft", notes, tag_oid="b" * 40)
 
-    def test_local_delivery_commands_never_clobber(self):
+    def test_local_delivery_allows_a_slow_large_transfer_without_clobbering(self):
         runner = Runner(Path("."))
         github = GitHub(runner, "example/project")
-        with patch.object(runner, "call", return_value="") as call:
-            github.upload("v1.0.0", Path("application.bin"))
+        path = Path("application.bin")
+        size = 121_471_394
+        with (
+            patch.object(runner, "call", return_value="") as call,
+            patch.object(Path, "stat", **{"return_value.st_size": size}),
+        ):
+            github.upload("v1.0.0", path)
+            github.download({"id": 7, "size": size}, path)
             github.publish("v1.0.0")
-        upload, publish = [item.args[0] for item in call.call_args_list]
-        self.assertNotIn("--clobber", upload)
-        self.assertIn("--draft=false", publish)
+        upload, download, publish = call.call_args_list
+        self.assertEqual(3828, upload.kwargs["timeout"])
+        self.assertEqual(3828, download.kwargs["timeout"])
+        self.assertNotIn("--clobber", upload.args[0])
+        self.assertIn("--draft=false", publish.args[0])
 
     def test_verified_signature_from_other_ci_attempt_is_rejected(self):
         runner = Runner(Path("."))

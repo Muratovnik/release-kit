@@ -14,6 +14,13 @@ from urllib.parse import quote
 from .. import processes, semver, storage
 
 
+def _transfer_timeout(size: int) -> int:
+    bytes_per_second = 32 * 1024
+    size = min(size, 2 * 1024**3)
+    seconds = (size + bytes_per_second - 1) // bytes_per_second
+    return max(600, 120 + seconds)
+
+
 class ReleaseError(RuntimeError):
     """A release cannot safely advance."""
 
@@ -287,8 +294,9 @@ class GitHub:
 
     def upload(self, tag, path):
         # Never clobber: a resumed upload must reconcile the existing asset first.
+        timeout = _transfer_timeout(path.stat().st_size)
         self.runner.call(
-            ["gh", "release", "upload", tag, str(path), "--repo", self.repository], timeout=600
+            ["gh", "release", "upload", tag, str(path), "--repo", self.repository], timeout=timeout
         )
 
     def publish(self, tag):
@@ -393,7 +401,7 @@ class GitHub:
             ],
             binary=True,
             output=destination,
-            timeout=600,
+            timeout=_transfer_timeout(asset["size"]),
         )
 
     def signatures(
