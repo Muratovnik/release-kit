@@ -2,12 +2,15 @@ description = """
 `relkit update --init` pins only a tree on neither layout. In a tree with
 .github/relkit.pin it refuses with exit 2 and names `relkit update` without --init, which
 moves the pin to another release; in a tree with .github/relkit.pyz and no pin it refuses
-and names the move to the native build. Both refuse before anything is downloaded, and
-nothing is written or staged by them."""
+and names the move to the native build. On neither layout, a tree without relkit.toml and
+a repository whose installed guard is the zipapp guard are refused as well; the second
+refusal names both ways out. Each refuses before anything is downloaded, and nothing is
+written or staged by it."""
 
 [fixture]
 mirror = true
 pin_layout = true
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
 
 [[fixture.commits]]
 message = "docs: start the project"
@@ -16,6 +19,13 @@ message = "docs: start the project"
 [exposure]
 """
 "README.md" = "# Example\n"
+
+# A hook with the guard's marker line that is not the native guard's hook: the zipapp
+# guard for this refusal, which a first pin would replace without the record a move
+# keeps for its restore.
+[fixture.git_dir."hooks/pre-push"]
+text = "#!/bin/sh\n# managed by release-kit: owner publication guard v1\nexit 0\n"
+executable = true
 
 [[steps]]
 args = ["update", "--release", "v1.2.3", "--init", "--yes", "--json"]
@@ -32,7 +42,7 @@ json = """
 """
 staged = []
 mirror_requests = []
-files_absent = [".gitattributes", ".git/hooks/pre-push"]
+files_absent = [".gitattributes", ".git/hooks/relkit-guard"]
 
 # Only the file's name tells the layout, so the pin renamed is a tree on the zipapp
 # layout for this refusal.
@@ -57,4 +67,68 @@ json = """
 """
 staged = [".github/relkit.pin", ".github/relkit.pyz"]
 mirror_requests = []
-files_absent = [".gitattributes", ".git/hooks/pre-push"]
+files_absent = [".gitattributes", ".git/hooks/relkit-guard"]
+
+# A tree on neither layout: the zipapp and the wrappers removed and committed.
+[[steps]]
+program = "git"
+args = ["rm", "-q", "-f", "--", ".github/relkit.pyz", ".github/relkit", ".github/relkit.ps1"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["commit", "-q", "-m", "chore: leave release-kit"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["rm", "-q", "--", "relkit.toml"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["commit", "-q", "-m", "chore: drop the policy"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["update", "--release", "v1.2.3", "--init", "--yes", "--json"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 2
+stderr = ["relkit update: relkit.toml is missing from "]
+json = """
+{"command": ["update"], "status": "refused", "errors": [{"code": "update_error"}]}
+"""
+staged = []
+mirror_requests = []
+files_absent = [".github/relkit.pin", ".gitattributes", ".git/hooks/relkit-guard"]
+
+[[steps]]
+program = "git"
+args = ["revert", "--no-edit", "HEAD"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["update", "--release", "v1.2.3", "--init", "--yes", "--json"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_DELEGATE = "0"
+[steps.expect]
+exit = 2
+stderr = [
+  "relkit update: the guard installed at ${root}/.git/hooks/pre-push is the zipapp guard, which a first pin would replace with the native one without keeping what a restore needs; ",
+  "; or, when no worktree is on the zipapp layout any more, move that pre-push hook aside, which leaves the repository unguarded until `relkit update --init` installs the native guard",
+]
+json = """
+{"command": ["update"], "status": "refused", "errors": [{"code": "update_error"}]}
+"""
+staged = []
+mirror_requests = []
+files_absent = [".github/relkit.pin", ".gitattributes", ".git/hooks/relkit-guard"]
