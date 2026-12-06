@@ -3,66 +3,79 @@
 # The gate (`heavy-gate`, protocol 1) admits a heavy run by the machine's measured
 # load and by what earlier runs of its kind used, and grants a kind with `workers` a
 # worker count K. It reads this file from the repository a command runs in.
-# `tools/check.py` runs the test suite through the gate's `run` with this file's kind
-# when it finds the gate's `heavy-gate.json` on PATH, and hands K to
-# `tools/parallel_tests.py` as `--jobs`; without the gate it runs the suite directly.
-# `tools/check.py` and `cargo xtask check` run their heavy cargo gates the same way,
-# with the kinds below and K as cargo's `--jobs`.
-# The gate's refusal hook turns away `tools/parallel_tests.py` started by hand outside
-# the gate and offers the same command through it, with `--jobs={k}`. A kind of level
-# `integration` is also refused to a subagent, with the kind's `handoff` command in its
-# place (the "Checks" section of `AGENTS.md`).
+# `cargo xtask check` runs its heavy cargo stages through the gate's `run`, each with
+# its kind below, when it finds the gate's `heavy-gate.json` on PATH, and hands K to
+# cargo as `--jobs`; without the gate it runs them directly.
+# A kind of level `integration` is refused to a subagent, with the kind's `handoff`
+# command in its place (the "Checks" section of `AGENTS.md`).
 
 schema = 1
 project = "release-kit"
 
-# `python tools/check.py`: every gate of the base runner, the `integration` level. It
-# takes its own leases for the kinds below, so the hook lets it through outside the
-# level rule. `--rust` runs only the Rust gates: the `integration` level of work
-# that touches no Python, so it belongs to the kind too, as does `cargo xtask check`,
-# which runs the same Rust gates without Python.
+# `cargo xtask check`: every gate of the repository, the `integration` level. It takes
+# its own leases for the kinds below, so the hook lets it through outside the level rule.
 [[kind]]
 name = "check"
-commands = ["python tools/check.py", "cargo xtask check"]
+commands = ["cargo xtask check"]
 self_gated = true
 level = "integration"
-handoff = 'python -m unittest discover -s tests -p "test_<module>.py" (PYTHONPATH=src) for each changed Python module, python -m ruff check and python -m ruff format --check of the changed Python files; for a Rust change cargo fmt --all --check, cargo clippy -p <crate> --all-targets -- -D warnings of each changed crate, cargo test -p relkit --lib -- <module>:: of each changed module and the conformance cases of what changed, by word, on both ledgers (the Checks section of AGENTS.md)'
+handoff = 'for each changed crate cargo fmt --all --check and cargo clippy -p <crate> --all-targets -- -D warnings; cargo test -p relkit --lib -- <module>:: of each changed module of relkit, cargo test -p xtask for xtask, and the conformance cases of what changed, by word, with RELKIT_UNDER_TEST naming target/debug/relkit after cargo build -p relkit (the Checks section of AGENTS.md)'
 
-# The whole unittest suite, spread over K processes. `tools/check.py` asks for the
-# runner's own default, one process per core up to 16; past that the disk is the limit.
-# The runner discovers every test under its start directory, the flat `tests/`, so
-# every run of the kind is the whole suite, the `integration` level; a worker runs the
-# changed modules with `unittest` instead.
-# No seed: the first run goes alone, and the gate learns the kind's profile from it.
-[[kind]]
-name = "tests"
-commands = ["python tools/parallel_tests.py"]
-workers = { min = 1, want = 16, max = 16 }
-suggest = "--jobs={k}"
-level = "integration"
-handoff = 'python -m unittest discover -s tests -p "test_<module>.py" (PYTHONPATH=src) for each changed Python module, python -m ruff check and python -m ruff format --check of the changed Python files; for a Rust change cargo fmt --all --check, cargo clippy -p <crate> --all-targets -- -D warnings of each changed crate, cargo test -p relkit --lib -- <module>:: of each changed module and the conformance cases of what changed, by word, on both ledgers (the Checks section of AGENTS.md)'
-
-# Cargo builds and tests of the Rust workspace, the conformance suite included.
-# `tools/check.py` runs `cargo clippy`, `cargo test`, the `cargo build` of relkit and the
-# second conformance run against it through the gate with `--jobs={k}`, which caps the
-# compiler's parallel jobs; the suite's cases run one per test thread.
+# Cargo runs of the Rust workspace, one kind per subcommand: `cargo` holds `cargo test`
+# (the conformance suite included), `cargo-build` holds `cargo build` and `cargo-clippy`
+# holds `cargo clippy`. `cargo xtask check` runs `cargo clippy` as `cargo-clippy`, the
+# `cargo build` of relkit as `cargo-build`, and `cargo test`, whose conformance suite
+# runs that build, as `cargo`, each with `--jobs={k}`, which caps the compiler's
+# parallel jobs; the suite's cases run one per test thread.
+#
+# The profiles are apart because the runs are: a whole `cargo test` has used 19-24
+# cores for minutes, while an incremental `cargo clippy --all-targets` takes 11-16 s
+# and a `cargo build -p relkit --bin relkit` under a second (measured on the
+# development machine). Under one kind, and with `cargo xtask check` naming no size,
+# every such build and lint was counted as a whole test run: it went past the CPU limit,
+# waited for an empty machine and held the queue behind it.
 #
 # A run's cores do not grow with K: `--jobs` caps only the compiler, and the tests run
-# one per test thread whatever K is, so the gate keeps the kind's cores per run
+# one per test thread whatever K is, so each kind keeps its cores per run
 # (`per_worker = false`). Kept per worker, a whole run measured at K = 1 with some 20
 # cores asked for 20 cores for every further worker, was granted K = 1 again and went
 # alone past the CPU limit.
 #
-# The kind holds the whole runs of `tools/check.py` and a worker's targeted runs, so it
-# has no level. Their profiles stay apart by size: `tools/check.py` names no size, and
-# its runs keep the unknown size's profile, while the hook gives a command it turns
-# away the number of its packages and test filters as `--size`
+# Each kind holds the whole runs of `cargo xtask check` and a worker's targeted runs, so
+# none has a level. Within a kind the profiles stay apart by size: `cargo xtask check`
+# names no size, and its runs keep the unknown size's profile, while the hook gives a
+# command it turns away the number of its packages and test filters as `--size`
 # (`cargo test -p relkit --lib -- guard::` is size 2). The values of `--test`, `--bin`,
 # `-j`, `--target-dir` and clippy's `-D` are not counted, so a whole run typed by hand,
 # such as `cargo test --workspace --test cases`, names no size either.
+#
+# `cargo` has no seed: it keeps the history its test runs taught the gate. The two
+# others start from a seed, since a kind with neither is counted as the whole machine
+# on its first run and goes alone. Each seed is about the 90th percentile of the
+# 90th-percentile cores and of the peak memory of the earlier runs of its subcommand
+# under the one kind, measured on the development machine: 52 `cargo build` runs
+# (cores p50 1.4, p90 7.3; memory p50 0.8 GB, p90 1.75 GB) and 44 `cargo clippy` runs
+# (cores p50 1.6, p90 6.1; memory p50 0.9 GB, p90 1.6 GB). The gate replaces a seed
+# with the kind's own history once it has some.
 [[kind]]
 name = "cargo"
-commands = ["cargo build", "cargo clippy", "cargo test"]
+commands = ["cargo test"]
 workers = { min = 1, want = 8, max = 16, per_worker = false }
 suggest = "--jobs={k}"
 size = { from = "arguments", valued = ["--test", "--bin", "-j", "--target-dir", "-D"] }
+
+[[kind]]
+name = "cargo-build"
+commands = ["cargo build"]
+workers = { min = 1, want = 8, max = 16, per_worker = false }
+suggest = "--jobs={k}"
+size = { from = "arguments", valued = ["--test", "--bin", "-j", "--target-dir", "-D"] }
+seed = { cores = 7.5, memory_gb = 1.8 }
+
+[[kind]]
+name = "cargo-clippy"
+commands = ["cargo clippy"]
+workers = { min = 1, want = 8, max = 16, per_worker = false }
+suggest = "--jobs={k}"
+size = { from = "arguments", valued = ["--test", "--bin", "-j", "--target-dir", "-D"] }
+seed = { cores = 6, memory_gb = 1.6 }

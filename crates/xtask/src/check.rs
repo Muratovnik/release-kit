@@ -8,7 +8,7 @@
 //! 3. `cargo clippy --all-targets -- -D warnings`;
 //! 4. the build of the Rust `relkit` (`cargo build -p relkit --bin relkit`);
 //! 5. `cargo test --workspace --no-fail-fast`, whose conformance suite runs that build
-//!    (`RELKIT_UNDER_TEST`) with the Rust ledger (`RELKIT_CONFORMANCE_LEDGER=rust`).
+//!    (`RELKIT_UNDER_TEST`), every case of it required to pass.
 //!
 //! Every gate runs in the repository root with the canonical temporary directory, one
 //! with no link in its path, as `TMPDIR`, `TEMP` and `TMP`, and without the variables
@@ -43,18 +43,21 @@ pub const JOBS: &str = "--jobs={k}";
 /// The K a cargo gate asks the heavy-process gate for.
 const CARGO_WANT: u32 = 8;
 /// The kind `.heavy-gate.toml` declares for each cargo subcommand a gate runs with
-/// [`JOBS`].
-pub const CARGO_KINDS: [(&str, &str); 3] =
-    [("build", "cargo"), ("clippy", "cargo"), ("test", "cargo")];
+/// [`JOBS`]: one kind per subcommand, since a build or a lint of seconds and a whole test
+/// run of minutes would otherwise share one profile.
+pub const CARGO_KINDS: [(&str, &str); 3] = [
+    ("build", "cargo-build"),
+    ("clippy", "cargo-clippy"),
+    ("test", "cargo"),
+];
 /// The file beside the gate's entry points that names how to start it without a shell.
 const HEAVY_GATE_ENTRY: &str = "heavy-gate.json";
 const HEAVY_GATE_PROTOCOL: u64 = 1;
 /// The gate's exit code for a run it found no room for; the check never exits with it
 /// otherwise.
 pub const NO_ROOM: i32 = 75;
-/// The conformance suite's executable under test and the ledger of what it does not meet.
+/// The conformance suite's executable under test.
 const UNDER_TEST: &str = "RELKIT_UNDER_TEST";
-const LEDGER: &str = "RELKIT_CONFORMANCE_LEDGER";
 
 /// One gate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -205,7 +208,7 @@ pub fn built(root: &Path, target: Option<&OsStr>, name: &str) -> PathBuf {
 }
 
 /// What a gate's environment changes: the canonical temporary directory, and for the
-/// tests the built `relkit` and its ledger.
+/// tests the built `relkit`.
 pub fn assignments(
     arguments: &[&str],
     scratch: &Path,
@@ -216,7 +219,6 @@ pub fn assignments(
         .into();
     if arguments.first() == Some(&"test") {
         assigned.push((UNDER_TEST, relkit.as_os_str().to_owned()));
-        assigned.push((LEDGER, "rust".into()));
     }
     assigned
 }

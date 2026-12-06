@@ -63,7 +63,7 @@ fn a_heavy_gate_goes_through_the_gate_with_its_kind_and_k_as_jobs() {
         "s",
         "run",
         "--kind",
-        "cargo",
+        "cargo-clippy",
         "--want",
         "8",
         "--",
@@ -114,6 +114,7 @@ fn every_heavy_gate_has_the_kind_the_rules_file_declares_for_its_command() {
         })
         .collect();
     assert_eq!(heavy.len(), 3);
+    let mut names = Vec::new();
     for arguments in heavy {
         let name = kind(arguments).expect("a heavy gate has a kind");
         let [declared] = kinds
@@ -123,17 +124,25 @@ fn every_heavy_gate_has_the_kind_the_rules_file_declares_for_its_command() {
         else {
             panic!("one kind {name}");
         };
+        // Each kind holds its own subcommand alone, so a build or a lint never shares the
+        // profile of a whole test run.
         let command = format!("cargo {}", arguments[0]);
         let commands = declared["commands"].as_array().expect("commands");
-        assert!(
-            commands.iter().any(|held| held.as_str() == Some(&command)),
-            "{name} holds {command}"
+        assert_eq!(
+            commands
+                .iter()
+                .map(|held| held.as_str())
+                .collect::<Vec<_>>(),
+            [Some(command.as_str())],
+            "{name} holds {command} alone"
         );
+        names.push(name);
         let workers = declared["workers"].as_table().expect("workers");
         assert!(workers["min"].as_integer().expect("min") <= i64::from(CARGO_WANT));
         assert!(workers["max"].as_integer().expect("max") >= i64::from(CARGO_WANT));
         assert_eq!(declared["suggest"].as_str(), Some(JOBS));
     }
+    assert_eq!(names, ["cargo-clippy", "cargo-build", "cargo"]);
     // This entry is the `integration` level, which takes its own leases.
     let [check] = kinds
         .iter()
@@ -143,10 +152,12 @@ fn every_heavy_gate_has_the_kind_the_rules_file_declares_for_its_command() {
         panic!("one kind check");
     };
     let commands = check["commands"].as_array().expect("commands");
-    assert!(
+    assert_eq!(
         commands
             .iter()
-            .any(|held| held.as_str() == Some("cargo xtask check"))
+            .map(|held| held.as_str())
+            .collect::<Vec<_>>(),
+        [Some("cargo xtask check")]
     );
     assert_eq!(check["self_gated"].as_bool(), Some(true));
     assert_eq!(check["level"].as_str(), Some("integration"));
@@ -224,7 +235,7 @@ fn an_unusable_entry_is_reported_and_the_gates_run_without_the_gate() {
 }
 
 #[test]
-fn the_tests_run_the_built_relkit_with_the_rust_ledger() {
+fn the_tests_run_the_built_relkit_and_nothing_else_names_it() {
     let scratch = Path::new("/scratch");
     let relkit = Path::new("/target/debug/relkit");
     let test = assignments(&["test", "--workspace", JOBS], scratch, relkit);
@@ -235,10 +246,12 @@ fn the_tests_run_the_built_relkit_with_the_rust_ledger() {
             .map(|(_, value)| value.clone())
     };
     assert_eq!(lookup(&test, UNDER_TEST), Some(relkit.into()));
-    assert_eq!(lookup(&test, LEDGER), Some("rust".into()));
+    // The temporary directory and the relkit under test, nothing that could relax the
+    // suite.
+    assert_eq!(test.len(), 4, "{test:?}");
     let clippy = assignments(&["clippy", JOBS], scratch, relkit);
     assert_eq!(lookup(&clippy, UNDER_TEST), None);
-    assert_eq!(lookup(&clippy, LEDGER), None);
+    assert_eq!(clippy.len(), 3, "{clippy:?}");
     for assigned in [&test, &clippy] {
         for name in ["TMPDIR", "TEMP", "TMP"] {
             assert_eq!(lookup(assigned, name), Some(scratch.into()), "{name}");

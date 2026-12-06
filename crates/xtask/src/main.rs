@@ -2,8 +2,8 @@
 //! the alias in `.cargo/config.toml`, with nothing but the pinned Rust toolchain, Git and
 //! a network connection for the first download of each pinned tool.
 //!
-//! - `check` runs the Rust gates, the `integration` level of a change that touches no
-//!   Python (see [`check`]);
+//! - `check` runs every gate of this repository, the `integration` level (see
+//!   [`check`]);
 //! - `engines` provisions the pinned engines whose archives the conformance cases copy;
 //! - `notices` generates THIRD-PARTY-LICENSES.md, checks that it is current, or only
 //!   provisions cargo-about.
