@@ -586,6 +586,17 @@ pub fn warm(plan: &Plan, cancel: &Cancel) -> Warmed {
         .arg(plan.guard.join(native::WRAPPER))
         .arg("--version")
         .current_dir(&plan.root);
+    // Git for Windows adds its POSIX tools to its own children's PATH. This call
+    // starts the shell directly, so give it access to the tools beside it as well.
+    #[cfg(windows)]
+    if let Some(directory) = Path::new(&shell).parent().filter(|path| path.is_absolute()) {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let directories =
+            std::iter::once(directory.to_path_buf()).chain(std::env::split_paths(&path));
+        if let Ok(path) = std::env::join_paths(directories) {
+            command.env("PATH", path);
+        }
+    }
     let reason = match process::run(command, Options::capture(WARM_TIMEOUT, cancel)) {
         Ok(finished) if finished.success() => None,
         Ok(finished) => Some(
