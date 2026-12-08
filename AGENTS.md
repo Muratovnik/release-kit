@@ -79,8 +79,7 @@ The tool is being ported to Rust. From release 0.37.0 until the Python implement
 under `src/releasekit` is removed, that implementation takes fixes only: no new
 command, flag, finding kind, `relkit.toml` key or JSON field. New capability goes into
 the Rust implementation. A Python fix still needs a test that fails without it, and
-that test is a case of the conformance suite in `crates/conformance/cases/` (see
-Verification commands), so the Rust implementation has to meet it too.
+that test is a case of the conformance suite in `crates/conformance/cases/` (see [Conformance checks](CONTRIBUTING.md#conformance-checks)), so the Rust implementation has to meet it too.
 
 ## Service-file ownership
 
@@ -93,125 +92,7 @@ Verification commands), so the Rust implementation has to meet it too.
 - Live release publication tests require a separately agreed disposable repository.
   The ordinary test suite must not publish or mutate a real hosted project.
 
-## Verification commands
-
-Whoever integrates CLI work (`integration` under Checks) runs the canonical base
-runner, not a shortened list of commands:
-
-```text
-python tools/check.py
-```
-
-It runs stdlib unittest discovery, Ruff lint and Ruff format checks with the exact
-source import path and a canonical temporary directory. This matters on hosts
-where the system temporary path contains a link. It then runs the Rust workspace's
-gates: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
-`cargo test`, the build of the Rust `relkit` (`crates/relkit`) and a second run of
-the conformance cases against that build. Among them,
-`python tools/third_party_licenses.py check` fails when `THIRD-PARTY-LICENSES.md` is not
-what cargo-about generates now; the check first downloads the digest-pinned
-cargo-about into the engines' cache (`RELKIT_CACHE_DIR`, else `.cache/release-kit/`)
-when it is missing. The toolchain is pinned in
-`rust-toolchain.toml`; a machine without `cargo`, or where cargo-about cannot be
-provisioned, fails the check. Each gate reports how long it took.
-
-For a change that touches no Python, run only the Rust gates. They skip the
-unittest suite, Ruff and the reference: the Rust `relkit` is built first and one
-`cargo test` of the workspace runs the conformance cases against that build. The
-hosted release gates run the same:
-
-```text
-python tools/check.py --rust
-```
-
-The same gates run without Python, in the same order, with the same heavy-process
-gate kinds and exit codes and the same environment for the conformance cases:
-
-```text
-cargo xtask check
-```
-
-The crate `crates/xtask` behind it also replaces two Python tools:
-`cargo xtask engines` provisions the engines and
-`cargo xtask notices check|generate|provision` is `tools/third_party_licenses.py`.
-The Python tools stay until the Python implementation is removed.
-
-`cargo test` includes the black-box conformance suite in `crates/conformance`, the
-specification any `relkit` implementation must meet. Each file in
-`crates/conformance/cases/` is one case and one test, written as data: fixture
-repository, command, input, environment and expected exit code, JSON and stderr text.
-The suite runs the executable named by the absolute path in `RELKIT_UNDER_TEST` and
-fails, never skips, without it. `tools/check.py` names the Python reference shim
-`relkit-reference` (built by the same `cargo test`, running this source tree under the
-check's interpreter), and with `--rust` the built Rust `relkit`. Cases that provision an engine from a local source copy the
-official archives from `RELKIT_CONFORMANCE_ENGINES`, else `RELKIT_CACHE_DIR`, else
-`.cache/release-kit/`; a missing archive fails those cases, and
-`cargo xtask engines` or `python tools/provision_engines.py` provisions them. With `RELKIT_UNDER_TEST`
-set, run the suite alone, or the cases whose names contain a word, with:
-
-```text
-cargo test -p conformance --test cases -- push
-```
-
-A focused rerun can run the already-built case executable (the path `cargo test` prints
-after `Running tests\cases.rs`) directly with the same filters, one or several.
-
-The cases describe the contract, not one implementation. What an implementation does
-not meet is listed in its ledger in `crates/conformance/ledgers/`, which
-`RELKIT_CONFORMANCE_LEDGER` selects by name: `rust.toml` lists under `[pending]` the
-cases the Rust implementation does not meet yet, each with the surface it needs, and
-`reference.toml` lists under `[differs]` the cases the reference meets differently by
-design, each with its record in `crates/conformance/DIFFERENCES.md`. Without the
-variable the suite is strict. Every case still runs: a listed case passes while its
-result differs and fails once it is met, until it is removed from the ledger; a ledger
-naming an unknown case or record fails every case, and a harness error (no executable,
-a fixture that cannot be built, a missing engine archive, an invalid case) is never
-absorbed. `tools/check.py` runs the reference with `reference` and the built Rust
-`relkit` with `rust`; `--rust` runs only the latter. When the Rust implementation meets a case, remove the case from
-`rust.toml` in the same change.
-
-Discovery is the stdlib's, but the tests run across processes through
-`tools/parallel_tests.py`, because the suite is dominated by integration tests that
-each build a real repository. Every discovered test still runs; only the scheduling
-changed. Use `python tools/parallel_tests.py --jobs 1` to reproduce a result
-sequentially, and keep new tests independent of execution order — a test that needs
-a neighbour to run first is a defect in the test, not a reason to serialize the gate.
-
-A release is qualified by the tagless run of `.github/workflows/release.yml` (the
-dist build on every target's runner, the Rust gates and the candidate smoke on six
-runners) and by `relkit release prepare --ci-run`, which runs `[release] checks`,
-both publication audits, the guard check and the candidate smoke on the exact files
-that run built. docs/distribution.md ("Releasing this repository") gives the
-commands. Release coordination refuses a linked worktree: run it from the main
-checkout. Only checks of the candidate's exact bytes qualify those files for
-publication; a passing throwaway build is not transferable evidence.
-Missing requirements fail. Tests never register clients, install a real adopter's
-hook or publish. Retained evidence identifies the actual host and bytes, not an
-unexecuted OS matrix. Hosted exposure review remains separate. See CONTRIBUTING.md
-and docs/publication-review.md.
-
-The Python implementation's zipapp and wheel, which no release publishes from 1.0.0
-on, keep their development check: provision uv explicitly (the wheel smoke installs
-with it) and run:
-
-```text
-python tools/check_distribution.py
-```
-
-It runs the base gate, a working-tree test build, complete asset validation, CLI
-smoke, real-engine onboarding, the wheel installation and the changelog smoke;
-`--source-only` needs no uv.
-
-The publication audit is additional to code checks. From source in PowerShell:
-
-```powershell
-$env:PYTHONPATH = "src"
-python -m releasekit.cli audit
-```
-
-Use `PYTHONPATH=src python -m releasekit.cli audit` in Bash. A history verdict needs
-a committed clean tracked tree and all intended refs fetched. Never rewrite history
-or publish merely to make a check pass.
+## Regression tests and changelog
 
 Every change to a rule needs a test that fails without it. A regression that a real
 repository hit gets a test that names what it hit, not a generic one.
@@ -230,20 +111,10 @@ references.
 
 ## Checks
 
-Run the level of your role, not the largest you can start. A worker on one task
-stops at `handoff`; whoever integrates the work runs `integration` once, on the
-integrated head; the release session runs `release`.
-
-| Level | Command | Covers |
-|---|---|---|
-| `edit` | `python -m unittest discover -s tests -p "test_<module>.py"` with `PYTHONPATH=src`; `cargo test -p relkit --lib -- <module>::`; `cargo test -p conformance --test cases -- <word>` with `RELKIT_UNDER_TEST` set | the test module, the module of the Rust `relkit` or the conformance cases you changed |
-| `handoff` | the `edit` tests of what changed; `python -m ruff check` and `python -m ruff format --check` of the changed Python files; for a Rust change `cargo fmt --all --check`, `cargo clippy -p <crate> --all-targets -- -D warnings` of each changed crate, and the conformance cases of what changed, by word, on both ledgers: `RELKIT_UNDER_TEST` naming `target/debug/relkit-reference` with `RELKIT_UNDER_TEST_PYTHON` and `RELKIT_CONFORMANCE_LEDGER=reference`, then `target/debug/relkit` after `cargo build -p relkit` with `RELKIT_CONFORMANCE_LEDGER=rust` | what the task changed |
-| `integration` | `python tools/check.py`, or `python tools/check.py --rust` or `cargo xtask check` when the integrated work touches no Python | every gate of the base runner |
-| `release` | `relkit release prepare vX.Y.Z --ci-run RUN_ID`, then `plan` and `run`, as docs/distribution.md ("Releasing this repository") gives them | the release set the release workflow built, with the checks, audits and smoke under Verification commands |
-
-Documents are `docs/` and the root `*.md` files except `README*.md` and
-`CHANGELOG.md`, which tests read. A change to these alone runs the publication
-audit above and no tests.
+Use [Checks in CONTRIBUTING.md](CONTRIBUTING.md#checks) for the applicable
+commands and document-only route. A worker stops at `handoff`. Whoever
+integrates runs `integration` once on the integrated head. The release
+session runs `release`.
 
 ## Git
 
