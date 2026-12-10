@@ -1047,6 +1047,28 @@ def _is_lfs_pointer(payload: bytes) -> bool:
     )
 
 
+def _is_zip(payload: bytes) -> bool:
+    try:
+        return zipfile.is_zipfile(io.BytesIO(payload))
+    except ValueError:
+        # Python 3.15 can seek before byte zero for a damaged directory.
+        # Let ZipFile reject it even if its name has no archive suffix.
+        return True
+
+
+def _zip_read_errors() -> tuple[type[Exception], ...]:
+    # zipfile lets errors from the interpreter's optional codecs escape.
+    errors: list[type[Exception]] = [ValueError, EOFError, struct.error]
+    for module, name in (("zlib", "error"), ("lzma", "LZMAError"), ("zstd", "ZstdError")):
+        codec = getattr(zipfile, module, None)
+        if codec is not None:
+            errors.append(getattr(codec, name))
+    return tuple(errors)
+
+
+_ZIP_READ_ERRORS = _zip_read_errors()
+
+
 def _external_payload_details(relative: str, payload: bytes) -> dict[str, str]:
     lowered = relative.casefold()
     found: dict[str, str] = {}
@@ -1059,7 +1081,7 @@ def _external_payload_details(relative: str, payload: bytes) -> dict[str, str]:
         or payload.startswith(UNINSPECTED_ARCHIVE_SIGNATURES)
         or (len(payload) >= 262 and payload[257:262] == b"ustar")
     )
-    if opaque_archive and not zipfile.is_zipfile(io.BytesIO(payload)):
+    if opaque_archive and not _is_zip(payload):
         found[EXTERNAL_CONTENT] = "compressed archive format is not safely inspected"
     return found
 
@@ -1240,8 +1262,7 @@ def _archive_details(
     _unsuppressible: set[str] | None = None,
 ) -> dict[str, str]:
     declared_archive = Path(relative).suffix.lower() in ARCHIVE_SUFFIXES
-    source = io.BytesIO(payload)
-    if not zipfile.is_zipfile(source):
+    if not _is_zip(payload):
         return (
             {ARCHIVE_LIMIT: "archive suffix does not contain a readable ZIP archive"}
             if declared_archive
@@ -1253,7 +1274,11 @@ def _archive_details(
     budget = _budget if _budget is not None else [MAX_ARCHIVE_TOTAL_SIZE]
     found: dict[str, str] = {}
     try:
-        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+        try:
+            opened = zipfile.ZipFile(io.BytesIO(payload))
+        except _ZIP_READ_ERRORS:
+            return {ARCHIVE_LIMIT: "archive could not be inspected safely"}
+        with opened as archive:
             entries = archive.infolist()
             total_size = sum(entry.file_size for entry in entries)
             if len(entries) > MAX_ARCHIVE_ENTRIES or total_size > budget[0]:
@@ -1282,7 +1307,11 @@ def _archive_details(
                     private_suffixes=private_suffixes,
                 ):
                     found.setdefault(kind, f"archive entry {entry_name}")
-                entry_payload = archive.read(entry)
+                try:
+                    entry_payload = archive.read(entry)
+                except _ZIP_READ_ERRORS:
+                    found[ARCHIVE_LIMIT] = "archive could not be inspected safely"
+                    continue
                 if forbid_png_metadata and Path(entry_name).suffix.lower() == ".png":
                     for kind, detail in _png_metadata(entry_payload).items():
                         found.setdefault(kind, f"archive entry {entry_name}; {detail}")
@@ -1296,9 +1325,7 @@ def _archive_details(
                             ARCHIVE_PATH,
                             f"unsafe archive symlink {entry_name}",
                         )
-                if Path(entry_name).suffix.lower() in ARCHIVE_SUFFIXES or zipfile.is_zipfile(
-                    io.BytesIO(entry_payload)
-                ):
+                if Path(entry_name).suffix.lower() in ARCHIVE_SUFFIXES or _is_zip(entry_payload):
                     nested_relative = f"{relative}!/{entry_name}"
                     for kind, detail in _archive_details(
                         nested_relative,
