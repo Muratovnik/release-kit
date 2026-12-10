@@ -294,9 +294,16 @@ class GitHub:
         finally:
             request.unlink(missing_ok=True)
 
+    def _transfer_budget(self, operation: str, size: int) -> int:
+        timeout = _transfer_timeout(size)
+        if self.runner.log:
+            with storage.checked(self.runner.log).open("ab") as stream:
+                stream.write(f"\n[gh {operation} size={size} timeout={timeout}s]\n".encode())
+        return timeout
+
     def upload(self, tag, path):
         # Never clobber: a resumed upload must reconcile the existing asset first.
-        timeout = _transfer_timeout(path.stat().st_size)
+        timeout = self._transfer_budget("upload", path.stat().st_size)
         self.runner.call(
             ["gh", "release", "upload", tag, str(path), "--repo", self.repository], timeout=timeout
         )
@@ -403,7 +410,7 @@ class GitHub:
             ],
             binary=True,
             output=destination,
-            timeout=_transfer_timeout(asset["size"]),
+            timeout=self._transfer_budget("download", asset["size"]),
         )
 
     def signatures(

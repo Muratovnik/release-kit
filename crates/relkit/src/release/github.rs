@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::repo::{Logged, Ran, Repo, TIMEOUT, exited, without_url_credentials};
+use super::repo::{Logged, Ran, Repo, TIMEOUT, append_to, exited, without_url_credentials};
 use super::semver::Version;
 use super::{Error, Published, Result, refused};
 use crate::output;
@@ -270,6 +270,17 @@ impl GitHub<'_> {
         Ok(edited?.unwrap_or_default())
     }
 
+    /// Record the deadline before waiting, without logging paths or credentials.
+    fn transfer_budget(&self, operation: &str, size: u64) -> Duration {
+        let timeout = transfer_timeout(size);
+        if let Some(log) = self.repo.log() {
+            let seconds = timeout.as_secs();
+            let line = format!("[gh {operation} size={size} timeout={seconds}s]\n");
+            let _ = append_to(&log, line.as_bytes(), true);
+        }
+        timeout
+    }
+
     /// Upload the file `path` to the draft of `tag`. Never with `--clobber`: a resumed
     /// upload reconciles what the draft already has first.
     pub fn upload(&self, tag: &str, path: &Path) -> Result<()> {
@@ -279,7 +290,8 @@ impl GitHub<'_> {
             .len();
         let path = path.to_string_lossy();
         let arguments = ["release", "upload", tag, &path, "--repo", &self.repository];
-        self.call(&arguments, transfer_timeout(size)).map(drop)
+        self.call(&arguments, self.transfer_budget("upload", size))
+            .map(drop)
     }
 
     /// Publish the draft of `tag`, titled with the tag alone.
@@ -337,7 +349,8 @@ impl GitHub<'_> {
             "Accept: application/octet-stream",
         ];
         // The log takes the download's exit, not the file's bytes.
-        let ran = self.call_logged(&arguments, transfer_timeout(size), Logged::ExitOnly)?;
+        let timeout = self.transfer_budget("download", size);
+        let ran = self.call_logged(&arguments, timeout, Logged::ExitOnly)?;
         std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
