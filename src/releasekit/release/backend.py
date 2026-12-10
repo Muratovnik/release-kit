@@ -499,8 +499,9 @@ def repository(runner: Runner) -> None:
             )
     if runner.git("rev-parse", "--is-shallow-repository") != "false":
         raise ReleaseError(
-            f"complete Git history is required but {root} is a shallow clone; "
-            "run `git fetch --unshallow` there, then plan again"
+            f"complete Git history is required but {root} is a shallow clone. "
+            "In GitHub Actions, set `fetch-depth: 0` on `actions/checkout` and rerun the job. "
+            "Locally, run `git fetch --unshallow` in that checkout and retry the command."
         )
     if runner.git("for-each-ref", "--format=%(refname)", "refs/replace"):
         raise ReleaseError(
