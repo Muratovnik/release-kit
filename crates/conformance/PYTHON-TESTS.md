@@ -67,7 +67,7 @@ tests. [COVERAGE.md](COVERAGE.md) maps the same surfaces to cases.
 | `test_abandon_refuses_while_a_release_or_draft_exists_without_the_tag` | case | `release-abandon-refuses-while-a-draft-exists-without-its-tag` |
 | `test_unpublished_draft_is_found_through_authenticated_listing` | case | `release-plan-refuses-a-draft-of-the-planned-tag`, `release-plan-refuses-two-drafts-of-the-planned-tag` |
 | `test_creation_verifies_the_tag_and_returns_the_release_it_created` | unit | `release::github`: the draft is created only for the tag object this run pushed |
-| `test_local_delivery_commands_never_clobber` | case | `release-run-publishes-a-prepared-candidate-to-github` (`stand-in-gh` refuses `--clobber` and records `--draft=false` as `publish`) |
+| `test_local_delivery_allows_a_slow_large_transfer_without_clobbering` | case | `release-run-publishes-a-prepared-candidate-to-github` (the log records both transfer deadlines, `stand-in-gh` refuses `--clobber` and records `--draft=false` as `publish`) |
 | `test_verified_signature_from_other_ci_attempt_is_rejected` | case | `release-run-on-actions-refuses-provenance-of-another-attempt` |
 | `test_native_signature_policy_pins_full_ref_sha_and_workflow` | case | `release-run-on-actions-waits-for-the-tag-workflow-and-verifies-its-release` (`stand-in-gh` verifies provenance only for the tag ref, the commit and the workflow of the tag's run) |
 | `test_release_membership_is_verified_without_provenance_when_not_declared` | case | `release-run-on-actions-without-declared-provenance-verifies-only-the-release` |
