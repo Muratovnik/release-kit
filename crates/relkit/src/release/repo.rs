@@ -194,8 +194,9 @@ impl<'a> Repo<'a> {
         }
         if self.git(&["rev-parse", "--is-shallow-repository"])? != "false" {
             return Err(Error::Refused(format!(
-                "complete Git history is required but {} is a shallow clone; run `git fetch \
-                 --unshallow` there, then plan again",
+                "complete Git history is required but {} is a shallow clone. In GitHub Actions, \
+                 set `fetch-depth: 0` on `actions/checkout` and rerun the job. Locally, run \
+                 `git fetch --unshallow` in that checkout and retry the command.",
                 root.display()
             )));
         }

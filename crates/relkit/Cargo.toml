@@ -70,6 +70,7 @@ libc = "0.2.191"
 [dev-dependencies]
 tempfile = "3.27.0"
 rcgen = "0.14.10"
+yaml-rust2 = { version = "0.13.2", default-features = false }
 
 # The package declares every dependency of the implementation ahead of the modules that
 # will use them, so work on one module never edits this manifest. Drop this allowance
