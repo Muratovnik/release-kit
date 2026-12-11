@@ -159,22 +159,6 @@ neither the hook nor the fix.
 
 Made under the maintainer's direction of 2026-11-26 to improve the tool for its purpose.
 
-## <a id="d9"></a>D9. An archive member that cannot be read
-
-**What differs.** An archive whose member cannot be read is an `archive-limit` finding
-(`archive could not be inspected safely`) in the Rust implementation, and the audit goes
-on: a member whose compressed stream is corrupt, whose name is flagged as UTF-8 but is
-not, or whose offset points before the archive. The reference reports the same finding
-for the archives Python's `zipfile` rejects with its own errors, but these raise other
-errors, and the audit stops: it exits 2 with `internal_error` under `--json` and 1 with
-a traceback otherwise (`audit-archive-with-a-corrupt-member-is-archive-limit`).
-
-**Why.** One damaged archive should not hide the rest of a tree's findings behind an
-internal error. An archive that cannot be read is already an `archive-limit` finding, so
-an archive that cannot be read for these reasons is one too.
-
-Made under the maintainer's direction of 2026-11-26 to improve the tool for its purpose.
-
 ## <a id="d10"></a>D10. An interrupted audit
 
 **What differs.** The Rust implementation ends an audit interrupted by Ctrl-C, Ctrl-Break
@@ -197,28 +181,6 @@ and `a_requested_stop_ends_the_scan_as_interrupted` in
 `crates/relkit/src/exposure/scan/tests.rs` hold the exit codes and the stop; the
 acceptance run that compared both implementations under each event on Windows and Linux
 is the evidence for the console events and the workspace.
-
-Made under the maintainer's direction of 2026-11-26 to improve the tool for its purpose.
-
-## <a id="d11"></a>D11. An archive whose central directory starts before it
-
-**What differs.** A file whose end of central directory record places the directory
-before the file's first byte is an `archive-limit` finding (`archive could not be
-inspected safely`) in the Rust implementation, whatever the file is named, and the audit
-goes on (`audit-archive-whose-directory-starts-before-it-is-archive-limit`). The
-reference's verdict depends on its interpreter's `zipfile`: under Python 3.13
-`is_zipfile` answers yes, the archive cannot be opened, and the reference reports the
-same finding, which the case holds. Under Python 3.15, whose `zipfile` the Rust
-implementation's ZIP reading is otherwise held to (`tools/python_tables.py`),
-`is_zipfile` raises `ValueError` from a negative seek instead of answering, and the
-reference's audit stops: it exits 2 with `internal_error` under `--json` and 1 with a
-traceback otherwise. The table of archives records that `ValueError`.
-
-**Why.** Answering that such a file is not an archive, as `is_zipfile` would without the
-seek, would let a file that is not named as one pass, where the reference refuses it
-under either interpreter. Reporting it as an archive that cannot be read keeps it from
-passing and keeps one damaged file from hiding the rest of a tree's findings, as for a
-member that cannot be read ([D9](#d9)).
 
 Made under the maintainer's direction of 2026-11-26 to improve the tool for its purpose.
 

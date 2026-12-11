@@ -980,6 +980,23 @@ class ProvenanceTests(unittest.TestCase):
 
 
 class ArchiveTests(unittest.TestCase):
+    def test_invalid_directory_offsets_do_not_hide_later_findings(self) -> None:
+        # The directory ends at byte zero but claims a length of 100 bytes.
+        damaged = bytes.fromhex("504b0506000000000100010064000000000000000000")
+        with _repository({}) as name:
+            root = Path(name)
+            (root / "report.gz").write_bytes(damaged)
+            with zipfile.ZipFile(
+                root / "bundle.zip", "w", compression=zipfile.ZIP_DEFLATED
+            ) as archive:
+                archive.writestr("report.bin", damaged)
+                archive.writestr("later.txt", "SyntheticPrivateOwnerValue")
+            report = audit.scan(root, names=("SyntheticPrivateOwnerValue",))
+            findings = {(finding.path, finding.kind) for finding in report.new}
+            self.assertIn(("report.gz", audit.ARCHIVE_LIMIT), findings)
+            self.assertIn(("bundle.zip", audit.ARCHIVE_LIMIT), findings)
+            self.assertIn(("bundle.zip", rules.DECLARED_NAME), findings)
+
     def test_unsafe_archive_names_cannot_hide_owner_policy_or_compressed_private_values(self):
         with _repository({}) as name:
             root = Path(name)
