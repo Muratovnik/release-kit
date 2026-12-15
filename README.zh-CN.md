@@ -2,7 +2,7 @@
 
 # Release Kit
 
-在发布前检查 Git 仓库。
+审计 Git 仓库，准备发布文件，将它们发布到本地目录或 GitHub，再验证发布结果。
 
 [English](README.md) · [Русский](README.ru.md) · **简体中文**
 
@@ -14,11 +14,11 @@
 
 </div>
 
-你移动了部署指南，正准备发布新版本，但 README 仍指向 `docs/deploy.md`。打标签前运行 `relkit audit`，即可找出失效链接，同时扫描这些文件中的密钥，并检查项目自己设定的发布规则。修正链接后重新运行。退出码 `0` 表示已配置的检查全部通过。
+你移动了部署指南，但 README 仍指向 `docs/deploy.md`。打标签前运行 `relkit audit`，找出失效链接、扫描密钥，并检查项目的发布规则。修正链接后重新运行。退出码 `0` 表示已配置的检查全部通过。
 
 ## 安装
 
-运行 `relkit` 需要 Git 位于 `PATH` 中。Linux x64 和 arm64 需要 glibc 2.35 或更新版本。macOS 支持 Intel 和 Apple 芯片。Windows 使用 x64 版本，在 arm64 上通过模拟运行。 Git Bash 需要 `unzip`。Linux 版本不支持 Alpine 等基于 musl 的发行版。
+运行 `relkit` 需要 Git 位于 `PATH` 中。Linux x64 和 arm64 需要 glibc 2.35 或更新版本。macOS 支持 Intel 和 Apple 芯片。Windows 使用 x64 版本，在 arm64 上通过模拟运行。Git Bash 需要 `unzip`。Linux 版本不支持 Alpine 等基于 musl 的发行版。
 
 Linux、macOS 或 Windows 下的 Git Bash
 
@@ -51,7 +51,7 @@ required_ignores = [".cache"]
 relkit audit
 ```
 
-首次审计可能会下载并验证 Betterleaks 和 Lychee。审计范围包括 Git 已跟踪的文件，以及尚未跟踪且未被忽略的文件。退出码 `1` 表示发现问题，例如失效链接。退出码 `2` 表示配置或执行错误。要检查提交历史，请在完整克隆中运行 `relkit audit --history`，确保已跟踪的文件没有改动。检查范围仅限本地已有的 Git 引用。
+首次审计可能会下载并验证 Betterleaks 和 Lychee。审计范围包括 Git 已跟踪的文件，以及尚未跟踪且未被忽略的文件。退出码 `1` 表示发现问题，例如失效链接。退出码 `2` 表示配置或执行错误。[无法启动固定版本](docs/zh-CN/updates.md#固定文件与包装脚本)时，会显示 `relkit wrapper:` 并返回退出码 `3`。[发布步骤尚未完成](docs/cli-json.md#summary-line-and-stage-lines)时也会返回 `3`。要检查提交历史，请在完整克隆中运行 `relkit audit --history`，确保已跟踪的文件没有改动。检查范围仅限本地已有的 Git 引用。
 
 <details>
 <summary>扫描器配置</summary>

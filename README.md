@@ -2,7 +2,7 @@
 
 # Release Kit
 
-Check a Git repository for publication problems before you ship it.
+Audit a Git repository, then prepare, publish, and verify release files in a local directory or on GitHub.
 
 **English** · [Русский](README.ru.md) · [简体中文](README.zh-CN.md)
 
@@ -14,7 +14,7 @@ Check a Git repository for publication problems before you ship it.
 
 </div>
 
-You’re preparing a release after moving the deployment guide. The README still points to `docs/deploy.md`. Run `relkit audit` before tagging to find the broken link and check the same tree for secrets and violations of your project’s publication rules. Fix the link and run the audit again. Exit `0` confirms that the configured checks passed.
+You moved the deployment guide, but your README still points to `docs/deploy.md`. Run `relkit audit` before tagging to find the broken link and check for secrets and violations of your publication rules. Fix the link and rerun the audit. Exit `0` means the configured checks passed.
 
 ## Install
 
@@ -51,7 +51,7 @@ Add `.cache/` to `.gitignore` and create the `.cache` directory if it is missing
 relkit audit
 ```
 
-The first audit may download and verify Betterleaks and Lychee. It checks tracked files and untracked files that Git does not ignore. Exit `1` reports findings such as the broken link above. Exit `2` means a configuration or execution error. Use `relkit audit --history` for committed history from a clean, non-shallow clone. Only locally available refs can be checked.
+The first audit may download and verify Betterleaks and Lychee. It checks tracked files and untracked files that Git does not ignore. Exit `1` reports findings such as the broken link above. Exit `2` means a configuration or execution error. If the [pinned build cannot start](docs/updates.md#the-pin-and-its-wrappers), you’ll see `relkit wrapper:` and exit `3`. A [pending release step](docs/cli-json.md#summary-line-and-stage-lines) also returns `3`. Use `relkit audit --history` for committed history from a clean, non-shallow clone. Only locally available refs can be checked.
 
 <details>
 <summary>Optional scanner policy</summary>
