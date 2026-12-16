@@ -341,6 +341,29 @@ impl Tree {
         Ok(environment)
     }
 
+    pub fn shell_command(
+        &self,
+        shell: &Shell,
+        changes: &[(&str, Option<&str>)],
+    ) -> Result<Command, String> {
+        let program = shell.program.clone()?;
+        let mut command = Command::new(&program);
+        command
+            .current_dir(&self.root)
+            .env_clear()
+            .envs(self.environment(changes)?)
+            .env("WRAPPER_SHELL", slashed(&program));
+        if shell.kind == Kind::PowerShell {
+            command.args(["-NoProfile", "-NonInteractive"]);
+            if cfg!(windows) {
+                command.args(["-ExecutionPolicy", "Bypass"]);
+            }
+        }
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        Ok(command)
+    }
+
     /// The command that runs the wrapper of `shell`'s kind with `arguments`, from the
     /// tree's root; the wrapper is named by its path relative to the root, or by its
     /// absolute path with `absolute`.
@@ -351,7 +374,6 @@ impl Tree {
         changes: &[(&str, Option<&str>)],
         absolute: bool,
     ) -> Result<Command, String> {
-        let program = shell.program.clone()?;
         let named = |relative: &str| {
             if absolute {
                 slashed(&self.root.join(relative))
@@ -359,7 +381,7 @@ impl Tree {
                 relative.to_owned()
             }
         };
-        let mut command = Command::new(&program);
+        let mut command = self.shell_command(shell, changes)?;
         match shell.kind {
             // A Windows program starting Git Bash hands it one command line, which the
             // MSYS runtime splits by rules of its own, not the C runtime's that Rust
@@ -384,20 +406,9 @@ impl Tree {
                 command.arg(named(SH_WRAPPER)).args(arguments);
             }
             Kind::PowerShell => {
-                command.args(["-NoProfile", "-NonInteractive"]);
-                if cfg!(windows) {
-                    command.args(["-ExecutionPolicy", "Bypass"]);
-                }
                 command.arg("-File").arg(named(PS1_WRAPPER)).args(arguments);
             }
         }
-        command
-            .current_dir(&self.root)
-            .env_clear()
-            .envs(self.environment(changes)?)
-            .env("WRAPPER_SHELL", slashed(&program));
-        #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut command, 0);
         Ok(command)
     }
 

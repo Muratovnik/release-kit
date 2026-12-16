@@ -84,7 +84,12 @@ function ConvertTo-WindowsArgument([string]$argument) {
 # The process API passes the arguments as they are, where `&` would quote them by the
 # rules of each PowerShell version, and leaves relkit's output bytes untouched.
 function Invoke-Relkit([string]$path) {
+    $location = Get-Location
+    if ($location.Provider.Name -ne 'FileSystem') {
+        Stop-Wrapper "relkit requires a FileSystem location, got $($location.Provider.Name) at $location"
+    }
     $start = [System.Diagnostics.ProcessStartInfo]::new($path)
+    $start.WorkingDirectory = $location.ProviderPath
     $start.UseShellExecute = $false
     if ($PSVersionTable.PSVersion.Major -ge 6) {
         foreach ($argument in $script:arguments) {

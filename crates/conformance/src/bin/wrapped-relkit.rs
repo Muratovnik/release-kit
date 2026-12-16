@@ -3,7 +3,7 @@
 //! input and exit code passed through.
 //!
 //! Standard output is one JSON line: `args`, the arguments as received; `exe`, the path
-//! it runs from; `stdin`, the number of bytes on standard input when the first argument
+//! it runs from; `cwd`, its working directory; `stdin`, the bytes read when the first argument
 //! is `--read-stdin`, else null. Standard error says `wrapped relkit ran`. It exits with
 //! `WRAPPED_RELKIT_EXIT`, 0 when that is not set.
 
@@ -24,7 +24,10 @@ fn main() -> ExitCode {
         .unwrap_or_default();
     println!(
         "{}",
-        serde_json::json!({"args": arguments, "exe": executable, "stdin": stdin})
+        serde_json::json!({
+            "args": arguments, "exe": executable, "stdin": stdin,
+            "cwd": std::env::current_dir().ok(),
+        })
     );
     eprintln!("wrapped relkit ran");
     let code = std::env::var("WRAPPED_RELKIT_EXIT")
