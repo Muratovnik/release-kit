@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [1.1.1](https://github.com/Muratovnik/release-kit/compare/v1.1.0...v1.1.1) (2026-12-16)
+
+### Bug Fixes
+
+- **wrapper:** run relkit in PowerShell's current directory ([befecc7](https://github.com/Muratovnik/release-kit/commit/befecc72c5ace2768336a27fb1c239b05aa908c2))
+- **wrapper:** let PowerShell redirect relkit output and diagnostics ([f81c01a](https://github.com/Muratovnik/release-kit/commit/f81c01ad5111a9f3d15506af7f9c33d7e744032f))
+
 ## [1.1.0](https://github.com/Muratovnik/release-kit/compare/v1.0.0...v1.1.0) (2026-12-16)
 
 ### Features
