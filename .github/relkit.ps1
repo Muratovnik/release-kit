@@ -82,9 +82,14 @@ function ConvertTo-WindowsArgument([string]$argument) {
 
 # Run relkit with this script's arguments and streams, and exit with its exit code.
 # The process API passes the arguments as they are, where `&` would quote them by the
-# rules of each PowerShell version, and leaves relkit's output bytes untouched.
+# rules of each PowerShell version.
 function Invoke-Relkit([string]$path) {
+    $location = Get-Location
+    if ($location.Provider.Name -ne 'FileSystem') {
+        Stop-Wrapper "relkit requires a FileSystem location, got $($location.Provider.Name) at $location"
+    }
     $start = [System.Diagnostics.ProcessStartInfo]::new($path)
+    $start.WorkingDirectory = $location.ProviderPath
     $start.UseShellExecute = $false
     if ($PSVersionTable.PSVersion.Major -ge 6) {
         foreach ($argument in $script:arguments) {
@@ -96,9 +101,75 @@ function Invoke-Relkit([string]$path) {
         }
         $start.Arguments = @($quoted) -join ' '
     }
+    # A -File launch inherits the native handles. A PowerShell caller can redirect
+    # either stream inside the host, so return UTF-8 lines to its pipeline.
+    if ($script:MyInvocation.Line) {
+        $start.RedirectStandardOutput = $true
+        $start.RedirectStandardError = $true
+        $start.StandardOutputEncoding = [Text.Encoding]::UTF8
+        $start.StandardErrorEncoding = [Text.Encoding]::UTF8
+    }
     $process = [System.Diagnostics.Process]::Start($start)
-    $process.WaitForExit()
-    exit $process.ExitCode
+    try {
+        if ($start.RedirectStandardOutput) {
+            # update can wait for an answer after flushing a prompt without a newline.
+            $out = $process.StandardOutput
+            $err = $process.StandardError
+            $promptBuffer = $null
+            if ($script:arguments -contains 'update' -and
+                $script:arguments -notcontains '--json' -and
+                $script:arguments -notcontains '--dry-run' -and
+                $script:arguments -notcontains '--yes' -and ![Console]::IsInputRedirected) {
+                $promptBuffer = [char[]]::new(8192)
+            }
+
+            function Start-Read($reader) {
+                if ($reader -eq $out -and $promptBuffer) {
+                    return $reader.ReadAsync($promptBuffer, 0, $promptBuffer.Length)
+                }
+                return $reader.ReadLineAsync()
+            }
+
+            # Keep a read pending on each pipe so neither can block the other.
+            $readers = @($out, $err)
+            $pending = @{}
+            foreach ($reader in $readers) {
+                $pending[$reader] = Start-Read $reader
+            }
+            while ($pending.Count) {
+                [void][Threading.Tasks.Task]::WaitAny([Threading.Tasks.Task[]]$pending.Values)
+                foreach ($reader in $readers) {
+                    $task = $pending[$reader]
+                    if (!$task -or !$task.IsCompleted) { continue }
+                    $line = $task.GetAwaiter().GetResult()
+                    $chunk = $reader -eq $out -and $promptBuffer
+                    if ($null -eq $line -or ($chunk -and !$line)) {
+                        $pending.Remove($reader)
+                        continue
+                    }
+                    if ($chunk) { $line = [string]::new($promptBuffer, 0, $line) }
+                    $pending[$reader] = Start-Read $reader
+                    if ($reader -eq $out) {
+                        $line
+                    } else {
+                        # Group ready lines so PowerShell prints its error context once.
+                        $message = [Text.StringBuilder]::new($line)
+                        while ($message.Length -lt 8192 -and $pending[$err].IsCompleted) {
+                            $next = $pending[$err].GetAwaiter().GetResult()
+                            if ($null -eq $next) { break }
+                            [void]$message.AppendLine().Append($next)
+                            $pending[$err] = $err.ReadLineAsync()
+                        }
+                        Write-Error -Message $message.ToString() -ErrorId NativeCommandError -ErrorAction Continue
+                    }
+                }
+            }
+        }
+        $process.WaitForExit()
+        exit $process.ExitCode
+    } finally {
+        $process.Dispose()
+    }
 }
 
 $pin = [IO.Path]::ChangeExtension($PSCommandPath, '.pin')
@@ -371,16 +442,19 @@ if ($windows -and $file.EndsWith('.zip')) {
     if ($LASTEXITCODE -ne 0) { Stop-Wrapper "cannot make $staged executable" }
 }
 
-# The entry's directory appears only now, and the entry only by a move that creates its
-# name: an existing entry is never written over, and a run that loses the race runs
-# the winner's file.
+# The entry's directory appears only now, and the entry only by a step that creates its
+# name and fails on an existing one: an existing entry is never written over, and a run
+# that loses the race runs the winner's file. On Windows that step is a move. Elsewhere
+# .NET's move looks for the name first and then renames over whatever another run
+# published meanwhile, so it is a hard link, as the sh wrapper makes.
 [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($entry))
-try {
-    [IO.File]::Move($staged, $entry)
-} catch {
-    if (-not [IO.File]::Exists($entry)) {
-        Stop-Wrapper "cannot publish relkit $version as $entry"
-    }
+if ($windows) {
+    try { [IO.File]::Move($staged, $entry) } catch { }
+} else {
+    & ln $staged $entry 2>$null
+}
+if (-not [IO.File]::Exists($entry)) {
+    Stop-Wrapper "cannot publish relkit $version as $entry"
 }
 Remove-Staging
 $part = $null
