@@ -74,7 +74,7 @@ args = ["release", "rehearse", "1.0.0", "--commit", "v1.0.0", "--json"]
 [steps.expect]
 exit = 0
 json = """{"data":{"rehearsal":{"status":"passed","sha":"${rev:HEAD~1}","files":[{"name":"application-1.0.0.bin"}]}}}"""
-files_absent = [".git/relkit/candidates", ".git/relkit/releases", ".git/relkit/tmp/rehearsal-*"]
+files_absent = [".git/relkit/candidates", ".git/relkit/releases", ".git/relkit/tmp/r-*"]
 
 [[steps]]
 args = ["release", "rehearse", "2.0.0", "--commit", "HEAD~1"]

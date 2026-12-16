@@ -51,6 +51,6 @@ stderr = [
 stderr_absent = ["the checks ran"]
 files_absent = [".git/relkit/candidates", ".git/refs/tags/v1.0.0"]
 [steps.expect.files]
-".git/relkit/tmp/rehearsal-*/project-temp/left-by-smoke.txt" = "kept"
+".git/relkit/tmp/r-*/wd/left-by-smoke.txt" = "kept"
 [steps.expect.files_text_absent]
-".git/relkit/tmp/rehearsal-*/rehearsal.log" = ["the checks ran"]
+".git/relkit/tmp/r-*/rehearsal.log" = ["the checks ran"]

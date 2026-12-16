@@ -48,7 +48,7 @@ args = ["release", "rehearse", "v1.0.0", "--publish"]
 [steps.expect]
 exit = 2
 stderr = ["rehearse runs only the build and smoke and records nothing; --publish, --plan-hash and --no-download are not accepted"]
-files_absent = [".git/relkit/tmp/rehearsal-*"]
+files_absent = [".git/relkit/tmp/r-*"]
 
 [[steps]]
 args = ["release", "rehearse", "v1.0.0", "--json"]
@@ -57,4 +57,4 @@ exit = 0
 json = """{"command": ["release", "rehearse"], "data": {"rehearsal": {"status": "passed", "tag": "v1.0.0", "sha": "${rev:HEAD}", "files": [{"name": "SHA256SUMS"}, {"name": "application-1.0.0.bin", "size": 11, "digest": "sha256:1fe289205936c3fdb61158223892c7a8bee6ff4dfa085ea1c094ce0294e32114"}]}}}"""
 stderr = ["relkit release: rehearsed v1.0.0: build and smoke passed; nothing recorded"]
 stderr_absent = ["the checks ran"]
-files_absent = [".git/relkit/candidates", ".git/relkit/releases", ".git/refs/tags/v1.0.0", ".git/relkit/tmp/rehearsal-*", ".cache/releases/v1.0.0"]
+files_absent = [".git/relkit/candidates", ".git/relkit/releases", ".git/refs/tags/v1.0.0", ".git/relkit/tmp/r-*", ".cache/releases/v1.0.0"]

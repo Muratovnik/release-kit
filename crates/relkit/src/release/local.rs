@@ -31,6 +31,11 @@ use crate::canonical;
 use crate::output::Report;
 use crate::storage;
 
+// Limit the extra path to 30 characters. Older Windows installers may still
+// use MAX_PATH when opening an include nested deep below {temp}.
+const REHEARSAL_PREFIX: &str = "r-";
+const REHEARSAL_TEMP: &str = "wd";
+
 /// `plan` without the proof of its candidate: the plan the candidate was prepared for.
 pub fn base(plan: &Value) -> Value {
     let mut base = plan.clone();
@@ -291,7 +296,7 @@ fn build(
     attempt: &str,
 ) -> Result<Value> {
     created(&workspace.path().join("runtime"))?;
-    let temporary = project_temp(workspace)?;
+    let temporary = project_temp(workspace, "project-temp")?;
     local_checks(runner, plan, workspace.path(), no_download, &mut |_, _| {
         Ok(())
     })?;
@@ -324,8 +329,8 @@ fn created(path: &Path) -> Result<()> {
 
 /// The project commands' temporary directory in `workspace`, `{temp}`: their scratch,
 /// kept after a failure for inspection.
-fn project_temp(workspace: &mut Scratch) -> Result<PathBuf> {
-    let temporary = workspace.path().join("project-temp");
+fn project_temp(workspace: &mut Scratch, name: &str) -> Result<PathBuf> {
+    let temporary = workspace.path().join(name);
     created(&temporary)?;
     workspace.remember(&temporary)?;
     workspace.scratch(&temporary)?;
@@ -415,7 +420,7 @@ fn finish_rehearsal(
 /// `data.rehearsal` describes the outcome.
 pub fn rehearse(runner: &Runner, plan: &Value, head: &str, report: &mut Report) -> Result<()> {
     let tag = text(&plan["tag"]).to_owned();
-    let mut workspace = Scratch::create(runner.repo, "rehearsal-")?;
+    let mut workspace = Scratch::create(runner.repo, REHEARSAL_PREFIX)?;
     let log = workspace.path().join("rehearsal.log");
     std::fs::File::create(&log).map_err(|error| refused(format!("{}: {error}", log.display())))?;
     runner.say(&format!(
@@ -427,7 +432,7 @@ pub fn rehearse(runner: &Runner, plan: &Value, head: &str, report: &mut Report) 
         storage::identity(&log).map_err(|error| refused(format!("{}: {error}", log.display())))?;
     let previous_log = runner.set_log(Some(log.clone()));
     let outcome = (|| {
-        let temporary = project_temp(&mut workspace)?;
+        let temporary = project_temp(&mut workspace, REHEARSAL_TEMP)?;
         let snapshot = publication::snapshot(runner, plan, &mut workspace)?;
         let files = build_and_smoke(
             runner,
@@ -714,8 +719,10 @@ mod tests {
         std::fs::write(target.join("keep"), "outside").expect("target");
         let cancel = Cancel::new();
         let repo = Repo::new(root, &cancel);
-        let mut workspace = Scratch::create(&repo, "rehearsal-").expect("workspace");
-        let temp = project_temp(&mut workspace).expect("temp");
+        let mut workspace = Scratch::create(&repo, REHEARSAL_PREFIX).expect("workspace");
+        let temp = project_temp(&mut workspace, REHEARSAL_TEMP).expect("temp");
+        let relative = temp.strip_prefix(&repo.root).expect("inside checkout");
+        assert!(relative.as_os_str().len() < 30, "allow a leading separator");
         let link = temp.join("link");
         #[cfg(unix)]
         std::os::unix::fs::symlink(&target, &link).expect("symlink");
