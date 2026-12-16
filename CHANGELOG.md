@@ -21,6 +21,7 @@
 - **release:** explain how to retry from a shallow checkout ([1d994c1](https://github.com/Muratovnik/release-kit/commit/1d994c19c6df877e2a87b5b1c3d973ce06e229c2))
 - **audit:** report unreadable ZIP members and keep scanning ([4073881](https://github.com/Muratovnik/release-kit/commit/40738816e3f19a2e8ab4c9989f55a90cac910acc))
 - **guard:** find Git for Windows tools when warming the cache ([3f94ea0](https://github.com/Muratovnik/release-kit/commit/3f94ea01f10efb3ec24a8a934eb14bbfa9bbfe33))
+- **release:** keep rehearsal paths short for older Windows installers ([0d562bf](https://github.com/Muratovnik/release-kit/commit/0d562bf2826ddffe3f4607d6743c3aee2cd53ca7))
 
 ### Performance Improvements
 
