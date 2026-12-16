@@ -780,4 +780,4 @@ it.
 for the gate, without keeping its own copy of how a preparation runs them: the
 placeholders, the temporary directory variables and the timeout stay Release Kit's.
 
-Awaiting the maintainer's approval.
+Approved by the maintainer on 2026-12-16.

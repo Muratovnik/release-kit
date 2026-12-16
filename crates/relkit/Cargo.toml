@@ -1,12 +1,7 @@
 [package]
 name = "relkit"
 description = "The relkit publication gate"
-# The version relkit reports. A pre-release of 1.0.0 until the release that publishes
-# the native relkit: no published release of release-kit has it, since those are the
-# Python implementation's 0.x releases, and semantic versioning orders it after every
-# one of them. `[release] version_pattern` in relkit.toml matches only X.Y.Z, so a
-# release cannot be planned from the pre-release.
-version = "1.0.0"
+version = "1.1.0"
 authors = ["Nikolai Muratov <el.muratovnik@gmail.com>"]
 edition.workspace = true
 rust-version.workspace = true
