@@ -8,6 +8,7 @@
 
 - **update:** pin a repository that has neither the pin nor the zipapp with --init ([347a549](https://github.com/Muratovnik/release-kit/commit/347a549166a6a59ef4a4e33e07d4fd14ae5b3f5e))
 - **release:** add release rehearse to run only the build and smoke ([d634e9c](https://github.com/Muratovnik/release-kit/commit/d634e9cec8b3d5f56ebe0650d716d709ad35e8e0))
+- **release:** rehearse a selected commit without publication prerequisites ([718d378](https://github.com/Muratovnik/release-kit/commit/718d378b097e4b7a427668c8b46a07de880aa56d))
 
 ### Bug Fixes
 
