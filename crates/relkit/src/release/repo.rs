@@ -23,6 +23,9 @@ use crate::text::pystr;
 /// How long one Git or `gh` command may take.
 pub const TIMEOUT: Duration = Duration::from_secs(120);
 
+pub(super) const REMOTE_TIMEOUT_ADVICE: &str =
+    "; if it changed remote state, reconcile with `relkit release resume VERSION --publish`";
+
 /// A child that ran to its end.
 pub struct Ran {
     pub code: i64,
@@ -98,8 +101,7 @@ impl<'a> Repo<'a> {
             Ok(finished) => finished,
             Err(RunError::TimedOut) => {
                 return Err(Error::Pending(format!(
-                    "{program} timed out after {}s; if it changed remote state, reconcile with \
-                     `relkit release resume VERSION --publish`",
+                    "{program} timed out after {}s{REMOTE_TIMEOUT_ADVICE}",
                     timeout.as_secs()
                 )));
             }

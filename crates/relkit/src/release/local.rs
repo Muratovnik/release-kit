@@ -301,6 +301,7 @@ fn build(
         .and_then(|()| std::fs::create_dir(attempt_folder))
         .map_err(|error| refused(format!("{}: {error}", attempt_folder.display())))?;
     let files = build_and_smoke(runner, plan, &snapshot, directory, &temporary)?;
+    clean(runner.repo, plan["sha"].as_str())?;
     let version = text(&plan["version"]).to_owned();
     let replanned = runner.stage("preflight", || planning::plan(runner, &version, false))?;
     if &replanned != plan {
@@ -332,8 +333,7 @@ fn project_temp(workspace: &mut Scratch) -> Result<PathBuf> {
 }
 
 /// The build of `plan` from `snapshot` into `directory`, its files checked against the
-/// planned assets, then the smoke of those files, which must leave them unchanged, and
-/// the checkout still clean at the planned commit. The files, as the receipt lists them.
+/// planned assets, then the smoke of those files, which must leave them unchanged.
 /// A preparation and a rehearsal run this same sequence.
 fn build_and_smoke(
     runner: &Runner,
@@ -379,16 +379,41 @@ fn build_and_smoke(
     if inventory(plan, directory)? != files {
         return Err(refused("candidate files changed during smoke"));
     }
-    clean(runner.repo, plan["sha"].as_str())?;
     Ok(files)
+}
+
+fn finish_rehearsal(
+    workspace: &mut Scratch,
+    log: &Path,
+    original: storage::Identity,
+    files: &[Value],
+) {
+    let assets = workspace.path().join("assets");
+    let recorded = (|| -> Result<()> {
+        if storage::identity(log).ok() == Some(original) {
+            workspace.record_file(log, None)?;
+        }
+        workspace.remember_directory(&assets)?;
+        for file in files {
+            let digest = text(&file["digest"])
+                .strip_prefix("sha256:")
+                .ok_or_else(|| refused("missing asset digest"))?;
+            workspace.record_file(&assets.join(text(&file["name"])), Some(digest))?;
+        }
+        Ok(())
+    })();
+    if let Err(error) = recorded {
+        eprintln!("relkit release: {error}");
+    }
+    workspace.finish(false, false);
 }
 
 /// Rehearse the local candidate of `plan`, a plan made without a candidate: the build
 /// and smoke a preparation runs, in a workspace of their own, with neither the gate
 /// before them nor anything recorded after. Nothing is written outside the workspace,
-/// which a pass removes; a failure keeps it, with the log of the commands.
+/// whose unowned files survive cleanup. A failure keeps the log.
 /// `data.rehearsal` describes the outcome.
-pub fn rehearse(runner: &Runner, plan: &Value, report: &mut Report) -> Result<()> {
+pub fn rehearse(runner: &Runner, plan: &Value, head: &str, report: &mut Report) -> Result<()> {
     let tag = text(&plan["tag"]).to_owned();
     let mut workspace = Scratch::create(runner.repo, "rehearsal-")?;
     let log = workspace.path().join("rehearsal.log");
@@ -398,17 +423,21 @@ pub fn rehearse(runner: &Runner, plan: &Value, report: &mut Report) -> Result<()
          audits; nothing is recorded; log: {}",
         log.display()
     ));
+    let original =
+        storage::identity(&log).map_err(|error| refused(format!("{}: {error}", log.display())))?;
     let previous_log = runner.set_log(Some(log.clone()));
     let outcome = (|| {
         let temporary = project_temp(&mut workspace)?;
         let snapshot = publication::snapshot(runner, plan, &mut workspace)?;
-        build_and_smoke(
+        let files = build_and_smoke(
             runner,
             plan,
             &snapshot,
             &workspace.path().join("assets"),
             &temporary,
-        )
+        )?;
+        clean(runner.repo, Some(head))?;
+        Ok(files)
     })();
     runner.set_log(previous_log);
     let mut data = Map::new();
@@ -417,15 +446,7 @@ pub fn rehearse(runner: &Runner, plan: &Value, report: &mut Report) -> Result<()
     data.insert("host".into(), platform().into());
     match &outcome {
         Ok(files) => {
-            // Everything in the workspace is this rehearsal's and its commands have
-            // ended: what they made, the files and the log, goes with it after a pass.
-            let recorded = std::fs::read_dir(workspace.path())
-                .map_err(|error| refused(format!("{}: {error}", workspace.path().display())))
-                .and_then(|entries| {
-                    let made: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
-                    made.iter().try_for_each(|path| workspace.remember(path))
-                });
-            workspace.finish(recorded.is_err(), false);
+            finish_rehearsal(&mut workspace, &log, original, files);
             data.insert("status".into(), "passed".into());
             data.insert("files".into(), json!(files));
             runner.say(&format!(
@@ -682,6 +703,46 @@ mod tests {
     use super::*;
     use crate::process::Cancel;
     use crate::release::repo::Repo;
+
+    #[test]
+    fn rehearsal_discards_child_scratch_without_following_links_or_claiming_extra_files() {
+        let directory = tempfile::tempdir().expect("root");
+        let root = dunce::canonicalize(directory.path()).expect("root");
+        std::fs::create_dir(root.join(".git")).expect("git");
+        let target = root.join("outside");
+        std::fs::create_dir(&target).expect("outside");
+        std::fs::write(target.join("keep"), "outside").expect("target");
+        let cancel = Cancel::new();
+        let repo = Repo::new(root, &cancel);
+        let mut workspace = Scratch::create(&repo, "rehearsal-").expect("workspace");
+        let temp = project_temp(&mut workspace).expect("temp");
+        let link = temp.join("link");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target, &link).expect("symlink");
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(&target, &link).expect("symlink");
+        let log = workspace.path().join("rehearsal.log");
+        std::fs::write(&log, "log").expect("log");
+        let assets = workspace.path().join("assets");
+        created(&assets).expect("assets");
+        let source = workspace.path().join("source");
+        created(&source).expect("source");
+        workspace.remember(&source).expect("source record");
+        let unknown = source.join("unexpected.txt");
+        std::fs::write(&unknown, "keep").expect("unexpected");
+        let foreign = workspace.path().join("foreign.txt");
+        std::fs::write(&foreign, "keep").expect("foreign");
+        finish_rehearsal(&mut workspace, &log, storage::identity(&log).unwrap(), &[]);
+        assert!(!log.exists());
+        assert!(!assets.exists());
+        assert!(!temp.exists());
+        assert_eq!(
+            std::fs::read_to_string(target.join("keep")).unwrap(),
+            "outside"
+        );
+        assert_eq!(std::fs::read_to_string(unknown).unwrap(), "keep");
+        assert_eq!(std::fs::read_to_string(foreign).unwrap(), "keep");
+    }
 
     #[test]
     fn an_attempt_id_is_what_uuid4_hex_spells() {

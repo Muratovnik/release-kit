@@ -67,9 +67,26 @@ pub enum Error {
     NotCarried(String),
 }
 
+const INTERRUPT_ADVICE: &str = "; resume to reconcile the actual remote state";
+
 impl Error {
     fn interrupted() -> Error {
-        Error::Pending("interrupted; resume to reconcile the actual remote state".into())
+        Error::Pending(format!("interrupted{INTERRUPT_ADVICE}"))
+    }
+
+    fn for_action(self, action: Action) -> Self {
+        match (action, self) {
+            (Action::Rehearse, Error::Pending(message)) => {
+                let reason = message
+                    .strip_suffix(repo::REMOTE_TIMEOUT_ADVICE)
+                    .or_else(|| message.strip_suffix(INTERRUPT_ADVICE))
+                    .unwrap_or(&message);
+                Error::Pending(format!(
+                    "{reason}; check the local build and retry release rehearse"
+                ))
+            }
+            (_, error) => error,
+        }
     }
 
     fn code(&self) -> &'static str {
@@ -284,6 +301,7 @@ impl Action {
 pub struct Request<'a> {
     pub root: &'a Path,
     pub action: Action,
+    pub commit: Option<&'a str>,
     pub version: &'a str,
     pub bump: Option<Bump>,
     /// `--prerelease`, withdrawn: every action refuses it, with the reference's messages.
@@ -311,6 +329,7 @@ pub fn run(request: &Request, report: &mut Report) -> u8 {
         &mut held,
         &mut written,
     );
+    let outcome = outcome.map_err(|error| error.for_action(request.action));
     if let Err(error) = &outcome
         && !written
     {
@@ -344,6 +363,9 @@ fn act(
     held: &mut Option<lock::Lock>,
     written: &mut bool,
 ) -> Result<()> {
+    if request.commit.is_some() && request.action != Action::Rehearse {
+        return Err(refused("--commit is accepted only by release rehearse"));
+    }
     let spelled = storage::root_spelling(request.root)
         .map_err(|error| refused(format!("{}: {error}", request.root.display())))?;
     let root = storage::checked(&spelled)?;
@@ -603,14 +625,10 @@ fn rehearse(request: &Request, repo: &Repo, report: &mut Report) -> Result<()> {
         ));
     }
     let runner = checks::Runner::new(repo, request.json);
-    let value = plan::plan(&runner, request.version, false)?;
-    if saved::hosted(&value["settings"]) {
-        return Err(refused(
-            "with publisher = \"github-actions\" the release workflow builds and smokes the \
-             candidate; dispatch it without a tag to rehearse them",
-        ));
-    }
-    local::rehearse(&runner, &value, report)
+    let head = repo.git(&["rev-parse", "HEAD"])?;
+    checks::clean(repo, None)?;
+    let value = plan::rehearsal(repo, request.version, request.commit.unwrap_or(&head))?;
+    local::rehearse(&runner, &value, &head, report)
 }
 
 fn status(request: &Request, repo: &Repo, report: &mut Report) -> Result<()> {
@@ -782,4 +800,24 @@ fn record_abandoned(repo: &Repo, receipt: &mut Value, path: &Path, reason: &str)
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rehearsal_interruption_never_suggests_resuming_publication() {
+        let interrupted = Error::interrupted();
+        let error = interrupted.clone().for_action(Action::Rehearse);
+        assert!(matches!(error, Error::Pending(_)));
+        assert!(
+            error
+                .to_string()
+                .contains("interrupted; check the local build and retry release rehearse")
+        );
+        assert_eq!(interrupted.clone().for_action(Action::Run), interrupted);
+        let cleanup = Error::CleanupUnconfirmed("still running".into());
+        assert_eq!(cleanup.clone().for_action(Action::Rehearse), cleanup);
+    }
 }

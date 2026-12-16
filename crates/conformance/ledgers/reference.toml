@@ -100,5 +100,6 @@
 "update-init-in-a-linked-worktree-under-the-native-guard-re-pins-its-policy-only-with-refresh-guard" = "DIFFERENCES.md#dx-update-4"
 "update-init-refuses-a-tree-with-a-pin-or-a-zipapp-naming-the-update-that-applies" = "DIFFERENCES.md#dx-update-4"
 "update-init-leaves-a-commit-msg-hook-of-the-project-alone-and-warns" = "DIFFERENCES.md#dx-update-4"
+"release-local-rehearse-uses-the-tagged-source-and-config-without-a-remote" = "DIFFERENCES.md#dx-release-2"
 "release-local-rehearse-runs-only-the-build-and-smoke-and-records-nothing" = "DIFFERENCES.md#dx-release-2"
 "release-local-rehearse-a-failed-smoke-keeps-its-workspace-and-records-nothing" = "DIFFERENCES.md#dx-release-2"

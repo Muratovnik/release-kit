@@ -245,6 +245,9 @@ impl Notes {
 #[derive(Debug, Args)]
 #[command(args_override_self = true)]
 struct Release {
+    /// Build this revision with its committed configuration (rehearse only, default HEAD)
+    #[arg(long, value_name = "REV")]
+    commit: Option<String>,
     action: ReleaseAction,
     /// SemVer version or v-prefixed tag; omitted for next
     #[arg(default_value = "")]
@@ -528,6 +531,7 @@ fn run_release(arguments: &Release, json: bool) -> Ended {
     let request = release::Request {
         root: &arguments.root,
         action,
+        commit: arguments.commit.as_deref(),
         version: &arguments.version,
         bump: arguments.bump.map(|bump| match bump {
             BumpArgument::Patch => release::Bump::Patch,
