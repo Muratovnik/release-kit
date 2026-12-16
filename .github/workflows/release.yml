@@ -97,12 +97,13 @@ jobs:
             echo "$archive has digest $actual, not the recorded $sha" >&2
             exit 1
           fi
+          mkdir -p "$directory/bin"
           case "$archive" in
             *.zip)
-              unzip -q "$directory/$archive" -d "$directory/bin"
+              # Git Bash can lack unzip. Use Windows' ZIP-capable tar, as the wrapper does.
+              "$SYSTEMROOT/System32/tar.exe" -xf "$directory/$archive" -C "$directory/bin"
               ;;
             *)
-              mkdir -p "$directory/bin"
               tar -xJf "$directory/$archive" -C "$directory/bin" --strip-components 1
               ;;
           esac
