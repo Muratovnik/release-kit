@@ -8,6 +8,10 @@
 //! and `ready.json`, a copy of the receipt of the attempt that passed. A plan made
 //! afterwards carries the proof of that attempt; the run that publishes it loads the
 //! files again and refuses any that changed.
+//!
+//! `release rehearse` runs the build and smoke of a preparation alone, in a workspace of
+//! its own below `.git/relkit/tmp/`, and records nothing: a project finds out whether
+//! its build and smoke pass before it pays for the gate.
 
 use std::hash::{BuildHasher, Hasher};
 use std::path::{Path, PathBuf};
@@ -286,15 +290,8 @@ fn build(
     directory: &Path,
     attempt: &str,
 ) -> Result<Value> {
-    let repo = runner.repo;
-    let created = |path: &Path| {
-        std::fs::create_dir(path).map_err(|error| refused(format!("{}: {error}", path.display())))
-    };
     created(&workspace.path().join("runtime"))?;
-    let temporary = workspace.path().join("project-temp");
-    created(&temporary)?;
-    workspace.remember(&temporary)?;
-    workspace.scratch(&temporary)?;
+    let temporary = project_temp(workspace)?;
     local_checks(runner, plan, workspace.path(), no_download, &mut |_, _| {
         Ok(())
     })?;
@@ -303,6 +300,48 @@ fn build(
     std::fs::create_dir_all(attempt_folder.parent().unwrap_or(attempt_folder))
         .and_then(|()| std::fs::create_dir(attempt_folder))
         .map_err(|error| refused(format!("{}: {error}", attempt_folder.display())))?;
+    let files = build_and_smoke(runner, plan, &snapshot, directory, &temporary)?;
+    let version = text(&plan["version"]).to_owned();
+    let replanned = runner.stage("preflight", || planning::plan(runner, &version, false))?;
+    if &replanned != plan {
+        return Err(refused("release plan changed during preparation"));
+    }
+    Ok(json!({
+        "schema": 1,
+        "kind": "local",
+        "attempt": attempt,
+        "plan_sha256": canonical::fingerprint(plan),
+        "host": platform(),
+        "files": files,
+    }))
+}
+
+/// Make the directory `path`, refused when it exists or cannot be made.
+fn created(path: &Path) -> Result<()> {
+    std::fs::create_dir(path).map_err(|error| refused(format!("{}: {error}", path.display())))
+}
+
+/// The project commands' temporary directory in `workspace`, `{temp}`: their scratch,
+/// kept after a failure for inspection.
+fn project_temp(workspace: &mut Scratch) -> Result<PathBuf> {
+    let temporary = workspace.path().join("project-temp");
+    created(&temporary)?;
+    workspace.remember(&temporary)?;
+    workspace.scratch(&temporary)?;
+    Ok(temporary)
+}
+
+/// The build of `plan` from `snapshot` into `directory`, its files checked against the
+/// planned assets, then the smoke of those files, which must leave them unchanged, and
+/// the checkout still clean at the planned commit. The files, as the receipt lists them.
+/// A preparation and a rehearsal run this same sequence.
+fn build_and_smoke(
+    runner: &Runner,
+    plan: &Value,
+    snapshot: &Path,
+    directory: &Path,
+    temporary: &Path,
+) -> Result<Vec<Value>> {
     let settings = &plan["settings"];
     let configured = |key: &str| -> Vec<Vec<String>> {
         serde_json::from_value(settings[key].clone()).unwrap_or_default()
@@ -318,9 +357,9 @@ fn build(
             plan,
             &Phase {
                 commands: &build,
-                source: &snapshot,
+                source: snapshot,
                 assets: directory,
-                temporary: &temporary,
+                temporary,
                 stage: "build",
             },
         )?;
@@ -331,29 +370,91 @@ fn build(
         plan,
         &Phase {
             commands: &configured("smoke"),
-            source: &snapshot,
+            source: snapshot,
             assets: directory,
-            temporary: &temporary,
+            temporary,
             stage: "candidate-smoke",
         },
     )?;
     if inventory(plan, directory)? != files {
         return Err(refused("candidate files changed during smoke"));
     }
-    clean(repo, plan["sha"].as_str())?;
-    let version = text(&plan["version"]).to_owned();
-    let replanned = runner.stage("preflight", || planning::plan(runner, &version, false))?;
-    if &replanned != plan {
-        return Err(refused("release plan changed during preparation"));
+    clean(runner.repo, plan["sha"].as_str())?;
+    Ok(files)
+}
+
+/// Rehearse the local candidate of `plan`, a plan made without a candidate: the build
+/// and smoke a preparation runs, in a workspace of their own, with neither the gate
+/// before them nor anything recorded after. Nothing is written outside the workspace,
+/// which a pass removes; a failure keeps it, with the log of the commands.
+/// `data.rehearsal` describes the outcome.
+pub fn rehearse(runner: &Runner, plan: &Value, report: &mut Report) -> Result<()> {
+    let tag = text(&plan["tag"]).to_owned();
+    let mut workspace = Scratch::create(runner.repo, "rehearsal-")?;
+    let log = workspace.path().join("rehearsal.log");
+    std::fs::File::create(&log).map_err(|error| refused(format!("{}: {error}", log.display())))?;
+    runner.say(&format!(
+        "relkit release: rehearsal of {tag}: build and smoke only, without the checks or \
+         audits; nothing is recorded; log: {}",
+        log.display()
+    ));
+    let previous_log = runner.set_log(Some(log.clone()));
+    let outcome = (|| {
+        let temporary = project_temp(&mut workspace)?;
+        let snapshot = publication::snapshot(runner, plan, &mut workspace)?;
+        build_and_smoke(
+            runner,
+            plan,
+            &snapshot,
+            &workspace.path().join("assets"),
+            &temporary,
+        )
+    })();
+    runner.set_log(previous_log);
+    let mut data = Map::new();
+    data.insert("tag".into(), tag.clone().into());
+    data.insert("sha".into(), plan["sha"].clone());
+    data.insert("host".into(), platform().into());
+    match &outcome {
+        Ok(files) => {
+            // Everything in the workspace is this rehearsal's and its commands have
+            // ended: what they made, the files and the log, goes with it after a pass.
+            let recorded = std::fs::read_dir(workspace.path())
+                .map_err(|error| refused(format!("{}: {error}", workspace.path().display())))
+                .and_then(|entries| {
+                    let made: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+                    made.iter().try_for_each(|path| workspace.remember(path))
+                });
+            workspace.finish(recorded.is_err(), false);
+            data.insert("status".into(), "passed".into());
+            data.insert("files".into(), json!(files));
+            runner.say(&format!(
+                "relkit release: rehearsed {tag}: build and smoke passed; nothing recorded"
+            ));
+        }
+        Err(error) => {
+            let unconfirmed = matches!(error, Error::CleanupUnconfirmed(_));
+            workspace.finish(true, unconfirmed);
+            let kept = report_retained(Some(workspace.path()));
+            data.insert(
+                "status".into(),
+                if unconfirmed {
+                    "cleanup-unconfirmed"
+                } else {
+                    "failed"
+                }
+                .into(),
+            );
+            data.insert("log".into(), log.to_string_lossy().into_owned().into());
+            data.insert("retained".into(), json!(kept));
+            eprintln!(
+                "relkit release: rehearsal failed; nothing was recorded; log: {}",
+                log.display()
+            );
+        }
     }
-    Ok(json!({
-        "schema": 1,
-        "kind": "local",
-        "attempt": attempt,
-        "plan_sha256": canonical::fingerprint(plan),
-        "host": platform(),
-        "files": files,
-    }))
+    report.data.insert("rehearsal".into(), Value::Object(data));
+    outcome.map(drop)
 }
 
 /// Where the publication of a run stands, as reconciliation found it: what a run, or a

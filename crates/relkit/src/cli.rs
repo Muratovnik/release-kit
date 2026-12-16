@@ -284,6 +284,7 @@ struct Release {
 enum ReleaseAction {
     Next,
     Prepare,
+    Rehearse,
     Bundle,
     Promote,
     Draft,
@@ -421,8 +422,8 @@ const COMMANDS: &[(&str, &[&str])] = &[
     (
         "release",
         &[
-            "next", "prepare", "bundle", "promote", "draft", "plan", "run", "resume", "status",
-            "verify", "notes", "abandon", "unlock",
+            "next", "prepare", "rehearse", "bundle", "promote", "draft", "plan", "run", "resume",
+            "status", "verify", "notes", "abandon", "unlock",
         ],
     ),
     ("update", &[]),
@@ -510,6 +511,7 @@ fn run_release(arguments: &Release, json: bool) -> Ended {
     let action = match arguments.action {
         ReleaseAction::Next => release::Action::Next,
         ReleaseAction::Prepare => release::Action::Prepare,
+        ReleaseAction::Rehearse => release::Action::Rehearse,
         ReleaseAction::Bundle => release::Action::Bundle,
         ReleaseAction::Promote => release::Action::Promote,
         ReleaseAction::Draft => release::Action::Draft,

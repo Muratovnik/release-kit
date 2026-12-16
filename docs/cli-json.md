@@ -221,6 +221,11 @@ rewrites an installed guard with the pin and keeps no backup: Git holds the prev
 where applicable, outcome and receipt/log paths. Passing preparation appears in
 subsequent `data.plan.candidate`; it never creates a stable tag.
 
+`release rehearse` returns `data.rehearsal`: `status` (`passed`, `failed` or
+`cleanup-unconfirmed`), `tag`, `sha` and `host`; a pass adds `files`, each with
+`name`, `size` and `digest`, and a failure adds the kept `log` and `retained`, the
+files its workspace kept. It writes no receipt, so nothing appears in a later plan.
+
 `release plan` returns `data.plan`, including `plan_sha256`, pinned SHA,
 predecessor, exact refspecs, assets, future actions, `workflow_jobs`
 (declared/unverified/optional), planning `host` and operator `caveats`. Caveats

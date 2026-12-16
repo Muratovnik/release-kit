@@ -7,7 +7,8 @@
 //! committed inputs it pinned, contacting no host; `release unlock` removes a lock whose
 //! owner is provably gone; `release abandon` records that an unpublished attempt ends.
 //! `release plan` shows what a release of a version would do (`plan`), `release prepare`
-//! builds and smokes its local candidate (`local`), and `release run`, `resume` and
+//! builds and smokes its local candidate (`local`), `release rehearse` runs only that
+//! build and smoke and records nothing, and `release run`, `resume` and
 //! `verify` publish it with a local publisher and verify the publication
 //! (`publication`). `release notes` republishes a published release's notes from a later
 //! committed changelog entry (`republish`).
@@ -245,6 +246,7 @@ pub enum Action {
     Next,
     Plan,
     Prepare,
+    Rehearse,
     Bundle,
     Promote,
     Draft,
@@ -263,6 +265,7 @@ impl Action {
             Action::Next => "next",
             Action::Plan => "plan",
             Action::Prepare => "prepare",
+            Action::Rehearse => "rehearse",
             Action::Bundle => "bundle",
             Action::Promote => "promote",
             Action::Draft => "draft",
@@ -350,6 +353,7 @@ fn act(
         Action::Next => next(request, &repo, report),
         Action::Plan => show(request, &repo, report),
         Action::Prepare => prepare(request, &repo, report, held),
+        Action::Rehearse => rehearse(request, &repo, report),
         Action::Bundle | Action::Promote | Action::Draft => {
             tagged(request)?;
             actions::helper(request, &repo, report)
@@ -585,6 +589,28 @@ fn prepare(
         return Err(refused("local preparation needs no --ci-run"));
     }
     local::prepare(&runner, &value, request.no_download, report)
+}
+
+/// `release rehearse`: the build and smoke of the local candidate of the version, as
+/// `release prepare` runs them, without the gate before them, the release lock or any
+/// record after them.
+fn rehearse(request: &Request, repo: &Repo, report: &mut Report) -> Result<()> {
+    tagged(request)?;
+    if request.publish || !request.plan_hash.is_empty() || request.no_download {
+        return Err(refused(
+            "rehearse runs only the build and smoke and records nothing; --publish, \
+             --plan-hash and --no-download are not accepted",
+        ));
+    }
+    let runner = checks::Runner::new(repo, request.json);
+    let value = plan::plan(&runner, request.version, false)?;
+    if saved::hosted(&value["settings"]) {
+        return Err(refused(
+            "with publisher = \"github-actions\" the release workflow builds and smokes the \
+             candidate; dispatch it without a tag to rehearse them",
+        ));
+    }
+    local::rehearse(&runner, &value, report)
 }
 
 fn status(request: &Request, repo: &Repo, report: &mut Report) -> Result<()> {

@@ -75,6 +75,7 @@ fixtures; no live publication of a release without files has been recorded here.
 
 ```bash
 relkit release next --bump patch
+relkit release rehearse 1.0.0
 relkit release prepare 1.0.0
 relkit release plan 1.0.0
 relkit release run 1.0.0 --publish --plan-hash REVIEWED
@@ -86,6 +87,18 @@ relkit release notes 1.0.0 --publish
 `release notes` republishes the notes of a release published to GitHub from a
 changelog entry rewritten and committed later; the directory publisher refuses it.
 See [republish the notes of a published release](release-coordinator.md#republish-the-notes-of-a-published-release).
+
+`release rehearse` runs only the build and smoke of a preparation, so a failing
+build or smoke shows up before you pay for the checks and audits. It plans the
+version as prepare does and refuses what the plan refuses, then builds from the same
+Git-free snapshot with the same placeholders, environment and `command_timeout`,
+checks the files against `assets` and the checksum file, runs the smoke and checks
+that the checkout is still clean. It runs no `checks` and no audit, takes no release
+lock and writes no receipt or tag. Its workspace lies below `.git/relkit/tmp/`: a
+pass removes it, a failure keeps it with `rehearsal.log` and what the commands left
+there. A passing rehearsal is not a candidate: prepare still runs the whole gate.
+With `publisher = "github-actions"` the release workflow builds the candidate, and
+rehearse refuses.
 
 Prepare runs checks, publication audits, build and smoke before creating a release
 tag. Its receipt binds source SHA, settings, version and all file sizes/digests.
