@@ -3,8 +3,10 @@
 //! input and exit code passed through.
 //!
 //! Standard output is one JSON line: `args`, the arguments as received; `exe`, the path
-//! it runs from; `cwd`, its working directory; `stdin`, the bytes read when the first argument
-//! is `--read-stdin`, else null. Standard error says `wrapped relkit ran`. It exits with
+//! it runs from; `cwd`, its working directory; `stdin`, the byte count for
+//! `--read-stdin`, else null. WRAPPED_RELKIT_BULK adds a large line on standard
+//! error and a large JSON field to fill both pipes before either closes.
+//! Standard error says `wrapped relkit ran`. It exits with
 //! `WRAPPED_RELKIT_EXIT`, 0 when that is not set.
 
 use std::io::Read;
@@ -22,11 +24,16 @@ fn main() -> ExitCode {
     let executable = std::env::current_exe()
         .map(|path| path.display().to_string())
         .unwrap_or_default();
+    let bulk = std::env::var_os("WRAPPED_RELKIT_BULK").map(|_| "x".repeat(131_072));
+    if let Some(text) = &bulk {
+        eprintln!("{text} end of diagnostic");
+    }
     println!(
         "{}",
         serde_json::json!({
             "args": arguments, "exe": executable, "stdin": stdin,
             "cwd": std::env::current_dir().ok(),
+            "bulk": bulk,
         })
     );
     eprintln!("wrapped relkit ran");

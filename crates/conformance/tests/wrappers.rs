@@ -211,6 +211,44 @@ fn refuses_a_non_filesystem_location(shell: &Shell) -> Outcome {
     .refused(&["FileSystem", "Environment"])
 }
 
+fn redirects_a_release_plan_and_diagnostics(shell: &Shell) -> Outcome {
+    let tree = host_tree()?;
+    place_entry(&tree.entry(), b"")?;
+    let run = powershell(
+        &tree,
+        shell,
+        r#"
+$ErrorActionPreference = 'Stop'
+$env:WRAPPED_RELKIT_EXIT = '7'
+$env:WRAPPED_RELKIT_BULK = '1'
+& ./.github/relkit.ps1 release plan 'a b' --json > plan.json 2> diag.log
+if ($LASTEXITCODE -ne 7) { throw 'lost exit code' }
+$plan = Get-Content -Raw plan.json | ConvertFrom-Json
+if ($plan.args.Count -ne 4 -or $plan.args[2] -ne 'a b') { throw 'wrong arguments' }
+if ($plan.bulk.Length -ne 131072) { throw 'incomplete plan' }
+if (!(Select-String -Quiet -SimpleMatch 'diagnostic' diag.log)) { throw 'incomplete diagnostic' }
+Remove-Item Env:WRAPPED_RELKIT_BULK
+if (!(Select-String -Quiet -SimpleMatch 'wrapped relkit ran' diag.log)) { throw 'lost stderr' }
+& ./.github/relkit.ps1 --json *> all.log
+if (!(Select-String -Quiet -SimpleMatch 'wrapped relkit ran' all.log) -or
+    !(Select-String -Quiet -SimpleMatch '--json' all.log)) { throw 'missing combined output' }
+exit $LASTEXITCODE
+"#,
+    )?;
+    ensure(
+        run.code == Some(7) && run.stdout.is_empty() && run.stderr.is_empty(),
+        || {
+            let tail = &run.stderr[run.stderr.len().saturating_sub(1024)..];
+            format!(
+                "exit {:?}, leaked {} stdout bytes, stderr ends with {}",
+                run.code,
+                run.stdout.len(),
+                String::from_utf8_lossy(tail)
+            )
+        },
+    )
+}
+
 fn xdg_cache_home_moves_the_cache(shell: &Shell) -> Outcome {
     let tree = host_tree()?;
     let base = tree.scratch.base.join("xdg");
@@ -746,6 +784,11 @@ enum Applies {
 type CaseFn = fn(&Shell) -> Outcome;
 
 const CASES: &[(&str, CaseFn, Applies)] = &[
+    (
+        "redirects_a_release_plan_and_diagnostics",
+        redirects_a_release_plan_and_diagnostics,
+        Applies::PowerShell,
+    ),
     (
         "runs_in_the_pushed_location",
         runs_in_the_pushed_location,
