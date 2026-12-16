@@ -164,12 +164,89 @@ fn a_hit_runs_the_entry_without_the_network(shell: &Shell) -> Outcome {
 
     ensure(run.code == Some(0), || format!("{run}"))?;
     ran_entry(&run, &tree.entry(), &["hit", "--json"])?;
+    check_directory(&run, &tree.root)?;
     ensure(tree.requests().is_empty(), || {
         format!("requests {:?}", tree.requests())
     })?;
     ensure(!tree.partial().exists(), || {
         "a hit touched the staging directory".to_owned()
     })
+}
+
+fn check_directory(run: &Run, expected: &Path) -> Outcome {
+    let report = run.report()?;
+    let cwd = Path::new(report["cwd"].as_str().unwrap_or_default());
+    ensure(same_file(cwd, expected), || {
+        format!("ran in {}, expected {}", cwd.display(), expected.display())
+    })
+}
+
+fn powershell(tree: &Tree, shell: &Shell, script: &str) -> Result<Run, String> {
+    let mut command = tree.shell_command(shell, &[])?;
+    command.args(["-Command", script]);
+    tree.run_command(command, b"")
+}
+
+fn runs_in_the_pushed_location(shell: &Shell) -> Outcome {
+    let tree = host_tree()?;
+    place_entry(&tree.entry(), b"")?;
+    tree.write("other repo/marker", b"")?;
+    let run = powershell(
+        &tree,
+        shell,
+        "Push-Location 'other repo'; & ../.github/relkit.ps1 --json; exit $LASTEXITCODE",
+    )?;
+    ensure(run.code == Some(0), || format!("{run}"))?;
+    check_directory(&run, &tree.root.join("other repo"))
+}
+
+fn refuses_a_non_filesystem_location(shell: &Shell) -> Outcome {
+    let tree = host_tree()?;
+    place_entry(&tree.entry(), b"")?;
+    powershell(
+        &tree,
+        shell,
+        "$p = Resolve-Path ./.github/relkit.ps1; Set-Location Env:; & $p.Path; exit $LASTEXITCODE",
+    )?
+    .refused(&["FileSystem", "Environment"])
+}
+
+fn redirects_a_release_plan_and_diagnostics(shell: &Shell) -> Outcome {
+    let tree = host_tree()?;
+    place_entry(&tree.entry(), b"")?;
+    let run = powershell(
+        &tree,
+        shell,
+        r#"
+$ErrorActionPreference = 'Stop'
+$env:WRAPPED_RELKIT_EXIT = '7'
+$env:WRAPPED_RELKIT_BULK = '1'
+& ./.github/relkit.ps1 release plan 'a b' --json > plan.json 2> diag.log
+if ($LASTEXITCODE -ne 7) { throw 'lost exit code' }
+$plan = Get-Content -Raw plan.json | ConvertFrom-Json
+if ($plan.args.Count -ne 4 -or $plan.args[2] -ne 'a b') { throw 'wrong arguments' }
+if ($plan.bulk.Length -ne 131072) { throw 'incomplete plan' }
+if (!(Select-String -Quiet -SimpleMatch 'diagnostic' diag.log)) { throw 'incomplete diagnostic' }
+Remove-Item Env:WRAPPED_RELKIT_BULK
+if (!(Select-String -Quiet -SimpleMatch 'wrapped relkit ran' diag.log)) { throw 'lost stderr' }
+& ./.github/relkit.ps1 --json *> all.log
+if (!(Select-String -Quiet -SimpleMatch 'wrapped relkit ran' all.log) -or
+    !(Select-String -Quiet -SimpleMatch '--json' all.log)) { throw 'missing combined output' }
+exit $LASTEXITCODE
+"#,
+    )?;
+    ensure(
+        run.code == Some(7) && run.stdout.is_empty() && run.stderr.is_empty(),
+        || {
+            let tail = &run.stderr[run.stderr.len().saturating_sub(1024)..];
+            format!(
+                "exit {:?}, leaked {} stdout bytes, stderr ends with {}",
+                run.code,
+                run.stdout.len(),
+                String::from_utf8_lossy(tail)
+            )
+        },
+    )
 }
 
 fn xdg_cache_home_moves_the_cache(shell: &Shell) -> Outcome {
@@ -695,6 +772,7 @@ fn wget_downloads_when_there_is_no_curl(shell: &Shell) -> Outcome {
 #[derive(Clone, Copy)]
 enum Applies {
     Everywhere,
+    PowerShell,
     /// Linux, and Git Bash standing for it.
     LinuxSystems,
     Linux,
@@ -706,6 +784,21 @@ enum Applies {
 type CaseFn = fn(&Shell) -> Outcome;
 
 const CASES: &[(&str, CaseFn, Applies)] = &[
+    (
+        "redirects_a_release_plan_and_diagnostics",
+        redirects_a_release_plan_and_diagnostics,
+        Applies::PowerShell,
+    ),
+    (
+        "runs_in_the_pushed_location",
+        runs_in_the_pushed_location,
+        Applies::PowerShell,
+    ),
+    (
+        "refuses_a_non_filesystem_location",
+        refuses_a_non_filesystem_location,
+        Applies::PowerShell,
+    ),
     (
         "a_miss_downloads_checks_publishes_and_runs_the_entry",
         a_miss_downloads_checks_publishes_and_runs_the_entry,
@@ -801,6 +894,7 @@ const CASES: &[(&str, CaseFn, Applies)] = &[
 fn applies(applies: Applies, shell: &Shell) -> bool {
     match applies {
         Applies::Everywhere => true,
+        Applies::PowerShell => shell.kind == Kind::PowerShell,
         Applies::Linux => cfg!(target_os = "linux"),
         Applies::LinuxSh => cfg!(target_os = "linux") && shell.kind == Kind::Sh,
         Applies::LinuxSystems => {
