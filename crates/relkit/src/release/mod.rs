@@ -152,10 +152,9 @@ impl<'a> Publisher<'a> {
             Kind::Directory => {
                 Publisher::Directory(Directory::new(&repo.root, &release.directory)?)
             }
-            Kind::Github | Kind::GithubActions => Publisher::GitHub(GitHub {
-                repo,
-                repository: release.repository.clone(),
-            }),
+            Kind::Github | Kind::GithubActions => {
+                Publisher::GitHub(GitHub::new(repo, release.repository.clone()))
+            }
         })
     }
 
@@ -592,10 +591,10 @@ fn prepare(
     let runner = checks::Runner::new(repo, request.json);
     let value = plan::plan(&runner, request.version, false)?;
     if saved::hosted(&value["settings"]) {
-        let github = GitHub {
+        let github = GitHub::new(
             repo,
-            repository: saved::from_plan(&value["settings"])?.release.repository,
-        };
+            saved::from_plan(&value["settings"])?.release.repository,
+        );
         return actions::prepare(
             &runner,
             &github,

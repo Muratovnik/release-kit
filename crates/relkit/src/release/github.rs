@@ -5,7 +5,7 @@
 //! the credential; relkit never sees it.
 
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -27,12 +27,22 @@ fn transfer_timeout(size: u64) -> Duration {
 }
 
 /// `release.repository` on github.com, read through `gh api`.
+#[derive(Clone)]
 pub struct GitHub<'a> {
     pub repo: &'a Repo<'a>,
     pub repository: String,
+    pub(super) poll_deadline: Option<Instant>,
 }
 
-impl GitHub<'_> {
+impl<'a> GitHub<'a> {
+    pub fn new(repo: &'a Repo<'a>, repository: String) -> Self {
+        Self {
+            repo,
+            repository,
+            poll_deadline: None,
+        }
+    }
+
     /// `GET repos/OWNER/REPO<suffix>`, every page when `pages`; `None` for a 404 when the
     /// resource is `optional`.
     fn api(&self, suffix: &str, optional: bool, pages: bool) -> Result<Option<Value>> {
@@ -65,18 +75,16 @@ impl GitHub<'_> {
         if pages {
             arguments.extend(["--paginate", "--slurp"]);
         }
-        let ran = self.repo.run("gh", &arguments, TIMEOUT)?;
+        let run = |timeout| self.repo.run("gh", &arguments, timeout);
+        let ran = match (method, self.poll_deadline) {
+            ("GET", Some(deadline)) => poll_ci(deadline, run, |delay| {
+                super::actions::pause(self.repo, delay)
+            })?,
+            _ => run(TIMEOUT)?,
+        };
         if ran.code != 0 {
             // gh writes the API's error body to standard output.
-            let status = serde_json::from_slice::<Value>(&ran.stdout)
-                .ok()
-                .and_then(|body| body.get("status").cloned());
-            let missing = match status {
-                Some(Value::String(text)) => text == "404",
-                Some(Value::Number(number)) => number.as_i64() == Some(404),
-                _ => false,
-            };
-            if optional && missing {
+            if optional && body_status(&ran) == Some(404) {
                 return Ok(None);
             }
             return Err(refused(format!("gh {}", exited(ran.code))));
@@ -446,8 +454,8 @@ impl GitHub<'_> {
 
     /// Every page of the list at `suffix`.
     fn pages(&self, suffix: &str) -> Result<Vec<Value>> {
-        match self.api(suffix, false, true)?.unwrap_or_default() {
-            Value::Array(pages) => Ok(pages),
+        match self.api(suffix, false, true)? {
+            Some(Value::Array(pages)) => Ok(pages),
             _ => Err(refused("gh returned no list of pages")),
         }
     }
@@ -578,6 +586,59 @@ impl Provenance<'_> {
     }
 }
 
+fn body_status(ran: &Ran) -> Option<u16> {
+    serde_json::from_slice::<Value>(&ran.stdout)
+        .ok()
+        .and_then(|body| match &body["status"] {
+            Value::Number(code) => u16::try_from(code.as_u64()?).ok(),
+            Value::String(code) if code.len() == 3 => code.parse().ok(),
+            _ => None,
+        })
+}
+
+fn gateway_error(ran: &Ran) -> Option<u16> {
+    if ran.code == 0 {
+        return None;
+    }
+    let status = body_status(ran).or_else(|| {
+        let stderr = String::from_utf8_lossy(&ran.stderr);
+        let (_, status) = stderr.trim_end().rsplit_once("(HTTP ")?;
+        status.strip_suffix(')')?.parse().ok()
+    })?;
+    matches!(status, 502..=504).then_some(status)
+}
+
+fn poll_ci(
+    deadline: Instant,
+    mut read: impl FnMut(Duration) -> Result<Ran>,
+    mut pause: impl FnMut(Duration) -> Result<()>,
+) -> Result<Ran> {
+    // Keep the initial observation even with a zero wait. Only retries spend
+    // the remaining polling budget. Repo logs every response before we retry.
+    let mut ran = read(TIMEOUT)?;
+    let Some(first) = gateway_error(&ran) else {
+        return Ok(ran);
+    };
+    for delay in [Duration::from_secs(1), Duration::from_secs(2)] {
+        if deadline.saturating_duration_since(Instant::now()) <= delay {
+            break;
+        }
+        pause(delay)?;
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        ran = read(remaining.min(TIMEOUT))?;
+        if gateway_error(&ran).is_none() {
+            return Ok(ran);
+        }
+    }
+    Err(refused(format!(
+        "gh {} (first CI read failed with HTTP {first})",
+        exited(ran.code)
+    )))
+}
+
 /// The items under `key` of every page of a list.
 fn listed(pages: &[Value], key: &str) -> Vec<Value> {
     pages
@@ -636,6 +697,78 @@ fn quote(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn response(code: i64, stdout: &str, stderr: &str) -> Ran {
+        Ran {
+            code,
+            stdout: stdout.into(),
+            stderr: stderr.into(),
+        }
+    }
+
+    #[test]
+    fn a_single_503_does_not_require_a_manual_resume_after_tag_push() {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut responses = [
+            response(
+                1,
+                "",
+                "gh: No server is currently available to service your request (HTTP 503)\n",
+            ),
+            response(0, "[]", ""),
+        ]
+        .into_iter();
+        let mut timeouts = Vec::new();
+        let result = poll_ci(
+            deadline,
+            |timeout| {
+                timeouts.push(timeout);
+                Ok(responses.next().expect("unexpected extra read"))
+            },
+            |_| Ok(()),
+        )
+        .expect("recovered");
+        assert_eq!(result.stdout, b"[]");
+        assert_eq!(timeouts.len(), 2);
+        assert!(timeouts[1] <= Duration::from_secs(30));
+    }
+
+    #[test]
+    fn persistent_gateway_errors_keep_the_first_status_and_stop_at_the_budget() {
+        for (seconds, expected) in [(0, 1), (30, 3)] {
+            let mut reads = 0;
+            let mut delays = Vec::new();
+            let result = poll_ci(
+                Instant::now() + Duration::from_secs(seconds),
+                |_| {
+                    reads += 1;
+                    Ok(match reads {
+                        1 => response(1, r#"{"status":"503"}"#, ""),
+                        2 => response(1, r#"{"status":502}"#, ""),
+                        _ => response(1, "", "gh: Gateway Timeout (HTTP 504)"),
+                    })
+                },
+                |delay| {
+                    delays.push(delay.as_secs());
+                    Ok(())
+                },
+            );
+            assert!(matches!(result, Err(Error::Refused(message)) if message.contains("HTTP 503")));
+            assert_eq!(reads, expected);
+            assert_eq!(delays, [1, 2][..expected - 1]);
+        }
+    }
+
+    #[test]
+    fn other_ci_responses_do_not_retry() {
+        for ran in [
+            response(1, "", "gh: Forbidden (HTTP 403)"),
+            response(1, "", "gh: transport failed"),
+            response(0, "[]", "warning (HTTP 503)"),
+        ] {
+            assert_eq!(gateway_error(&ran), None);
+        }
+    }
 
     #[test]
     fn a_large_asset_has_time_to_transfer_at_the_minimum_rate() {

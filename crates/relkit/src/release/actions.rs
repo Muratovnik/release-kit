@@ -688,10 +688,7 @@ pub fn helper(request: &Request, repo: &Repo, report: &mut Report) -> Result<()>
     if release.publisher != Kind::GithubActions {
         return Err(refused("CI helpers require publisher = github-actions"));
     }
-    let github = GitHub {
-        repo,
-        repository: release.repository.clone(),
-    };
+    let github = GitHub::new(repo, release.repository.clone());
     let runner = Runner::new(repo, request.json);
     let data = match request.action {
         super::Action::Bundle => bundle(repo, request.version, &directory)?,
@@ -886,7 +883,7 @@ pub fn wait(
 }
 
 /// Sleep for `duration`, ended early by an interruption.
-fn pause(repo: &Repo, duration: Duration) -> Result<()> {
+pub(super) fn pause(repo: &Repo, duration: Duration) -> Result<()> {
     let until = Instant::now() + duration;
     loop {
         if repo.cancel.requested() {

@@ -443,13 +443,12 @@ fn publish_and_verify(
             )?;
         }
         let published = if saved::hosted(&value["settings"]) {
-            let github = GitHub {
-                repo,
-                repository: settings.release.repository.clone(),
-            };
             let timeout = value["settings"]["timeout"].as_f64().unwrap_or_default();
             let deadline = Instant::now() + Duration::from_secs_f64(timeout.max(0.0));
             let directory = workspace.path().to_path_buf();
+            let mut github = GitHub::new(repo, settings.release.repository.clone());
+            github.poll_deadline = Some(deadline);
+            let store = Publisher::GitHub(github.clone());
             runner.stage("ci", || {
                 actions::wait(
                     runner, &store, &github, state, path, deadline, verify, &directory,
@@ -608,10 +607,10 @@ fn prepare_and_bind(
     runner.set_run_log(Some(run_log.to_path_buf()));
     let mut held = None;
     if hosted {
-        let github = GitHub {
-            repo: runner.repo,
-            repository: saved::from_plan(&base["settings"])?.release.repository,
-        };
+        let github = GitHub::new(
+            runner.repo,
+            saved::from_plan(&base["settings"])?.release.repository,
+        );
         held = actions::prepare(
             runner,
             &github,
@@ -935,10 +934,7 @@ fn prepare(
     let release = saved::from_plan(&plan["settings"])?.release;
     let mut candidate_assets = None;
     if saved::hosted(&plan["settings"]) {
-        let github = GitHub {
-            repo,
-            repository: release.repository.clone(),
-        };
+        let github = GitHub::new(repo, release.repository.clone());
         // Files this invocation's preparation checked are checked again from disk, after
         // only the drift checks the gate ends with; otherwise the gate runs and the
         // candidate is downloaded again.
@@ -1768,10 +1764,10 @@ mod tests {
     fn verify_refuses_a_hosted_body_that_is_not_the_expected_notes() {
         let cancel = crate::process::Cancel::new();
         let repo = Repo::new(PathBuf::from("/nonexistent"), &cancel);
-        let store = Publisher::GitHub(super::super::github::GitHub {
-            repo: &repo,
-            repository: "example/project".into(),
-        });
+        let store = Publisher::GitHub(super::super::github::GitHub::new(
+            &repo,
+            "example/project".into(),
+        ));
         let plan = json!({"version": "1.0.0", "tag": "v1.0.0", "assets": []});
         // The body is decided before anything is asked of GitHub.
         let refusal = published_identity(
