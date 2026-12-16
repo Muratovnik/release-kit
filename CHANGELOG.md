@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [1.1.2](https://github.com/Muratovnik/release-kit/compare/v1.1.1...v1.1.2) (2026-12-16)
+
+### Bug Fixes
+
+- **release:** retry temporary GitHub gateway errors while waiting for CI ([e23967b](https://github.com/Muratovnik/release-kit/commit/e23967bf2d40db782037ceabfb08c57258418897))
+
 ## [1.1.1](https://github.com/Muratovnik/release-kit/compare/v1.1.0...v1.1.1) (2026-12-16)
 
 ### Bug Fixes
