@@ -1,0 +1,69 @@
+description = """
+The staged audit run by the project's own pre-commit hook of a real `git commit --all`,
+where Git keeps the index of the commit in a lock file and names it in GIT_INDEX_FILE:
+the audit judges that index, and nothing it made in `.git/relkit/tmp` is left, whether it
+lets the commit through or refuses it for a private value."""
+
+[fixture]
+remote = true
+mirror = true
+pin_layout = true
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[fixture.private]
+".publication-private-values" = "Someservice\n"
+
+[[fixture.commits]]
+message = "docs: start the project"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n"
+
+[fixture.git_dir."hooks/pre-commit"]
+text = '''
+#!/bin/sh
+echo "index of the commit: $(basename "$GIT_INDEX_FILE")"
+exec .github/relkit audit --staged
+'''
+executable = true
+
+[[steps]]
+program = "relkit-case-command"
+args = ["write", "${root}/README.md", "# Example\n\nA line.\n"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["commit", "--quiet", "--all", "--message", "docs: add a line"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+[steps.expect]
+exit = 0
+stderr = ["index of the commit: index.lock", "relkit audit: passed"]
+files_absent = [".git/relkit/tmp/*"]
+
+[[steps]]
+program = "relkit-case-command"
+args = ["write", "${root}/README.md", "# Example\n\nRuns on Someservice.\n"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "git"
+args = ["commit", "--quiet", "--all", "--message", "docs: name the service"]
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
+RELKIT_PRIVATE_ROOT = "${private}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+[steps.expect]
+exit = 1
+stderr = ["index of the commit: index.lock", "relkit audit: failed"]
+files_absent = [".git/relkit/tmp/*"]

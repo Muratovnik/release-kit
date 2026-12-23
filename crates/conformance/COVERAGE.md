@@ -180,6 +180,7 @@ whatever the worktree holds. The harness stages changes without committing them 
 | `--strict` with `--staged`: the indexed baseline's findings fail | port | `staged-strict-fails-on-a-baseline-the-index-records` |
 | `--owner` with `--staged`: owner values in the indexed bytes, the pre-push guard required, the commit guard a warning | port | `staged-owner-audit-judges-the-index-and-requires-the-guard` |
 | `--owner` with `--staged`: the pre-push guard is checked against the worktree's relkit.toml, and cannot be verified when that copy does not load | port | `staged-owner-guard-with-an-unloadable-worktree-policy-cannot-be-verified` |
+| run by a pre-commit hook of `git commit --all`, where Git names the commit's index in `GIT_INDEX_FILE`: that index is judged, and nothing stays in `.git/relkit/tmp` after a pass or a refusal | port | `staged-from-a-commit-hook-leaves-no-workspace` |
 | text output and `--json` | port | `staged-policy-is-read-from-the-index` (text), every other index case (`--json`) |
 | the indexed bytes are read in pieces bounded by bytes, one Git process each, not one per file | not black-box | the Rust unit tests in `crates/relkit/src/exposure/index.rs` |
 | a worktree junction or symlinked directory does not change the index audit | not black-box | portable fixtures cannot make them on every host; no test holds it since the Python implementation was removed (the tree of tag `v1.0.0` keeps the Python scope tests in `tests/test_audit.py`) |
