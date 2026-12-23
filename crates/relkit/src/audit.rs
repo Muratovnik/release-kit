@@ -364,8 +364,11 @@ fn run_engines(
         let snapshot = workspace.child("source")?;
         std::fs::create_dir(&snapshot)
             .map_err(|error| Fault::Failed(format!("{}: {error}", snapshot.display())))?;
-        snapshot::materialize(root, &snapshot, inventory, cancel)?;
-        workspace.remember_written(&snapshot)?;
+        let written = snapshot::materialize(root, &snapshot, inventory, cancel);
+        // Nothing else has run in this directory yet, so a snapshot that failed or was
+        // interrupted halfway is this run's own as much as a whole one.
+        let remembered = workspace.remember_written(&snapshot);
+        written.and(remembered)?;
         Ok::<_, Fault>(snapshot)
     })?;
     let mut context = Context {
@@ -488,10 +491,19 @@ mod tests {
     }
 
     fn audit_with(fixture: &Fixture, scan: &dyn PolicyScan, strict: bool) -> (Verdict, Report) {
+        audit_scope(fixture, scan, Scope::Worktree, strict)
+    }
+
+    fn audit_scope(
+        fixture: &Fixture,
+        scan: &dyn PolicyScan,
+        scope: Scope,
+        strict: bool,
+    ) -> (Verdict, Report) {
         let cancel = Cancel::new();
         let worktree = Worktree {
             root: &fixture.root,
-            scope: Scope::Worktree,
+            scope,
             betterleaks_config: ".betterleaks.toml",
             owner_policy: false,
             strict,
@@ -557,6 +569,43 @@ mod tests {
         ]
         .map(|(name, concurrent)| (name.to_owned(), concurrent));
         assert_eq!(stages, expected);
+        assert_eq!(temporary_entries(&fixture.root), 0);
+    }
+
+    #[test]
+    fn a_snapshot_that_fails_halfway_leaves_no_workspace() {
+        let fixture = fixture(0, 0);
+        let git = |arguments: &[&str]| {
+            let output = git::run(&fixture.root, arguments, None, &Cancel::new()).expect("git");
+            assert!(output.success(), "{arguments:?}");
+            String::from_utf8(output.stdout).expect("text")
+        };
+        git(&["add", "--", "README.md", "notes.txt"]);
+        // README.md is written before Git finds that the object of notes.txt is gone.
+        let object = git(&["rev-parse", ":notes.txt"]);
+        let (folder, name) = object.trim().split_at(2);
+        let object = fixture
+            .root
+            .join(".git")
+            .join("objects")
+            .join(folder)
+            .join(name);
+        let mut permissions = std::fs::metadata(&object).expect("object").permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        std::fs::set_permissions(&object, permissions).expect("writable");
+        std::fs::remove_file(&object).expect("remove the object");
+
+        let (verdict, report) = audit_scope(&fixture, &NoRules, Scope::Index, false);
+
+        assert_eq!(verdict, Verdict::Exit(2));
+        assert!(
+            errors(&report)[0].starts_with("engine_error: "),
+            "{:?}",
+            errors(&report)
+        );
+        let tmp = fixture.root.join(".git").join("relkit").join("tmp");
+        assert!(tmp.is_dir(), "the audit made its workspace");
         assert_eq!(temporary_entries(&fixture.root), 0);
     }
 
