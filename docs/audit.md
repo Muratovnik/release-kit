@@ -54,6 +54,9 @@ The path patterns of `exclude`, `provenance_required`, `[exposure.provenance]` a
 gives the same verdict on Windows as on Linux. `*` also matches `/`: `tests/*` covers
 `tests/a/b.toml`.
 
+The `home-directory` rule also reports a path that names no user: the root user's own
+home directory, written alone or with a path below it. `allowed_users` does not lift it.
+
 A provider's name is not private just because an owner uses its service. The
 provider role vocabulary is closed: an owner-only workflow cannot be relabeled
 as a product provider. Material declared `machine-derived` remains a finding and
