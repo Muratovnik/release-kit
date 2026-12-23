@@ -1,16 +1,20 @@
 description = """
 required_ignores names surfaces the repository must ignore. One the .gitignore does not
-ignore is a not-ignored finding, reported by the surface's name; an ignored one passes."""
+ignore is a not-ignored finding, reported by the surface's name; an ignored one passes,
+even when the rule is for directories alone and the directory does not exist yet. A
+rule for a directory's contents, or one for directories where the surface is a tracked
+file, does not ignore the surface."""
 
 [[fixture.commits]]
 message = "chore: ignore the client state"
 [fixture.commits.files]
-".gitignore" = ".cache/\n/.codex\n"
+".gitignore" = ".cache/\n/.codex\ndist/\nbuild/*\nstate/\n"
 "relkit.toml" = """
 [exposure]
-required_ignores = [".someclient", ".codex"]
+required_ignores = [".someclient", ".codex", "dist", "build", "state"]
 """
 "keep.md" = "x\n"
+"state" = "x\n"
 
 [run]
 args = ["audit", "--json"]
@@ -23,7 +27,17 @@ STAND_IN_LYCHEE_VERSION = "0.24.2"
 
 [expect]
 exit = 1
-stderr = [".someclient: not-ignored"]
+stderr = [".someclient: not-ignored", "build: not-ignored", "state: not-ignored"]
 json = """
-{"data": {"exposure": {"new": [{"path": ".someclient", "kind": "not-ignored"}]}}}
+{
+  "data": {
+    "exposure": {
+      "new": [
+        {"path": ".someclient", "kind": "not-ignored"},
+        {"path": "build", "kind": "not-ignored"},
+        {"path": "state", "kind": "not-ignored"}
+      ]
+    }
+  }
+}
 """

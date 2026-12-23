@@ -487,8 +487,10 @@ impl PolicyScan for ExposureScan<'_> {
         let slots: Vec<OnceLock<Judged>> = plans.iter().map(|_| OnceLock::new()).collect();
         // The ignore checks are Git processes of their own; they run beside the judging.
         let (judged, unignored) = std::thread::scope(|scope| {
-            let unignored = scope
-                .spawn(|| declarations::unignored(root, &self.exposure.required_ignores, cancel));
+            let unignored = scope.spawn(|| {
+                let required = &self.exposure.required_ignores;
+                declarations::unignored(root, required, &inventory.index, cancel)
+            });
             let judged = self
                 .judge_indexed(root, inventory, &plans, &slots, cancel)
                 .and_then(|()| self.judge_worktree(root, &plans, &slots, cancel));

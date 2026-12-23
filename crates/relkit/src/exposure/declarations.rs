@@ -4,6 +4,7 @@
 //! it is written in, on every platform.
 
 use std::borrow::Cow;
+use std::io::ErrorKind;
 use std::path::Path;
 
 use super::payload::Details;
@@ -11,6 +12,7 @@ use super::{MACHINE_DERIVED, PROVENANCE_CONFLICT, PROVENANCE_MISSING};
 use crate::config::{Exposure, ProvenanceKind};
 use crate::fault::Fault;
 use crate::git;
+use crate::inventory::IndexEntry;
 use crate::process::Cancel;
 use crate::text::glob::Glob;
 
@@ -107,8 +109,16 @@ impl Declarations {
 /// `audit.unignored`: which of the paths that must be ignored are not, in their order.
 ///
 /// `--no-index` answers a path already tracked against the ignore rules too, so a
-/// surface that must never come back is verified even while it is still there.
-pub fn unignored(root: &Path, required: &[String], cancel: &Cancel) -> Result<Vec<String>, Fault> {
+/// surface that must never come back is verified even while it is still there. Git
+/// cannot tell that a path absent from the disk is meant as a directory, so a rule for
+/// directories alone, such as `dist/`, does not match it: a path that is neither on the
+/// disk nor in the index is ignored by such a rule too.
+pub fn unignored(
+    root: &Path,
+    required: &[String],
+    index: &[IndexEntry],
+    cancel: &Cancel,
+) -> Result<Vec<String>, Fault> {
     let mut missing = Vec::new();
     for path in required {
         let output = git::run(
@@ -117,17 +127,62 @@ pub fn unignored(root: &Path, required: &[String], cancel: &Cancel) -> Result<Ve
             None,
             cancel,
         )?;
-        if !output.success() {
+        let ignored = output.success()
+            || (is_absent(root, path, index) && ignored_as_directory(root, path, cancel)?);
+        if !ignored {
             missing.push(path.clone());
         }
     }
     Ok(missing)
 }
 
+/// Whether nothing on the disk or in the index says what `path` is. An index entry of
+/// that name is a file or a submodule, which a rule for directories does not cover; the
+/// names compare without ASCII case, as a file system may.
+fn is_absent(root: &Path, path: &str, index: &[IndexEntry]) -> bool {
+    let name = path.trim_end_matches('/').as_bytes();
+    let on_disk = std::fs::symlink_metadata(root.join(path));
+    matches!(on_disk, Err(error) if error.kind() == ErrorKind::NotFound)
+        && !index
+            .iter()
+            .any(|entry| entry.path.as_bytes().eq_ignore_ascii_case(name))
+}
+
+/// Whether a rule for directories alone ignores `path`.
+///
+/// Asked about `dist/`, Git also names a rule for the directory's contents, such as
+/// `dist/*`, which does not ignore the directory itself; the rule it names decides.
+fn ignored_as_directory(root: &Path, path: &str, cancel: &Cancel) -> Result<bool, Fault> {
+    let asked = format!("{}/\0", path.trim_end_matches('/'));
+    let output = git::run(
+        root,
+        &["check-ignore", "--verbose", "--no-index", "--stdin", "-z"],
+        Some(asked.into_bytes()),
+        cancel,
+    )?;
+    // The fields of one answer: the source, the line, the rule and the path.
+    let rule = output.stdout.split(|byte| *byte == 0).nth(2);
+    Ok(output.success() && rule.is_some_and(names_a_directory))
+}
+
+/// Whether an ignore rule ignores directories by their own name: it ends in `/`, is not
+/// a negation, and its last component is not made of `*` alone below another one.
+fn names_a_directory(rule: &[u8]) -> bool {
+    let Some(body) = rule.strip_suffix(b"/") else {
+        return false;
+    };
+    let contents = body
+        .iter()
+        .rposition(|byte| *byte == b'/')
+        .is_some_and(|slash| body[slash + 1..].iter().all(|byte| *byte == b'*'));
+    !rule.starts_with(b"!") && !contents
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::config;
+    use crate::inventory::GitPath;
 
     fn declarations(exposure: &str) -> Declarations {
         let directory = tempfile::tempdir().expect("scratch");
@@ -213,8 +268,51 @@ mod tests {
         git(&["add", "-f", ".gitignore", ".state"]);
         let required = [".state", ".client", ".gitignore"].map(String::from);
         assert_eq!(
-            unignored(root, &required, &cancel).expect("check-ignore"),
+            unignored(root, &required, &[], &cancel).expect("check-ignore"),
             [".client", ".gitignore"]
+        );
+    }
+
+    #[test]
+    fn a_rule_for_directories_covers_a_required_path_only_while_it_is_absent() {
+        let directory = tempfile::tempdir().expect("scratch");
+        let root = directory.path();
+        let cancel = Cancel::new();
+        let output = git::run(root, &["init", "-q"], None, &cancel).expect("git");
+        assert!(output.success(), "{}", output.message("git failed"));
+        std::fs::write(
+            root.join(".gitignore"),
+            "dist/\n/deep/state/\nfile/\nstaged/\ncontents/*\nlevels/*/\nback/\n!back/\n",
+        )
+        .expect("ignore");
+        std::fs::write(root.join("file"), "not a directory\n").expect("file");
+        let index = [IndexEntry {
+            path: GitPath::new("Staged"),
+            fields: Vec::new(),
+        }];
+        let required = [
+            "dist",
+            "deep/state",
+            "file",
+            "staged",
+            "contents",
+            "levels",
+            "back",
+            "unnamed",
+        ]
+        .map(String::from);
+        let refused = ["file", "staged", "contents", "levels", "back", "unnamed"];
+        assert_eq!(
+            unignored(root, &required, &index, &cancel).expect("check-ignore"),
+            refused
+        );
+        // An empty directory of each name gets the verdict its absence got.
+        for name in ["dist", "deep/state", "contents", "levels", "back"] {
+            std::fs::create_dir_all(root.join(name)).expect("directory");
+        }
+        assert_eq!(
+            unignored(root, &required, &index, &cancel).expect("check-ignore"),
+            refused
         );
     }
 }
