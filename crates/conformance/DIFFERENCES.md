@@ -812,7 +812,8 @@ environment and `command_timeout`, its files checked against the planned assets 
 checksum file, and the checkout checked clean at its original HEAD afterwards.
 It runs no `checks` and no audit, takes no release lock, and writes no candidate
 receipt, release receipt or tag. Cleanup after a pass preserves unowned and
-changed files outside child scratch. A failure keeps the log and child scratch.
+changed files outside child scratch and the source copy
+([dx-release-4](#dx-release-4)). A failure keeps the log and child scratch.
 Interruption and timeout messages recommend retrying the local rehearsal. With `publisher = "github-actions"` it refuses, since the release
 workflow builds the candidate. `--publish`, `--plan-hash` and `--no-download` are
 refused; `--ci-run`, `--assets`, `--prepare` and `--reason` as for every action that
@@ -859,5 +860,21 @@ are reported in both. The case `audit-required-ignores` and the unit test
 
 **Why.** Every fresh worktree failed the audit with a correct `.gitignore`, and passed it
 once the empty directories were made.
+
+Made on the maintainer's task of 2026-12-23.
+
+## <a id="dx-release-4"></a>dx-release-4. What project commands leave in the source copy
+
+**What differs.** After a preparation, a run, a verification or a rehearsal that
+succeeds, the source copy its project commands worked in is removed whole, with whatever
+they added or rewrote there, and `cleanup` is `passed`. The reference keeps those files,
+reports them as `retained unowned or changed temporary files` and records
+`retained-unowned-or-changed-files`. A failure keeps them in both, and so does either
+with a file anywhere else in the workspace that relkit did not write. The cases
+`release-local-github-prepares-publishes-and-verifies-without-actions` and
+`release-local-rehearse-runs-only-the-build-and-smoke-and-records-nothing` hold it.
+
+**Why.** The copy exists only for those commands, as their temporary directory does.
+Dependencies and build output kept from every release grew to gigabytes in `.git`.
 
 Made on the maintainer's task of 2026-12-23.

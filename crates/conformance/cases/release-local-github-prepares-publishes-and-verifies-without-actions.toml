@@ -4,7 +4,8 @@ prepare builds and smokes the candidate and makes no tag and no GitHub change, r
 --publish tags, pushes, creates the draft, uploads both files and publishes, with no CI to
 wait for (ci_verdict not-required) and no provenance requirement, and release verify then
 checks the publication without changing anything. GitHub Actions is never asked: the gh
-stand-in models no Actions call, so one would fail the case."""
+stand-in models no Actions call, so one would fail the case. The smoke builds in its copy
+of the source, and neither command leaves that copy behind."""
 
 [fixture]
 remote = true
@@ -41,7 +42,10 @@ build = [
   ["relkit-case-command", "write", "{assets}/SHA256SUMS", "1fe289205936c3fdb61158223892c7a8bee6ff4dfa085ea1c094ce0294e32114  application.bin\\n"],
 ]
 checks = [["relkit-case-command", "expect-file", "VERSION", "1.0.0\\n"]]
-smoke = [["relkit-case-command", "expect-file", "{assets}/application.bin", "application"]]
+smoke = [
+  ["relkit-case-command", "expect-file", "{assets}/application.bin", "application"],
+  ["relkit-case-command", "write", "{source}/target/release/smoke", "built in the source copy"],
+]
 smoke_platforms = ["win32", "linux", "darwin"]
 """
 
@@ -63,7 +67,8 @@ exit = 0
 json = """
 {"data": {"candidate": {"status": "passed", "plan": {"tag": "v1.0.0", "sha": "${rev:HEAD}"}}}}
 """
-files_absent = [".git/refs/tags/v1.0.0"]
+stderr_absent = ["retained unowned"]
+files_absent = [".git/refs/tags/v1.0.0", ".git/relkit/tmp/candidate-*"]
 [steps.expect.github]
 mutations = []
 [steps.expect.remote]
@@ -107,7 +112,8 @@ STAND_IN_LYCHEE_VERSION = "0.24.2"
 
 [steps.expect]
 exit = 0
-stdout = ["CI=not-required", "acceptance=accepted"]
+stdout = ["CI=not-required", "acceptance=accepted", "cleanup=passed"]
+files_absent = [".git/relkit/tmp/release-*"]
 [steps.expect.files]
 ".git/relkit/releases/v1.0.0/state.json" = { json = """
 {

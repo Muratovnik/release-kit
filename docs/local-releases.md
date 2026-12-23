@@ -102,9 +102,9 @@ against `assets` and the checksum file, runs the smoke and verifies that the
 checkout is still clean at its original `HEAD`. It skips `checks` and audits,
 takes no release lock and writes no receipt or tag.
 
-On success, cleanup removes the temporary directory given to commands, the log
-and the unchanged snapshot and assets. It reports any unexpected or changed
-files left outside that temporary directory in the workspace under
+On success, cleanup removes the temporary directory given to commands, the source
+copy they ran in with anything they left there, the log and the unchanged assets. It
+reports any unexpected or changed files left elsewhere in the workspace under
 `.git/relkit/tmp/`. On failure it keeps `rehearsal.log` and the commands' temporary
 files. Retry with `release rehearse` after resolving the problem.
 A passing rehearsal creates no candidate. Prepare still runs the whole gate.

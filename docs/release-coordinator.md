@@ -642,17 +642,17 @@ junctions and hard-linked service paths cannot be swept as generic scratch data.
 Success removes disposable downloads and snapshots but keeps the compact receipt
 and detailed log required for repeat verification. Errors retain those diagnostics
 and any data that cannot safely be removed; the command reports the directory.
-The directory handed to project commands as their `{temp}` is declared disposable
-before they run, so a run that raises nothing discards it together with whatever
-those commands left inside; a failed run keeps it as a diagnostic. Unknown files
-anywhere else are still never claimed retroactively. Project commands should
-clean their own outputs. Logs may contain private command output and must be
+The directory handed to project commands as their `{temp}` and the source copy they
+work in are declared disposable before they run, so a run that raises nothing discards
+both together with whatever those commands left inside, such as `node_modules` or
+`target`; a failed run keeps what they left as a diagnostic. Unknown files
+anywhere else are still never claimed retroactively. Logs may contain private command output and must be
 reviewed before sharing.
 
 A failed preparation (its `tmp/candidate-*` workspace) removes what it inventoried and
 found unchanged: the downloaded candidate, the source snapshot, the tool's own `gh` and
 Git scratch and the empty scratch directory. It keeps the rest, which is output a project
-command left in `{temp}` or a file that changed, and names those files
+command left in `{temp}` or in the source copy, or a file that changed, and names those files
 (`kept in DIR: project-temp/evidence.txt`); the attempt's receipt records them as
 `retained`. It never follows a link, and after an unconfirmed termination it removes
 nothing. A workspace an earlier release-kit version left behind is not claimed

@@ -2,7 +2,8 @@ description = """
 `release rehearse` runs the build and the smoke a preparation runs, from the committed
 tree's snapshot with the same placeholders, and nothing else: a check that would fail
 and audit engines that are not provisioned do not stop it. It takes no publication flag,
-and a rehearsal that passes leaves no candidate receipt, no tag and no workspace."""
+and a rehearsal that passes leaves no candidate receipt, no tag and no workspace, not
+even when the smoke installed dependencies in the source copy or rewrote a file of it."""
 
 [fixture]
 config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
@@ -39,6 +40,8 @@ smoke = [
   ["relkit-case-command", "expect-file", "{assets}/application-{version}.bin", "application"],
   ["relkit-case-command", "expect-file", "{source}/VERSION", "1.0.0\\n"],
   ["relkit-case-command", "write", "{temp}/smoke-{tag}.txt", "made in the temporary directory"],
+  ["relkit-case-command", "write", "{source}/node_modules/example/index.js", "installed in the source copy"],
+  ["relkit-case-command", "write", "{source}/VERSION", "rewritten in the source copy"],
 ]
 smoke_platforms = ["win32", "linux", "darwin"]
 """

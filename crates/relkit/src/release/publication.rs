@@ -1141,6 +1141,10 @@ pub fn snapshot(runner: &Runner, plan: &Value, workspace: &mut Scratch) -> Resul
     let snapshot = workspace.path().join("source");
     std::fs::create_dir(&snapshot)
         .map_err(|error| refused(format!("{}: {error}", snapshot.display())))?;
+    // The project's commands work in this copy and leave their dependencies and build
+    // output in it (`node_modules`, `target`), so like their temporary directory it is
+    // declared before they run and goes whole with a run that succeeds.
+    workspace.scratch(&snapshot)?;
     let mut targets: BTreeMap<String, Vec<(PathBuf, String)>> = BTreeMap::new();
     let mut order = Vec::new();
     for (mode, oid, name) in source_tree(repo, sha)? {
