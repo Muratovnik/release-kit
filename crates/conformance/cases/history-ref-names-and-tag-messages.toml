@@ -2,7 +2,7 @@ description = """
 Public ref names and annotated tag objects are published with the history: a branch
 named after a private value is a ref finding and an annotated tag whose message names
 it a tag finding. Both refuse audit --history with exit 1, though every commit is
-clean."""
+clean. The audit names the ref on standard error before it reads the history."""
 
 [fixture]
 refs = [["refs/heads/Someservice-fix", "${rev:HEAD}"]]
@@ -35,6 +35,7 @@ STAND_IN_LYCHEE_VERSION = "0.24.2"
 
 [expect]
 exit = 1
+stderr = ["relkit audit: will fail: history ref refs/heads/Someservice-fix: private-value; the name itself breaks the rule, so rename or delete the ref"]
 json = """
 {
   "data": {"scope": "history"},

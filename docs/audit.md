@@ -178,7 +178,10 @@ relkit never removes them: review what they hold, then delete them.
 History scope requires a clean **tracked** tree and complete local history. It
 checks current `HEAD`, local/remote branches, tags, Git notes and fetched GitHub
 pull, GitLab merge-request and Gerrit change refs. Ref names, annotated tag messages
-and tagger identities are checked alongside commits and blobs. Synthetic client
+and tagger identities are checked alongside commits and blobs. A ref whose name breaks
+the private owner policy is reported on stderr as `relkit audit: will fail: history ref
+...` before the history is read, so it can be renamed without waiting for the verdict;
+the audit goes on and judges everything else. Synthetic client
 checkpoint refs are deliberately outside this scope. Untracked/unignored files
 can still be inspected by the worktree candidate pass; they are not magically
 part of Git history. History rejects shallow clones, replace refs and nonempty

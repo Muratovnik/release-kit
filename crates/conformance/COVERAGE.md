@@ -284,7 +284,7 @@ remote-tracking refs, tags and `refs/pull`, `refs/merge-requests`, `refs/changes
 | the content search keeps private values and owner workflow names off the Git command line, so a Git trace log holds neither | port | `history-content-search-keeps-private-values-off-the-command-line` |
 | commit messages and raw commit headers | port | `history-commit-message-and-header` |
 | path names in history | port | `history-path-name-carries-the-value` |
-| public ref names and annotated tag messages | port | `history-ref-names-and-tag-messages` |
+| public ref names and annotated tag messages; a ref name that will fail the audit is named before the history is read | port | `history-ref-names-and-tag-messages` |
 | every publishable ref is read, such as a pull-request ref | port | `history-reads-every-publishable-ref` |
 | the content checks over every blob: archive members, PNG metadata, a symbolic link leaving the repository; a submodule entry is `external-repository` | port | `history-blob-content-checks` |
 | the public rules (home paths by blob and line, declared private paths by name, `provenance_required` by path) | port | `history-public-rules-judge-history` |

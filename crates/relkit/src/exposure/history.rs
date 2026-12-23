@@ -344,6 +344,26 @@ fn public_tree_entries(
     Ok(entries)
 }
 
+/// The public refs, each as its name, object type and object name between NULs, or what
+/// Git said when it could not list them.
+fn public_references(root: &Path, cancel: &Cancel) -> Result<Result<Vec<String>, String>, Fault> {
+    let mut arguments = vec![
+        "for-each-ref",
+        "--format=%(refname)%00%(objecttype)%00%(objectname)",
+    ];
+    arguments.extend(PUBLIC_REF_PREFIXES);
+    let output = git::run(root, &arguments, None, cancel)?;
+    if !output.success() {
+        return Ok(Err(
+            output.message("Git reference metadata inventory failed")
+        ));
+    }
+    Ok(Ok(splitlines(&text(&output.stdout))
+        .into_iter()
+        .map(str::to_owned)
+        .collect()))
+}
+
 fn unexpected_target() -> Fault {
     Fault::failed("Git public ref target inventory returned an unexpected object")
 }
@@ -590,6 +610,28 @@ impl<'p> History<'p> {
         failures
     }
 
+    /// The owner rules one ref's name breaks.
+    fn reference_name_failures(&self, reference: &str) -> Vec<String> {
+        rules::kinds_in_text(reference, &self.scan.owner_text_options(""))
+            .into_iter()
+            .filter(|kind| OWNER_PRIVACY_KINDS.contains(&kind.as_str()))
+            .map(|kind| format!("history ref {reference}: {kind}"))
+            .collect()
+    }
+
+    /// What the names of the public refs already fail the history audit with. It takes
+    /// one listing, so the audit reports it before it reads any history; its verdict
+    /// judges the refs again, with the history.
+    fn early_reference_failures(&self, root: &Path, cancel: &Cancel) -> Result<Vec<String>, Fault> {
+        // A listing that fails now fails the verdict's own.
+        let records = public_references(root, cancel)?.unwrap_or_default();
+        Ok(records
+            .iter()
+            .filter_map(|record| record.split('\0').next())
+            .flat_map(|reference| self.reference_name_failures(reference))
+            .collect())
+    }
+
     /// `audit._reference_metadata_failures`: the names of the public refs, or of the refs
     /// a push updates, and every annotated tag object they reach.
     fn reference_failures(
@@ -604,25 +646,11 @@ impl<'p> History<'p> {
                 .iter()
                 .map(|(reference, kind, object)| format!("{reference}\0{kind}\0{object}"))
                 .collect(),
-            None => {
-                let mut arguments = vec![
-                    "for-each-ref",
-                    "--format=%(refname)%00%(objecttype)%00%(objectname)",
-                ];
-                arguments.extend(PUBLIC_REF_PREFIXES);
-                let output = git::run(root, &arguments, None, cancel)?;
-                if !output.success() {
-                    return Ok(vec![
-                        output.message("Git reference metadata inventory failed"),
-                    ]);
-                }
-                splitlines(&text(&output.stdout))
-                    .into_iter()
-                    .map(str::to_owned)
-                    .collect()
-            }
+            None => match public_references(root, cancel)? {
+                Ok(records) => records,
+                Err(message) => return Ok(vec![message]),
+            },
         };
-        let owner = self.scan.owner_text_options("");
         let mut failures = Vec::new();
         let mut tags: Vec<String> = Vec::new();
         for record in &records {
@@ -631,11 +659,7 @@ impl<'p> History<'p> {
                 failures.push("Git reference metadata inventory returned malformed output".into());
                 continue;
             };
-            for found in rules::kinds_in_text(reference, &owner) {
-                if OWNER_PRIVACY_KINDS.contains(&found.as_str()) {
-                    failures.push(format!("history ref {reference}: {found}"));
-                }
-            }
+            failures.extend(self.reference_name_failures(reference));
             if kind == "tag" {
                 tags.push(object.to_owned());
             }
@@ -1468,9 +1492,15 @@ impl HistoryScan for HistoryAudit<'_> {
             .release
             .as_ref()
             .map_or("origin", |release| release.remote.as_str());
+        let history = History::new(self.policy);
+        for failure in history.early_reference_failures(root, cancel)? {
+            eprintln!(
+                "relkit audit: will fail: {failure}; the name itself breaks the rule, so rename \
+                 or delete the ref; the rest of the history is still judged"
+            );
+        }
         let published = Published::look_up(root, self.policy, remote, cancel)?;
-        let failures =
-            History::new(self.policy).failures(root, None, published.listed.as_ref(), cancel)?;
+        let failures = history.failures(root, None, published.listed.as_ref(), cancel)?;
         Ok(HistoryOutcome {
             failures,
             published,
