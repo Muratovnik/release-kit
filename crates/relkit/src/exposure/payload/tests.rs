@@ -335,7 +335,7 @@ fn a_home_directory_is_placed_only_by_the_lines_of_the_file() {
         .collect();
     assert_eq!(place(&utf16), placed);
     // The invalid byte is replaced and the line stands; the ASCII runs repeat it.
-    let invalid = [b"one \xff\n".as_slice(), text[4..].as_bytes()].concat();
+    let invalid = [b"one \xff\n".as_slice(), &text.as_bytes()[4..]].concat();
     assert_eq!(place(&invalid), placed);
     // Binary, and UTF-16 without its mark, are read as text put together from them.
     let binary = [[0xff, 0x00].repeat(40), text.clone().into_bytes()].concat();

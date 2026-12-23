@@ -210,7 +210,7 @@ impl<'t> PreparedText<'t> {
             || self.contains_wrapped_declared_name(names)
     }
 
-    /// Where matches starting at `starts` in `path_text`, the normalized text with `\\/`
+    /// Where matches starting at `starts` in `path_text`, the normalized text with `\/`
     /// read as `/`, stand in the file: one place per line, without what matched. Only
     /// the first `lines` lines are the file's own; a match past them has no place.
     fn places(&self, path_text: &str, mut starts: Vec<usize>, lines: usize) -> String {
