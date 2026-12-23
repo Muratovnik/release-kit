@@ -1,0 +1,48 @@
+description = """
+The release coordinator refuses a shallow checkout before preparing or publishing
+anything. A workflow job needs a full checkout, while someone working locally can
+complete the history and retry the command they ran."""
+
+[[fixture.commits]]
+message = "chore: start the project"
+[fixture.commits.files]
+"README.md" = "# Example\n"
+
+[[fixture.commits]]
+message = "feat: prepare a release"
+[fixture.commits.files]
+"VERSION" = "1.0.0\n"
+
+[fixture.git_dir."shallow"]
+text = "${rev:HEAD}\n"
+
+[[steps]]
+args = ["release", "bundle", "v1.0.0", "--assets", ".cache/bundle", "--json"]
+[steps.expect]
+exit = 2
+json = """
+{
+  "errors": [{
+    "code": "release_error",
+    "message": "complete Git history is required but ${root} is a shallow clone. In GitHub Actions, set `fetch-depth: 0` on `actions/checkout` and rerun the job. Locally, run `git fetch --unshallow` in that checkout and retry the command."
+  }]
+}
+"""
+
+[[steps]]
+args = ["release", "promote", "v1.0.0", "--assets", ".cache/promoted"]
+[steps.expect]
+exit = 2
+stderr = ["fetch-depth: 0", "actions/checkout", "rerun the job"]
+
+[[steps]]
+args = ["release", "draft", "v1.0.0", "--assets", ".cache/promoted"]
+[steps.expect]
+exit = 2
+stderr = ["fetch-depth: 0", "actions/checkout", "rerun the job"]
+
+[[steps]]
+args = ["release", "plan", "v1.0.0"]
+[steps.expect]
+exit = 2
+stderr = ["git fetch --unshallow", "retry the command"]

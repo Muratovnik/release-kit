@@ -23,6 +23,9 @@ use crate::text::pystr;
 /// How long one Git or `gh` command may take.
 pub const TIMEOUT: Duration = Duration::from_secs(120);
 
+pub(super) const REMOTE_TIMEOUT_ADVICE: &str =
+    "; if it changed remote state, reconcile with `relkit release resume VERSION --publish`";
+
 /// A child that ran to its end.
 pub struct Ran {
     pub code: i64,
@@ -98,8 +101,7 @@ impl<'a> Repo<'a> {
             Ok(finished) => finished,
             Err(RunError::TimedOut) => {
                 return Err(Error::Pending(format!(
-                    "{program} timed out after {}s; if it changed remote state, reconcile with \
-                     `relkit release resume VERSION --publish`",
+                    "{program} timed out after {}s{REMOTE_TIMEOUT_ADVICE}",
                     timeout.as_secs()
                 )));
             }
@@ -125,7 +127,17 @@ impl<'a> Repo<'a> {
 
     /// The standard output of a command that must succeed, as UTF-8.
     pub fn call(&self, program: &str, arguments: &[&str]) -> Result<String> {
-        let ran = self.run(program, arguments, TIMEOUT)?;
+        self.call_with_timeout(program, arguments, TIMEOUT)
+    }
+
+    /// Standard output from a command with its own deadline.
+    pub fn call_with_timeout(
+        &self,
+        program: &str,
+        arguments: &[&str],
+        timeout: Duration,
+    ) -> Result<String> {
+        let ran = self.run(program, arguments, timeout)?;
         if ran.code != 0 {
             return Err(Error::Refused(failed(program, arguments, ran.code)));
         }
@@ -184,8 +196,9 @@ impl<'a> Repo<'a> {
         }
         if self.git(&["rev-parse", "--is-shallow-repository"])? != "false" {
             return Err(Error::Refused(format!(
-                "complete Git history is required but {} is a shallow clone; run `git fetch \
-                 --unshallow` there, then plan again",
+                "complete Git history is required but {} is a shallow clone. In GitHub Actions, \
+                 set `fetch-depth: 0` on `actions/checkout` and rerun the job. Locally, run \
+                 `git fetch --unshallow` in that checkout and retry the command.",
                 root.display()
             )));
         }

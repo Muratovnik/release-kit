@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use relkit::config::{self, Publisher, Release};
 use relkit::release::actions::job_matches;
 use relkit::release::plan::{job_coverage, workflow_jobs};
+use yaml_rust2::{Yaml, YamlLoader};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -249,4 +250,89 @@ fn dist_is_installed_by_the_guarded_workflow_at_the_version_and_digests_it_recor
         recorded, targets,
         "a build runner without a recorded dist archive"
     );
+}
+
+fn root_checkout_history(step: &Yaml) -> Option<bool> {
+    let action = step["uses"].as_str()?;
+    let inputs = &step["with"];
+    if !action.starts_with("actions/checkout@")
+        || (!inputs["path"].is_badvalue() && inputs["path"].as_str() != Some("."))
+    {
+        return None;
+    }
+    let same_repository = inputs["repository"].is_badvalue()
+        || inputs["repository"].as_str() == Some("${{ github.repository }}");
+    let unconditional = step["if"].is_badvalue() || step["if"].as_bool() == Some(true);
+    let full =
+        inputs["fetch-depth"].as_i64() == Some(0) || inputs["fetch-depth"].as_str() == Some("0");
+    Some(same_repository && unconditional && full)
+}
+
+// Both maintained workflows invoke the coordinator directly, on its own shell line.
+fn coordinated_release_command(line: &str) -> Option<&str> {
+    let mut words = line.split_whitespace();
+    let executable = words.next()?.trim_matches(['\'', '"']);
+    if executable.rsplit('/').next() != Some("relkit") || words.next()? != "release" {
+        return None;
+    }
+    words
+        .next()
+        .filter(|command| matches!(*command, "bundle" | "promote" | "draft"))
+}
+
+#[test]
+fn release_commands_check_out_full_history_in_the_workflow_and_its_example() {
+    let release = release();
+    let workflow = read(&release.workflow);
+    let guide_path = "docs/release-coordinator.md";
+    let guide = read(guide_path).replace("\r\n", "\n");
+    let (_, section) = guide
+        .split_once("### Workflow example\n")
+        .expect(guide_path);
+    let example = section
+        .split("\n### ")
+        .next()
+        .and_then(|section| section.split_once("```yaml\n"))
+        .and_then(|(_, block)| block.split_once("\n```"))
+        .map(|(workflow, _)| workflow)
+        .expect("a YAML workflow in the example");
+
+    for (source, text) in [
+        (release.workflow.as_str(), workflow.as_str()),
+        (guide_path, example),
+    ] {
+        let documents = YamlLoader::load_from_str(text).expect(source);
+        let [document] = documents.as_slice() else {
+            panic!("{source}: expected one workflow");
+        };
+        let mut commands = BTreeSet::new();
+        for (job, definition) in document["jobs"].as_hash().expect(source) {
+            let job = job.as_str().expect("a job id");
+            let mut full_history = false;
+            for step in definition["steps"].as_vec().into_iter().flatten() {
+                if let Some(full) = root_checkout_history(step) {
+                    full_history = full;
+                }
+                let Some(script) = step["run"].as_str() else {
+                    continue;
+                };
+                for command in script
+                    .replace("\\\n", " ")
+                    .lines()
+                    .filter_map(coordinated_release_command)
+                {
+                    assert!(
+                        full_history,
+                        "{source}: {job} runs release {command} without a preceding full-history checkout (fetch-depth: 0)"
+                    );
+                    commands.insert(command.to_owned());
+                }
+            }
+        }
+        assert_eq!(
+            commands,
+            BTreeSet::from(["bundle", "draft", "promote"].map(str::to_owned)),
+            "{source}: release commands covered"
+        );
+    }
 }

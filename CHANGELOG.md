@@ -2,6 +2,44 @@
 
 ## [Unreleased]
 
+## [1.1.2](https://github.com/Muratovnik/release-kit/compare/v1.1.1...v1.1.2) (2026-12-16)
+
+### Bug Fixes
+
+- **release:** retry temporary GitHub gateway errors while waiting for CI ([e23967b](https://github.com/Muratovnik/release-kit/commit/e23967bf2d40db782037ceabfb08c57258418897))
+
+## [1.1.1](https://github.com/Muratovnik/release-kit/compare/v1.1.0...v1.1.1) (2026-12-16)
+
+### Bug Fixes
+
+- **wrapper:** run relkit in PowerShell's current directory ([befecc7](https://github.com/Muratovnik/release-kit/commit/befecc72c5ace2768336a27fb1c239b05aa908c2))
+- **wrapper:** let PowerShell redirect relkit output and diagnostics ([f81c01a](https://github.com/Muratovnik/release-kit/commit/f81c01ad5111a9f3d15506af7f9c33d7e744032f))
+
+## [1.1.0](https://github.com/Muratovnik/release-kit/compare/v1.0.0...v1.1.0) (2026-12-16)
+
+### Features
+
+- **update:** pin a repository that has neither the pin nor the zipapp with --init ([347a549](https://github.com/Muratovnik/release-kit/commit/347a549166a6a59ef4a4e33e07d4fd14ae5b3f5e))
+- **release:** add release rehearse to run only the build and smoke ([d634e9c](https://github.com/Muratovnik/release-kit/commit/d634e9cec8b3d5f56ebe0650d716d709ad35e8e0))
+- **release:** rehearse a selected commit without publication prerequisites ([718d378](https://github.com/Muratovnik/release-kit/commit/718d378b097e4b7a427668c8b46a07de880aa56d))
+
+### Bug Fixes
+
+- **update:** say when the commit guard is left out and warn as protect install does ([ec8c02b](https://github.com/Muratovnik/release-kit/commit/ec8c02b2332f5552babbac525e3f301bb840bd97))
+- **update:** name moving the zipapp guard's hook aside as a way out of its refusal ([ccc5473](https://github.com/Muratovnik/release-kit/commit/ccc5473b0313ca616e49cc6618a459a1b376f095))
+- **update:** word the refusals without a release address for a tree that has no pin ([b92670a](https://github.com/Muratovnik/release-kit/commit/b92670a4a86d63d1491206a394a4dd7cdefcb17c))
+- **wrappers:** publish the PowerShell wrapper's cache entry by a hard link outside Windows ([5927b3c](https://github.com/Muratovnik/release-kit/commit/5927b3c79b8b0910d3e462013d2bd37b6b0abbf6))
+- **release:** give large assets more time to transfer ([656d651](https://github.com/Muratovnik/release-kit/commit/656d6511e77d35013e534ad71d4eff2f577b7938))
+- **release:** give pre-push hooks the release timeout ([5a00af3](https://github.com/Muratovnik/release-kit/commit/5a00af37e4b31ffea2300610c2eb0cc55e3d3967))
+- **release:** explain how to retry from a shallow checkout ([1d994c1](https://github.com/Muratovnik/release-kit/commit/1d994c19c6df877e2a87b5b1c3d973ce06e229c2))
+- **audit:** report unreadable ZIP members and keep scanning ([4073881](https://github.com/Muratovnik/release-kit/commit/40738816e3f19a2e8ab4c9989f55a90cac910acc))
+- **guard:** find Git for Windows tools when warming the cache ([3f94ea0](https://github.com/Muratovnik/release-kit/commit/3f94ea01f10efb3ec24a8a934eb14bbfa9bbfe33))
+- **release:** keep rehearsal paths short for older Windows installers ([0d562bf](https://github.com/Muratovnik/release-kit/commit/0d562bf2826ddffe3f4607d6743c3aee2cd53ca7))
+
+### Performance Improvements
+
+- **audit:** search unique historical blobs before scanning commit trees ([fb2b3d2](https://github.com/Muratovnik/release-kit/commit/fb2b3d22ed76d37ea6cd5ee5f5def0c2cb680457))
+
 ## [1.0.0](https://github.com/Muratovnik/release-kit/compare/v0.37.1...v1.0.0) (2026-11-30)
 
 ### Highlights

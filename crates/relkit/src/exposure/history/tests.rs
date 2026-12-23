@@ -76,3 +76,209 @@ fn tags_are_read_in_one_batch_and_an_unreadable_one_gets_gits_words() {
         ])
     );
 }
+
+#[test]
+fn the_history_grep_probes_unique_blobs_and_preserves_every_matching_tree_location() {
+    let directory = tempfile::tempdir().expect("directory");
+    let root = dunce::canonicalize(directory.path()).expect("canonical");
+    let cancel = Cancel::new();
+    git_in(&root, &["init", "-q", "-b", "main"]);
+    for (name, value) in [
+        (".gitattributes", "hidden.txt -diff\n"),
+        ("hidden.txt", "owner-proof\n"),
+        ("old[1].txt", "owner-proof\n"),
+        ("other.txt", "second-proof\n"),
+        ("clean.txt", "nothing\n"),
+    ] {
+        std::fs::write(root.join(name), value).expect("fixture file");
+    }
+    git_in(&root, &["add", "."]);
+    git_in(&root, &["commit", "-qm", "root"]);
+    git_in(&root, &["branch", "side"]);
+    let side = git_in(&root, &["rev-parse", "side"]);
+    git_in(&root, &["mv", "old[1].txt", "new[1].txt"]);
+    git_in(&root, &["commit", "-qm", "move"]);
+    // Pass the same matching blob through more than one batch of commit trees.
+    let tree = git_in(&root, &["write-tree"]);
+    let mut parent = git_in(&root, &["rev-parse", "HEAD"]);
+    for index in 0..GREP_COMMITS {
+        parent = git_in(
+            &root,
+            &[
+                "commit-tree",
+                &tree,
+                "-p",
+                &parent,
+                "-m",
+                &format!("empty {index}"),
+            ],
+        );
+    }
+
+    std::fs::write(root.join("merge [result].txt"), "OWNER-PROOF\n").expect("merge result");
+    git_in(&root, &["add", "merge [result].txt"]);
+    let tree = git_in(&root, &["write-tree"]);
+    let merged = git_in(
+        &root,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &parent,
+            "-p",
+            &side,
+            "-m",
+            "merge",
+        ],
+    );
+    git_in(&root, &["update-ref", "HEAD", &merged]);
+
+    let inventory = blob_inventory(&root, &["HEAD".into()], None, &cancel).expect("inventory");
+    let revisions = git_in(&root, &["rev-list", "HEAD"]);
+    let commits: Vec<&str> = revisions.lines().collect();
+    let candidates =
+        |expression| search_paths(&root, &commits, &inventory, expression, &cancel).expect("probe");
+    assert_eq!(
+        candidates("owner-proof\n"),
+        Some(vec![
+            "hidden.txt",
+            "merge [result].txt",
+            "new[1].txt",
+            "old[1].txt"
+        ])
+    );
+    assert_eq!(candidates("second-proof\n"), Some(vec!["other.txt"]));
+    assert_eq!(candidates("absent\n"), Some(Vec::new()));
+
+    let original = |commits, expression| {
+        search(
+            &root,
+            commits,
+            &["grep", "-I", "-i", "-n", "-E", "-f", "-"],
+            &[],
+            GREP_COMMITS,
+            expression,
+            &cancel,
+        )
+        .expect("full Git grep")
+    };
+    let stdout = |results: Vec<git::Output>| {
+        results
+            .into_iter()
+            .flat_map(|output| output.stdout)
+            .collect::<Vec<_>>()
+    };
+    let expression = "owner-proof\n";
+    let expected = stdout(original(&commits, expression));
+    let found = String::from_utf8_lossy(&expected);
+    assert_eq!(found.lines().count(), commits.len() + 1);
+    assert!(found.contains(":old[1].txt:1:owner-proof"));
+    assert!(found.contains(":new[1].txt:1:owner-proof"));
+    assert!(found.contains(&format!("{merged}:merge [result].txt:1:OWNER-PROOF")));
+    assert!(!found.contains("hidden.txt"));
+    assert_eq!(
+        stdout(
+            search_lines(&root, &commits, &inventory, expression, |_| true, &cancel)
+                .expect("narrowed")
+        ),
+        expected,
+    );
+
+    // A filename that cannot be disclosed uses the original search.
+    assert_eq!(
+        stdout(
+            search_lines(&root, &commits, &inventory, expression, |_| false, &cancel)
+                .expect("private filename fallback")
+        ),
+        expected
+    );
+
+    // A changed ref cannot reuse the previous inventory, even with the same revision count.
+    let replacement = git_in(
+        &root,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &parent,
+            "-p",
+            &side,
+            "-m",
+            "replacement",
+        ],
+    );
+    let mut rewritten = commits.clone();
+    rewritten[0] = &replacement;
+    assert!(
+        search_paths(&root, &rewritten, &inventory, expression, &cancel)
+            .expect("check coverage")
+            .is_none()
+    );
+    assert_eq!(
+        stdout(
+            search_lines(&root, &rewritten, &inventory, expression, |_| true, &cancel)
+                .expect("rewritten")
+        ),
+        stdout(original(&rewritten, expression))
+    );
+
+    // A probe error gives the original search control of the verdict.
+    let mut broken = inventory;
+    broken
+        .paths
+        .insert("2".repeat(40), ["fake.txt".into()].into());
+    assert!(
+        search_paths(&root, &commits, &broken, expression, &cancel)
+            .expect("broken probe")
+            .is_none()
+    );
+    assert_eq!(
+        stdout(
+            search_lines(&root, &commits, &broken, expression, |_| true, &cancel)
+                .expect("fallback")
+        ),
+        expected,
+    );
+
+    // Git trees can name files in other encodings even on a UTF-8 worktree.
+    let matching = git_in(&root, &["rev-parse", "HEAD:new[1].txt"]);
+    let mut entry = format!("100644 blob {matching}\t").into_bytes();
+    entry.extend_from_slice(b"alternate-\xff.txt\0");
+    let created = git::run(&root, &["mktree", "-z"], Some(entry), &cancel).expect("mktree");
+    assert!(created.success(), "{}", created.message("create raw tree"));
+    let tree = strip(std::str::from_utf8(&created.stdout).expect("tree ID"));
+    let head = git_in(
+        &root,
+        &["commit-tree", tree, "-p", &merged, "-m", "raw path"],
+    );
+    git_in(&root, &["update-ref", "HEAD", &head]);
+    let raw = blob_inventory(&root, &["HEAD".into()], None, &cancel).expect("raw inventory");
+    let commits_with_raw_path: Vec<&str> = std::iter::once(head.as_str())
+        .chain(commits.iter().copied())
+        .collect();
+    assert!(
+        search_paths(&root, &commits_with_raw_path, &raw, expression, &cancel)
+            .expect("raw path probe")
+            .is_none()
+    );
+    let full = stdout(original(&commits_with_raw_path, expression));
+    assert!(
+        full.windows(b"alternate-".len())
+            .any(|part| part == b"alternate-"),
+        "the fallback fixture must yield a line finding"
+    );
+    assert_eq!(
+        stdout(
+            search_lines(
+                &root,
+                &commits_with_raw_path,
+                &raw,
+                expression,
+                |_| true,
+                &cancel
+            )
+            .expect("raw fallback")
+        ),
+        full
+    );
+}

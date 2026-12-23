@@ -14,10 +14,6 @@ The gate composes maintained engines for secrets and links with the policy facts
 only an adopting repository can declare. Start reader onboarding with the standalone
 CLI; hooks, owner policy and release delivery are optional paths.
 
-The tool is the Rust `relkit` in `crates/relkit`. Its Python implementation is removed
-from this repository; the last Python release, 0.37.1, stays available among the
-published releases and at tag `v0.37.1`.
-
 ## The rule that outranks the others
 
 This tool has to work for anyone, so nothing tracked here may hardcode one user's
@@ -87,92 +83,7 @@ security, and it costs the reader a concrete reference in exchange for nothing.
 - Live release publication tests require a separately agreed disposable repository.
   The ordinary test suite must not publish or mutate a real hosted project.
 
-## Verification commands
-
-Whoever integrates CLI work (`integration` under Checks) runs the canonical gate
-runner, not a shortened list of commands:
-
-```text
-cargo xtask check
-```
-
-It runs these gates in order and stops at the first that fails: `cargo fmt --check`;
-the license notices check; `cargo clippy --all-targets -- -D warnings`; the build of
-the Rust `relkit` (`cargo build -p relkit --bin relkit`); then
-`cargo test --workspace --no-fail-fast`, whose conformance cases run against that
-build. Every gate runs in the repository root with a canonical temporary directory,
-one with no link in its path. This matters on hosts where the system temporary path
-contains a link. The license notices check fails when `THIRD-PARTY-LICENSES.md` is not
-what cargo-about generates now; the check first downloads the digest-pinned
-cargo-about into the engines' cache (`RELKIT_CACHE_DIR`, else `.cache/release-kit/`)
-when it is missing. The toolchain is pinned in `rust-toolchain.toml`; a machine
-without `cargo`, or where cargo-about cannot be provisioned, fails the check. Each
-gate reports how long it took. The hosted release gates run the same command.
-
-On a machine with the heavy-process gate (`heavy-gate.json` on PATH, protocol 1),
-clippy, the build and the tests run through it as the kinds `cargo-clippy`,
-`cargo-build` and `cargo` of `.heavy-gate.toml`, with the worker count it grants as
-cargo's `--jobs`. When it has no room, the check exits 75 and says why;
-`HEAVY_GATE_WAIT=1` waits instead. Elsewhere the gates run directly.
-
-The crate `crates/xtask` behind the check has two more commands:
-`cargo xtask engines` provisions the engine archives the conformance cases copy, and
-`cargo xtask notices check|generate|provision` checks `THIRD-PARTY-LICENSES.md`,
-regenerates it, or only provisions cargo-about.
-
-`cargo test` includes the black-box conformance suite in `crates/conformance`, the
-specification `relkit` must meet. Each file in `crates/conformance/cases/` is one case
-and one test, written as data: fixture repository, command, input, environment and
-expected exit code, JSON and stderr text. The suite runs the executable named by the
-absolute path in `RELKIT_UNDER_TEST` and fails, never skips, without it;
-`cargo xtask check` names the `relkit` it built. The suite is strict: every case must
-pass. Cases that provision an engine from a local source copy the official archives
-from `RELKIT_CONFORMANCE_ENGINES`, else `RELKIT_CACHE_DIR`, else `.cache/release-kit/`;
-a missing archive fails those cases, and `cargo xtask engines` provisions them. With
-`RELKIT_UNDER_TEST` naming the absolute path of `target/debug/relkit` after
-`cargo build -p relkit`, run the suite alone, or the cases whose names contain a word,
-with:
-
-```text
-cargo test -p conformance --test cases -- push
-```
-
-A focused rerun can run the already-built case executable (the path `cargo test` prints
-after `Running tests\cases.rs`) directly with the same filters, one or several.
-
-`crates/conformance/DIFFERENCES.md` records where the Rust `relkit` differs from the
-Python releases up to 0.37.x. The guard fixtures in `crates/conformance/guards/` are
-the literal bytes 0.37.x wrote; nothing regenerates them.
-
-Cargo runs the tests of a target in parallel threads; `-- --test-threads=1` runs them
-one at a time to reproduce a result. Keep new tests independent of execution order — a
-test that needs a neighbour to run first is a defect in the test, not a reason to
-serialize the gate.
-
-A release is qualified by the tagless run of `.github/workflows/release.yml` (the
-dist build on every target's runner, `cargo xtask check` on three runners and the
-candidate smoke on six) and by `relkit release prepare --ci-run`, which runs `[release] checks`,
-both publication audits, the guard check and the candidate smoke on the exact files
-that run built. docs/distribution.md ("Releasing this repository") gives the
-commands. Release coordination refuses a linked worktree: run it from the main
-checkout. Only checks of the candidate's exact bytes qualify those files for
-publication; a passing throwaway build is not transferable evidence.
-Missing requirements fail. Tests never register clients, install a real adopter's
-hook or publish. Retained evidence identifies the actual host and bytes, not an
-unexecuted OS matrix. Hosted exposure review remains separate. See CONTRIBUTING.md
-and docs/publication-review.md.
-
-The publication audit is additional to code checks. From source:
-
-```text
-cargo run -p relkit -- audit
-```
-
-Set `RELKIT_DELEGATE=0` first (`$env:RELKIT_DELEGATE = "0"` in PowerShell) for the
-`relkit` built from this source to judge the tree; without it, that build hands the
-command to the build `.github/relkit.pin` names. A history verdict needs
-a committed clean tracked tree and all intended refs fetched. Never rewrite history
-or publish merely to make a check pass.
+## Regression tests and changelog
 
 Every change to a rule needs a test that fails without it. A regression that a real
 repository hit gets a test that names what it hit, not a generic one.
@@ -191,20 +102,10 @@ references.
 
 ## Checks
 
-Run the level of your role, not the largest you can start. A worker on one task
-stops at `handoff`; whoever integrates the work runs `integration` once, on the
-integrated head; the release session runs `release`.
-
-| Level | Command | Covers |
-|---|---|---|
-| `edit` | `cargo test -p relkit --lib -- <module>::`; `cargo test -p xtask` for xtask; `cargo test -p conformance --test cases -- <word>` with `RELKIT_UNDER_TEST` set | the module of the Rust `relkit`, xtask or the conformance cases you changed |
-| `handoff` | for each changed crate `cargo fmt --all --check` and `cargo clippy -p <crate> --all-targets -- -D warnings`; `cargo test -p relkit --lib -- <module>::` of each changed module of relkit, `cargo test -p xtask` for xtask, and the conformance cases of what changed, by word, with `RELKIT_UNDER_TEST` naming `target/debug/relkit` after `cargo build -p relkit` | what the task changed |
-| `integration` | `cargo xtask check` | every gate of `cargo xtask check` |
-| `release` | `relkit release prepare vX.Y.Z --ci-run RUN_ID`, then `plan` and `run`, as docs/distribution.md ("Releasing this repository") gives them | the release set the release workflow built, with the checks, audits and smoke under Verification commands |
-
-Documents are `docs/` and the root `*.md` files, `README*.md` and `CHANGELOG.md`
-included: no test reads them. A change to these alone runs the publication audit
-above and no tests.
+Use [Checks in CONTRIBUTING.md](CONTRIBUTING.md#checks) for the applicable
+commands and document-only route. A worker stops at `handoff`. Whoever
+integrates runs `integration` once on the integrated head. The release
+session runs `release`.
 
 ## Git
 

@@ -50,20 +50,7 @@ impl Scratch {
                     }
                 }
                 Entry::File => {
-                    if let Some(parent) = item.parent().filter(|parent| *parent != self.path()) {
-                        self.workspace.remember_directory(parent)?;
-                    }
-                    let relative = item
-                        .strip_prefix(self.path())
-                        .map(Path::to_path_buf)
-                        .unwrap_or_default();
-                    if let std::collections::btree_map::Entry::Vacant(slot) =
-                        self.files.entry(relative)
-                    {
-                        let identity =
-                            storage::identity(&item).map_err(|error| unreadable(&item, error))?;
-                        slot.insert((digest(&item)?, identity));
-                    }
+                    self.track_file(item, None)?;
                 }
                 Entry::Missing => {}
                 _ => {
@@ -75,6 +62,42 @@ impl Scratch {
             }
         }
         Ok(())
+    }
+
+    pub fn record_file(&mut self, path: &Path, expected: Option<&str>) -> Result<()> {
+        let item = storage::inside(self.path(), path)?;
+        if storage::entry(&item).map_err(|error| unreadable(&item, error))? != Entry::File {
+            return Err(refused(format!(
+                "{} is not an ordinary file",
+                item.display()
+            )));
+        }
+        self.track_file(item, expected)
+    }
+
+    fn track_file(&mut self, item: PathBuf, expected: Option<&str>) -> Result<()> {
+        if let Some(parent) = item.parent().filter(|parent| *parent != self.path()) {
+            self.workspace.remember_directory(parent)?;
+        }
+        let relative = item
+            .strip_prefix(self.path())
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
+        if let std::collections::btree_map::Entry::Vacant(slot) = self.files.entry(relative) {
+            let identity = storage::identity(&item).map_err(|error| unreadable(&item, error))?;
+            slot.insert((
+                match expected {
+                    Some(value) => value.to_owned(),
+                    None => digest(&item)?,
+                },
+                identity,
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn remember_directory(&mut self, path: &Path) -> Result<()> {
+        Ok(self.workspace.remember_directory(path)?)
     }
 
     /// Declare a directory made only to be a child's temporary directory.

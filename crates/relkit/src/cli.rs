@@ -245,6 +245,9 @@ impl Notes {
 #[derive(Debug, Args)]
 #[command(args_override_self = true)]
 struct Release {
+    /// Build this revision with its committed configuration (rehearse only, default HEAD)
+    #[arg(long, value_name = "REV")]
+    commit: Option<String>,
     action: ReleaseAction,
     /// SemVer version or v-prefixed tag; omitted for next
     #[arg(default_value = "")]
@@ -284,6 +287,7 @@ struct Release {
 enum ReleaseAction {
     Next,
     Prepare,
+    Rehearse,
     Bundle,
     Promote,
     Draft,
@@ -421,8 +425,8 @@ const COMMANDS: &[(&str, &[&str])] = &[
     (
         "release",
         &[
-            "next", "prepare", "bundle", "promote", "draft", "plan", "run", "resume", "status",
-            "verify", "notes", "abandon", "unlock",
+            "next", "prepare", "rehearse", "bundle", "promote", "draft", "plan", "run", "resume",
+            "status", "verify", "notes", "abandon", "unlock",
         ],
     ),
     ("update", &[]),
@@ -510,6 +514,7 @@ fn run_release(arguments: &Release, json: bool) -> Ended {
     let action = match arguments.action {
         ReleaseAction::Next => release::Action::Next,
         ReleaseAction::Prepare => release::Action::Prepare,
+        ReleaseAction::Rehearse => release::Action::Rehearse,
         ReleaseAction::Bundle => release::Action::Bundle,
         ReleaseAction::Promote => release::Action::Promote,
         ReleaseAction::Draft => release::Action::Draft,
@@ -526,6 +531,7 @@ fn run_release(arguments: &Release, json: bool) -> Ended {
     let request = release::Request {
         root: &arguments.root,
         action,
+        commit: arguments.commit.as_deref(),
         version: &arguments.version,
         bump: arguments.bump.map(|bump| match bump {
             BumpArgument::Patch => release::Bump::Patch,

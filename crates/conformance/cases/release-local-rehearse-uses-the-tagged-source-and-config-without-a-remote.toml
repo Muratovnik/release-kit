@@ -1,0 +1,114 @@
+description = """
+A rehearsal can use an older tag with its own build and version even without a
+remote, publication branch or changelog. Preparation still refuses the taken tag."""
+
+[fixture]
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[[fixture.commits]]
+message = "feat: smoke the initial release"
+push = false
+[fixture.commits.files]
+"VERSION" = "0.1.0\n"
+"relkit.toml" = """
+[release]
+version_file = "VERSION"
+version_pattern = "^(.+)$"
+assets = []
+command_timeout = 1
+smoke = [["relkit-case-command", "sleep", "10"]]
+checks = [["relkit-case-command", "fail", "1", "the checks ran"]]
+smoke_platforms = ["win32", "linux", "darwin"]
+"""
+
+[[fixture.commits]]
+message = "feat: prepare example release"
+push = false
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"VERSION" = "1.0.0\n"
+"relkit.toml" = """
+[release]
+publisher = "github"
+repository = "example/project"
+branch = "stable"
+version_file = "VERSION"
+version_pattern = "^(.+)$"
+assets = ["application-{version}.bin"]
+build = [["relkit-case-command", "write", "{assets}/application-{version}.bin", "{commit}"]]
+checks = [["relkit-case-command", "fail", "1", "the checks ran"]]
+smoke = [
+  ["relkit-case-command", "expect-file", "{assets}/application-{version}.bin", "{commit}"],
+  ["relkit-case-command", "expect-file", "{source}/VERSION", "1.0.0\\n"],
+]
+smoke_platforms = ["win32", "linux", "darwin"]
+"""
+
+[[fixture.commits]]
+message = "feat: change the build and version"
+push = false
+[fixture.commits.files]
+"VERSION" = "2.0.0\n"
+"relkit.toml" = """
+[release]
+version_file = "VERSION"
+version_pattern = "^(.+)$"
+assets = []
+smoke = [["relkit-case-command", "expect-file", "{source}/VERSION", "2.0.0\\n"]]
+checks = [["relkit-case-command", "fail", "1", "the checks ran"]]
+smoke_platforms = ["win32", "linux", "darwin"]
+"""
+
+[[fixture.tags]]
+name = "v1.0.0"
+message = "released"
+target = "HEAD~1"
+
+[[fixture.tags]]
+name = "v2.0.0"
+message = "already taken"
+target = "HEAD"
+
+[[steps]]
+args = ["release", "rehearse", "1.0.0", "--commit", "v1.0.0", "--json"]
+[steps.expect]
+exit = 0
+json = """{"data":{"rehearsal":{"status":"passed","sha":"${rev:HEAD~1}","files":[{"name":"application-1.0.0.bin"}]}}}"""
+files_absent = [".git/relkit/candidates", ".git/relkit/releases", ".git/relkit/tmp/r-*"]
+
+[[steps]]
+args = ["release", "rehearse", "2.0.0", "--commit", "HEAD~1"]
+[steps.expect]
+exit = 2
+stderr = ["version_file must contain exactly one matching requested version"]
+
+[[steps]]
+args = ["release", "rehearse", "2.0.0"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["release", "prepare", "2.0.0"]
+[steps.expect]
+exit = 2
+stderr = ["target tag already exists"]
+
+[[steps]]
+args = ["release", "run", "2.0.0", "--commit", "HEAD"]
+[steps.expect]
+exit = 2
+stderr = ["--commit is accepted only by release rehearse"]
+
+[[steps]]
+args = ["release", "rehearse", "1.0.0", "--commit", "missing-revision"]
+[steps.expect]
+exit = 2
+stderr = ["cannot resolve rehearsal revision", "missing-revision"]
+stderr_absent = ["log"]
+
+[[steps]]
+args = ["release", "rehearse", "0.1.0", "--commit", "HEAD~2"]
+[steps.expect]
+exit = 3
+stderr = ["timed out after 1s", "retry release rehearse"]
+stderr_absent = ["--publish", "resume"]

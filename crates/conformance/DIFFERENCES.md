@@ -800,3 +800,30 @@ local run: the files and notes published are the ones checked against the review
 candidate, and a workflow that still publishes on its own keeps working.
 
 Approved by the maintainer on 2026-11-29.
+
+## <a id="dx-release-2"></a>dx-release-2. `release rehearse`
+
+**What differs.** Rust accepts `release rehearse VERSION [--commit REV]`. The
+reference refuses the action. Rust reads the source, version and configuration
+from the chosen commit (default `HEAD`) in a clean checkout. It needs no remote,
+publication branch, unused tag or changelog entry. It runs only the local build
+and smoke from the same Git-free snapshot as preparation, with the same placeholders,
+environment and `command_timeout`, its files checked against the planned assets and
+checksum file, and the checkout checked clean at its original HEAD afterwards.
+It runs no `checks` and no audit, takes no release lock, and writes no candidate
+receipt, release receipt or tag. Cleanup after a pass preserves unowned and
+changed files outside child scratch. A failure keeps the log and child scratch.
+Interruption and timeout messages recommend retrying the local rehearsal. With `publisher = "github-actions"` it refuses, since the release
+workflow builds the candidate. `--publish`, `--plan-hash` and `--no-download` are
+refused; `--ci-run`, `--assets`, `--prepare` and `--reason` as for every action that
+does not take them. The cases
+`release-local-rehearse-runs-only-the-build-and-smoke-and-records-nothing`,
+`release-local-rehearse-uses-the-tagged-source-and-config-without-a-remote` and
+`release-local-rehearse-a-failed-smoke-keeps-its-workspace-and-records-nothing` hold
+it.
+
+**Why.** A project learns whether its build and smoke pass on this host before it pays
+for the gate, without keeping its own copy of how a preparation runs them: the
+placeholders, the temporary directory variables and the timeout stay Release Kit's.
+
+Approved by the maintainer on 2026-12-16.

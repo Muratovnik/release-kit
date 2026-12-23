@@ -1,7 +1,7 @@
 description = """
-The repository's pre-push hook is never bypassed: when it refuses, the run fails
-with the tag made but not pushed, and resume pushes the same tag once the hook lets
-it through.
+The atomic push gives the repository's pre-push hook the configured release budget.
+When the hook refuses, the run leaves the tag local. Resume pushes the same tag once
+the hook lets it through.
 """
 
 [fixture]
@@ -35,6 +35,7 @@ build = [["relkit-case-command", "write", "{assets}/app-{version}.txt", "applica
 checks = [["relkit-case-command", "expect-file", "VERSION"]]
 smoke = [["relkit-case-command", "expect-file", "{assets}/app-{version}.txt", "application {version}"]]
 smoke_platforms = ["linux", "darwin", "win32"]
+timeout = 240
 """
 "CHANGELOG.md" = """
 # Changelog
@@ -92,7 +93,7 @@ name = "app-1.1.0.txt"
 text = "application 1.1.0"
 
 [fixture.git_dir."hooks/pre-push"]
-text = "#!/bin/sh\nexit 42\n"
+text = "#!/bin/sh\ntest -f .cache/hook-ready || exit 42\n"
 executable = true
 
 [[steps]]
@@ -125,6 +126,7 @@ RELKIT_LYCHEE = "${stand_in_lychee}"
 STAND_IN_LYCHEE_VERSION = "0.24.2"
 [steps.expect]
 exit = 1
+stderr = ["relkit release: push planned refs (timeout 240s)"]
 [steps.expect.files]
 ".git/relkit/releases/v1.2.0/state.json" = { json = """
 {"pushed": false, "tag_oid": "${rev:refs/tags/v1.2.0}", "publication": "not-pushed"}
@@ -135,8 +137,8 @@ mutations = []
 absent = ["refs/tags/v1.2.0"]
 
 [[steps]]
-program = "git"
-args = ["config", "--local", "core.hooksPath", "${root}/.git/no-hooks"]
+program = "relkit-case-command"
+args = ["write", ".cache/hook-ready", "ready"]
 [steps.expect]
 exit = 0
 

@@ -4,7 +4,7 @@ description = "The relkit publication gate"
 # The version relkit reports and a release publishes: `[release] version_file` in
 # relkit.toml reads it here, and its `version_pattern` matches only X.Y.Z, so a release
 # cannot be planned from a pre-release version.
-version = "1.0.0"
+version = "1.1.2"
 authors = ["Nikolai Muratov <el.muratovnik@gmail.com>"]
 edition.workspace = true
 rust-version.workspace = true
@@ -68,6 +68,7 @@ libc = "0.2.191"
 [dev-dependencies]
 tempfile = "3.27.0"
 rcgen = "0.14.10"
+yaml-rust2 = { version = "0.13.2", default-features = false }
 
 # The package declares every dependency of the implementation ahead of the modules that
 # will use them, so work on one module never edits this manifest. Drop this allowance

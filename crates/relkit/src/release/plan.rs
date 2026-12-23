@@ -249,6 +249,108 @@ pub fn text_sha256(text: &str) -> String {
         .collect()
 }
 
+fn require_platform(release: &Release) -> Result<()> {
+    if !release
+        .smoke_platforms
+        .iter()
+        .any(|name| name == platform())
+    {
+        return Err(refused(format!(
+            "no declared downloaded-application smoke for this host ({})",
+            platform()
+        )));
+    }
+    Ok(())
+}
+
+fn validate_source(
+    repo: &Repo,
+    sha: &str,
+    release: &Release,
+    version: &str,
+    tag: &str,
+) -> Result<()> {
+    source_tree(repo, sha)?;
+    let found = found_versions(
+        &release.version_regex,
+        &repo.source(sha, &release.version_file)?,
+    );
+    if found != [version] && found != [tag] {
+        return Err(refused(
+            "version_file must contain exactly one matching requested version",
+        ));
+    }
+    Ok(())
+}
+
+fn asset_set(release: &Release, version: &str, tag: &str) -> Result<(Vec<String>, String)> {
+    let mut assets = Vec::new();
+    for template in &release.assets {
+        let name = fill_template(template, version, tag)?;
+        filename(&name)?;
+        assets.push(name);
+    }
+    let folded: HashSet<String> = assets
+        .iter()
+        .map(|name| casefold(name).into_owned())
+        .collect();
+    if folded.len() != assets.len() {
+        return Err(refused(
+            "release assets collide after template expansion or case folding",
+        ));
+    }
+    let checksum_file = fill_template(&release.checksum_file, version, tag)?;
+    if !checksum_file.is_empty() && !assets.contains(&checksum_file) {
+        return Err(refused(
+            "checksum_file must be included in the exact asset set",
+        ));
+    }
+    Ok((assets, checksum_file))
+}
+
+pub fn rehearsal(repo: &Repo, version: &str, revision: &str) -> Result<Value> {
+    let (version, tag) = version_tag(version)?;
+    let resolved = repo.run(
+        "git",
+        &[
+            "rev-parse",
+            "--verify",
+            "--end-of-options",
+            &format!("{revision}^{{commit}}"),
+        ],
+        super::repo::TIMEOUT,
+    )?;
+    if resolved.code != 0 {
+        return Err(refused(format!(
+            "cannot resolve rehearsal revision {revision:?} to a local commit"
+        )));
+    }
+    let sha = String::from_utf8_lossy(&resolved.stdout).trim().to_owned();
+    let policy = config::parse(&repo.root, &repo.source(&sha, CONFIG_NAME)?)?;
+    let Some(release) = &policy.release else {
+        return Err(refused(
+            "configure the opt-in [release] contract before rehearsing",
+        ));
+    };
+    if release.publisher == Publisher::GithubActions {
+        return Err(refused(
+            "with publisher = \"github-actions\" the release workflow builds and smokes the \
+             candidate; dispatch it without a tag to rehearse them",
+        ));
+    }
+    require_platform(release)?;
+    validate_source(repo, &sha, release, &version, &tag)?;
+    let (assets, checksum_file) = asset_set(release, &version, &tag)?;
+    Ok(json!({
+        "settings": saved_settings(release),
+        "sha": sha,
+        "version": version,
+        "tag": tag,
+        "assets": assets,
+        "checksum_file": checksum_file,
+    }))
+}
+
 /// The release of `version` from the committed HEAD, refused before any effect when
 /// a precondition fails. With `candidate_receipt`, the proof of a candidate prepared for
 /// exactly this plan is bound to it.
@@ -264,16 +366,7 @@ pub fn plan(runner: &Runner, version: &str, candidate_receipt: bool) -> Result<V
         ));
     };
     require_guard(repo, release)?;
-    if !release
-        .smoke_platforms
-        .iter()
-        .any(|name| name == platform())
-    {
-        return Err(refused(format!(
-            "no declared downloaded-application smoke for this host ({})",
-            platform()
-        )));
-    }
+    require_platform(release)?;
     // Refused here, before any effect, rather than when the first command runs.
     require_python(release)?;
     let directory = release.publisher == Publisher::Directory;
@@ -285,16 +378,7 @@ pub fn plan(runner: &Runner, version: &str, candidate_receipt: bool) -> Result<V
     if !pystr::splitlines(&committed).contains(&CONFIG_NAME) {
         return Err(refused("relkit.toml must be committed"));
     }
-    source_tree(repo, &sha)?;
-    let found = found_versions(
-        &release.version_regex,
-        &repo.source(&sha, &release.version_file)?,
-    );
-    if found != [version.as_str()] && found != [tag.as_str()] {
-        return Err(refused(
-            "version_file must contain exactly one matching requested version",
-        ));
-    }
+    validate_source(repo, &sha, release, &version, &tag)?;
     let mut required: Vec<String> = Vec::new();
     for job in release.required_jobs.iter().chain(&release.candidate_jobs) {
         if !required.contains(job) {
@@ -415,27 +499,7 @@ pub fn plan(runner: &Runner, version: &str, candidate_receipt: bool) -> Result<V
     if !directory {
         gh_version(repo)?;
     }
-    let mut assets = Vec::new();
-    for template in &release.assets {
-        let name = fill_template(template, &version, &tag)?;
-        filename(&name)?;
-        assets.push(name);
-    }
-    let folded: HashSet<String> = assets
-        .iter()
-        .map(|name| casefold(name).into_owned())
-        .collect();
-    if folded.len() != assets.len() {
-        return Err(refused(
-            "release assets collide after template expansion or case folding",
-        ));
-    }
-    let checksum_file = fill_template(&release.checksum_file, &version, &tag)?;
-    if !checksum_file.is_empty() && !assets.contains(&checksum_file) {
-        return Err(refused(
-            "checksum_file must be included in the exact asset set",
-        ));
-    }
+    let (assets, checksum_file) = asset_set(release, &version, &tag)?;
     let mut value = json!({
         "schema": 1,
         "tool_version": VERSION,

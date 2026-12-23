@@ -109,6 +109,16 @@ require_provenance = true
 # branch = "main"
 ```
 
+`timeout` defaults to 1800 seconds. A publishing push gets its own budget of
+that length, with a minimum of 120 seconds. Time spent in the repository's
+pre-push hook counts toward the push budget.
+
+For GitHub release files, each upload and download gets at least 600 seconds.
+For larger files the deadline allows 120 seconds plus one second per 32 KiB,
+rounding up and counting at most 2 GiB per file. The release log records the
+file size in bytes and the deadline before each transfer. This budget covers
+the whole transfer, including any stalls.
+
 Commands are argv arrays, not implicitly interpreted shell strings. Supported
 placeholders are `{python}` (the first `python3`, then `python`, on `PATH`; on Windows
 the first `python.exe`), `{source}`, `{assets}`,

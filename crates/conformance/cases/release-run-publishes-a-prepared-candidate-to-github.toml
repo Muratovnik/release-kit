@@ -1,9 +1,10 @@
 description = """
 With publisher = "github", release prepare builds the candidate locally, release plan
 reviews it, and release run --publish with the plan's fingerprint tags the release
-commit, pushes the tag over SSH, creates a draft, uploads the prepared asset, publishes
+commit, pushes the tag over SSH, creates a draft, uploads both assets, publishes
 it and verifies the publication against GitHub's signed release statement. The
-previous published release is the comparison boundary of the notes."""
+previous published release is the comparison boundary of the notes. The large file
+has one byte over the 15 MiB threshold, so each transfer gets another full second."""
 
 [fixture]
 remote = true
@@ -28,8 +29,11 @@ publisher = "github"
 repository = "example/project"
 version_file = "VERSION"
 version_pattern = "^([0-9]+[.][0-9]+[.][0-9]+)$"
-assets = ["app-{version}.txt"]
-build = [["relkit-case-command", "write", "{assets}/app-{version}.txt", "application {version}"]]
+assets = ["app-{version}.txt", "large.bin"]
+build = [
+    ["relkit-case-command", "write", "{assets}/app-{version}.txt", "application {version}"],
+    ["relkit-case-command", "zeroes", "{assets}/large.bin", "15728641"],
+]
 checks = [["relkit-case-command", "expect-file", "VERSION"]]
 smoke = [["relkit-case-command", "expect-file", "{assets}/app-{version}.txt", "application {version}"]]
 smoke_platforms = ["linux", "darwin", "win32"]
@@ -121,7 +125,7 @@ json = """
       "tag": "v1.2.0",
       "sha": "${rev:HEAD}",
       "previous": {"tag": "v1.1.0", "sha": "${rev:HEAD~1}", "release_id": 1},
-      "assets": ["app-1.2.0.txt"],
+      "assets": ["app-1.2.0.txt", "large.bin"],
       "pushes": ["refs/tags/v1.2.0:refs/tags/v1.2.0"],
       "candidate": {"kind": "local"}
     }
@@ -155,6 +159,12 @@ json = """
 }
 """
 [steps.expect.files]
+".git/relkit/releases/v1.2.0/run.log" = { contains = [
+  "[gh upload size=17 timeout=600s]",
+  "[gh upload size=15728641 timeout=601s]",
+  "[gh download size=17 timeout=600s]",
+  "[gh download size=15728641 timeout=601s]",
+] }
 ".git/relkit/releases/v1.2.0/state.json" = { json = """
 {
   "schema": 1,
@@ -166,7 +176,7 @@ json = """
 }
 """ }
 [steps.expect.github]
-mutations = ["create-draft v1.2.0", "upload v1.2.0 app-1.2.0.txt", "publish v1.2.0"]
+mutations = ["create-draft v1.2.0", "upload v1.2.0 app-1.2.0.txt", "upload v1.2.0 large.bin", "publish v1.2.0"]
 releases = """
 [
   {"tag_name": "v1.1.0", "draft": false},
@@ -179,7 +189,10 @@ releases = """
     "prerelease": false,
     "immutable": true,
     "body": "## [1.2.0](https://github.com/example/project/compare/v1.1.0...v1.2.0) - 2026-11-27\\n\\n### Added\\n\\n- A second release.",
-    "assets": [{"name": "app-1.2.0.txt", "size": 17, "digest": "sha256:656df7e422fa9e6e64f01158d3a97ec5b63b9e241a17e5e730156ed344d8b964"}]
+    "assets": [
+      {"name": "app-1.2.0.txt", "size": 17, "digest": "sha256:656df7e422fa9e6e64f01158d3a97ec5b63b9e241a17e5e730156ed344d8b964"},
+      {"name": "large.bin", "size": 15728641, "digest": "sha256:d8fd959a3435b1edeead32037b5811bbd75ade9918d0cda7f1fbda5317c04f5c"}
+    ]
   }
 ]
 """

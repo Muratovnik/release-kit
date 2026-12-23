@@ -75,6 +75,7 @@ fixtures; no live publication of a release without files has been recorded here.
 
 ```bash
 relkit release next --bump patch
+relkit release rehearse 1.0.0
 relkit release prepare 1.0.0
 relkit release plan 1.0.0
 relkit release run 1.0.0 --publish --plan-hash REVIEWED
@@ -86,6 +87,29 @@ relkit release notes 1.0.0 --publish
 `release notes` republishes the notes of a release published to GitHub from a
 changelog entry rewritten and committed later; the directory publisher refuses it.
 See [republish the notes of a published release](release-coordinator.md#republish-the-notes-of-a-published-release).
+
+`release rehearse` runs only the build and smoke of a preparation, so a failing
+build or smoke shows up before you pay for the checks and audits. Start from a clean
+checkout with its own `.git` directory. By default the command reads `HEAD`.
+To test an earlier release, run `relkit release rehearse 1.0.0 --commit v1.0.0`.
+Use a revision you trust. Its `relkit.toml` supplies the commands to run, and its
+version file must match the requested version. The checkout stays on its current
+commit. You need no remote, publication branch, unused tag or changelog entry.
+
+Rehearsal builds from the selected commit's Git-free snapshot with the same
+placeholders, environment and `command_timeout` as preparation. It checks the files
+against `assets` and the checksum file, runs the smoke and verifies that the
+checkout is still clean at its original `HEAD`. It skips `checks` and audits,
+takes no release lock and writes no receipt or tag.
+
+On success, cleanup removes the temporary directory given to commands, the log
+and the unchanged snapshot and assets. It reports any unexpected or changed
+files left outside that temporary directory in the workspace under
+`.git/relkit/tmp/`. On failure it keeps `rehearsal.log` and the commands' temporary
+files. Retry with `release rehearse` after resolving the problem.
+A passing rehearsal creates no candidate. Prepare still runs the whole gate.
+With `publisher = "github-actions"` the release workflow builds the candidate, and
+rehearse refuses.
 
 Prepare runs checks, publication audits, build and smoke before creating a release
 tag. Its receipt binds source SHA, settings, version and all file sizes/digests.

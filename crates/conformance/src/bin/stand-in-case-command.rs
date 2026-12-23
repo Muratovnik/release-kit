@@ -3,6 +3,7 @@
 //! the same on every platform and need no interpreter:
 //!
 //! - `write PATH TEXT`: write TEXT to PATH, creating its directories;
+//! - `zeroes PATH BYTES`: write up to 32 MiB of zeroes to PATH;
 //! - `copy FROM TO`: copy a file, creating the directories of TO;
 //! - `executable PATH`: give a file mode 0755 where files have a mode, as `chmod 755`;
 //! - `rename FROM TO`: rename a file or a directory, as `mv`, when TO does not exist;
@@ -38,6 +39,10 @@ fn main() -> ExitCode {
     let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let outcome = match words.as_slice() {
         ["write", path, text] => write(Path::new(path), text.as_bytes()),
+        ["zeroes", path, count] => match count.parse::<usize>() {
+            Ok(size) if size <= 32 * 1024 * 1024 => write(Path::new(path), &vec![0; size]),
+            _ => return refuse(NAME, "zeroes needs a byte count up to 32 MiB"),
+        },
         ["copy", from, to] => std::fs::read(from)
             .map_err(|error| format!("cannot read {from}: {error}"))
             .and_then(|bytes| write(Path::new(to), &bytes)),
@@ -78,8 +83,8 @@ fn main() -> ExitCode {
         _ => {
             return refuse(
                 NAME,
-                "not a modelled command: write, copy, executable, rename, remove, fail, fail-if, \
-                 sleep, detach, expect-file or print-env",
+                "not a modelled command: write, zeroes, copy, executable, rename, remove, fail, \
+                 fail-if, sleep, detach, expect-file or print-env",
             );
         }
     };

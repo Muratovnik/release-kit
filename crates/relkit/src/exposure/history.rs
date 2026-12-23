@@ -71,6 +71,10 @@ const MESSAGE_KINDS: [&str; 7] = [
 /// Commits one content search names, and searches run at once.
 const GREP_COMMITS: usize = 24;
 const GREP_WORKERS: usize = 4;
+/// Larger batches of pathless objects, within the Windows command line limit.
+const GREP_BLOBS: usize = 256;
+/// Reserve space for the commit IDs, process arguments and path quoting.
+const GREP_PATH_BYTES: usize = 24_000;
 /// Commit objects read in one `git cat-file --batch`.
 const COMMIT_BATCH: usize = 128;
 
@@ -112,6 +116,8 @@ pub struct BlobInventory {
     pub paths: BTreeMap<String, BTreeSet<String>>,
     pub symlinks: HashSet<(String, String)>,
     pub gitlinks: BTreeSet<(String, String)>,
+    /// Commits covered by a complete walk with separate merge diffs.
+    covered_commits: Option<HashSet<String>>,
 }
 
 impl BlobInventory {
@@ -156,13 +162,29 @@ pub fn blob_inventory(
         "--format=tformat:",
         "-z",
     ]);
-    let output = git::run(root, &arguments, None, cancel)?;
+    let full_diffs = tips.is_none() && default_history_diffs(root, cancel)?;
+    let (output, covered_commits) = if full_diffs {
+        let mut complete = arguments.clone();
+        complete.extend(["--diff-merges=separate", "--format=tformat:%H"]);
+        let output = git::run(root, &complete, None, cancel)?;
+        if output.success() && output.stderr.is_empty() {
+            (output, Some(HashSet::new()))
+        } else {
+            // An older Git or a customized log may not support this inventory.
+            (git::run(root, &arguments, None, cancel)?, None)
+        }
+    } else {
+        (git::run(root, &arguments, None, cancel)?, None)
+    };
     if !output.success() {
         return Err(Fault::Failed(
             output.message("Git history blob/path inventory failed"),
         ));
     }
-    let mut inventory = BlobInventory::default();
+    let mut inventory = BlobInventory {
+        covered_commits,
+        ..BlobInventory::default()
+    };
     let records: Vec<&[u8]> = output.stdout.split(|byte| *byte == 0).collect();
     let mut index = 0;
     while index + 1 < records.len() {
@@ -172,6 +194,17 @@ pub fn blob_inventory(
             .unwrap_or(records[index].len());
         let metadata = &records[index][start..];
         let Some(metadata) = metadata.strip_prefix(b":") else {
+            if !metadata.is_empty()
+                && let Some(commits) = &mut inventory.covered_commits
+            {
+                if let Ok(commit) = std::str::from_utf8(metadata)
+                    && is_object_id(commit)
+                {
+                    commits.insert(commit.to_owned());
+                } else {
+                    inventory.covered_commits = None;
+                }
+            }
             index += 1;
             continue;
         };
@@ -200,7 +233,22 @@ pub fn blob_inventory(
     for (mode, object, relative) in public_tree_entries(root, tips, cancel)? {
         inventory.add(mode.as_bytes(), object, relative);
     }
+    if inventory.covered_commits.is_some() && inventory.path_names().contains(".gitmodules") {
+        // A .gitmodules file can set an ignore mode outside the main Git config.
+        inventory.covered_commits = None;
+    }
     Ok(inventory)
+}
+
+/// Keep the ordinary inventory and grep when the repository can suppress a diff,
+/// choose another merge view or configure grep to recurse into submodules.
+fn default_history_diffs(root: &Path, cancel: &Cancel) -> Result<bool, Fault> {
+    let keys = r"^(log\.diffmerges|diff\.ignoresubmodules|submodule\.(recurse|.*\.ignore))$";
+    match git::run(root, &["config", "--get-regexp", keys], None, cancel) {
+        Ok(output) => Ok(output.code == 1 && output.stderr.is_empty()),
+        Err(Fault::Failed(_)) => Ok(false),
+        Err(fault) => Err(fault),
+    }
 }
 
 /// `audit._public_tree_entries`: the entries of the trees and the blobs the public refs,
@@ -428,7 +476,7 @@ impl<'p> History<'p> {
             None => HISTORY_REFS.iter().map(|item| (*item).to_owned()).collect(),
         };
         let mut failures = precondition_failures(root, scope.is_none(), cancel)?;
-        let inventory = match blob_inventory(
+        let mut inventory = match blob_inventory(
             root,
             &revisions,
             scope.map(|scope| scope.tips.as_slice()),
@@ -438,6 +486,9 @@ impl<'p> History<'p> {
             Err(Fault::Failed(message)) => return Ok(vec![message]),
             Err(fault) => return Err(fault),
         };
+        if !failures.is_empty() {
+            inventory.covered_commits = None;
+        }
         let stop = AtomicBool::new(false);
         let (rest, blobs) = std::thread::scope(|threads| {
             let blobs =
@@ -502,7 +553,7 @@ impl<'p> History<'p> {
             .collect();
         failures.extend(self.header_failures(root, &commits, &exempt, listed, cancel)?);
         let in_scope = scope.is_some().then_some(&history_paths);
-        failures.extend(self.line_failures(root, &commits, in_scope, listed, cancel)?);
+        failures.extend(self.line_failures(root, &commits, inventory, in_scope, listed, cancel)?);
         Ok((failures, true))
     }
 
@@ -816,6 +867,7 @@ impl<'p> History<'p> {
         &self,
         root: &Path,
         commits: &[&str],
+        inventory: &BlobInventory,
         in_scope: Option<&BTreeSet<&str>>,
         listed: Option<&PublishedFindings>,
         cancel: &Cancel,
@@ -840,7 +892,17 @@ impl<'p> History<'p> {
         // trace logs. No value holds a line break (every source refuses one), so it
         // stays one pattern.
         let expression = format!("({})\n", patterns.join("|"));
-        let searches = search(root, commits, &expression, cancel)?;
+        let searches = search_lines(
+            root,
+            commits,
+            inventory,
+            &expression,
+            |relative| {
+                rules::kinds_in_path(relative, &self.scan.path_options()).is_empty()
+                    && rules::kinds_in_text(relative, &self.scan.text_options(relative)).is_empty()
+            },
+            cancel,
+        )?;
         let mut failures = Vec::new();
         let mut seen: HashSet<String> = HashSet::new();
         let mut refuse = |failures: &mut Vec<String>, line: (&str, &str, &str), kind: &str| {
@@ -1187,16 +1249,148 @@ fn sizes(root: &Path, objects: &[&String], cancel: &Cancel) -> Result<Vec<(Strin
     Ok(sized)
 }
 
-/// The content search over the trees of `commits`: a few Git processes at once, each
-/// searching one batch of commits, the results in the order of the batches. Each reads
-/// `expression`, one line, from its standard input.
-fn search(
+/// A full diff walk records every blob/path pair when it first appears. With the
+/// same commits and no gitlinks, no other file can match the tree grep. Probe each
+/// distinct object as text with Git's own regex, so even binary classification
+/// overridden by path attributes cannot conceal a candidate. The original tree
+/// grep still supplies the locations, applies attributes and decides the verdict.
+fn search_paths<'a>(
     root: &Path,
     commits: &[&str],
+    inventory: &'a BlobInventory,
+    expression: &str,
+    cancel: &Cancel,
+) -> Result<Option<Vec<&'a str>>, Fault> {
+    let Some(covered) = &inventory.covered_commits else {
+        return Ok(None);
+    };
+    if commits.len() <= GREP_COMMITS
+        || !inventory.gitlinks.is_empty()
+        || covered.len() != commits.len()
+        || !commits.iter().all(|commit| covered.contains(*commit))
+    {
+        return Ok(None);
+    }
+    let objects: Vec<&str> = inventory.paths.keys().map(String::as_str).collect();
+    let results = match search(
+        root,
+        &objects,
+        &["grep", "-a", "-i", "-l", "-z", "-E", "-f", "-"],
+        &[],
+        GREP_BLOBS,
+        expression,
+        cancel,
+    ) {
+        Ok(results) => results,
+        Err(Fault::Failed(_)) => return Ok(None),
+        Err(fault) => return Err(fault),
+    };
+    let mut paths = BTreeSet::new();
+    let mut bytes = 0;
+    for result in &results {
+        let hits = match (
+            result.code,
+            result.stdout.as_slice(),
+            result.stderr.as_slice(),
+        ) {
+            (1, [], []) => continue,
+            (0, hits, []) if hits.len() > 1 => hits.strip_suffix(b"\0"),
+            _ => None,
+        };
+        let Some(hits) = hits else {
+            return Ok(None);
+        };
+        for object in hits.split(|byte| *byte == 0) {
+            let Some(relatives) = std::str::from_utf8(object)
+                .ok()
+                .and_then(|object| inventory.paths.get(object))
+            else {
+                return Ok(None);
+            };
+            for path in relatives.iter().filter(|path| !path.is_empty()) {
+                // These paths cannot reliably round-trip through Git's argv.
+                // On macOS, Git may precompose a decomposed name from a tree.
+                if path.contains('\u{fffd}') || cfg!(target_os = "macos") && !path.is_ascii() {
+                    return Ok(None);
+                }
+                if paths.insert(path.as_str()) {
+                    // Each quote/backslash may need an extra character, plus surrounding
+                    // quotes and one separator. UTF-8 bytes bound UTF-16 code units.
+                    bytes += path.len()
+                        + path
+                            .bytes()
+                            .filter(|byte| matches!(byte, b'\\' | b'"'))
+                            .count()
+                        + 3;
+                    if bytes > GREP_PATH_BYTES {
+                        return Ok(None);
+                    }
+                }
+            }
+        }
+    }
+    Ok(Some(paths.into_iter().collect()))
+}
+
+fn grep_succeeded(result: &git::Output) -> bool {
+    matches!(result.code, 0 | 1) && result.stderr.is_empty()
+}
+
+fn search_lines(
+    root: &Path,
+    commits: &[&str],
+    inventory: &BlobInventory,
+    expression: &str,
+    can_name_path: impl Fn(&str) -> bool,
+    cancel: &Cancel,
+) -> Result<Vec<git::Output>, Fault> {
+    let arguments = ["grep", "-I", "-i", "-n", "-E", "-f", "-"];
+    // A name flagged by the publication rules can itself carry a private value.
+    if let Some(paths) = search_paths(root, commits, inventory, expression, cancel)?
+        && paths.iter().all(|path| can_name_path(path))
+    {
+        if paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut literal = vec!["--literal-pathspecs"];
+        literal.extend(arguments);
+        match search(
+            root,
+            commits,
+            &literal,
+            &paths,
+            GREP_COMMITS,
+            expression,
+            cancel,
+        ) {
+            Ok(results) if results.iter().all(grep_succeeded) => return Ok(results),
+            Ok(_) | Err(Fault::Failed(_)) => {}
+            Err(fault) => return Err(fault),
+        }
+    }
+    search(
+        root,
+        commits,
+        &arguments,
+        &[],
+        GREP_COMMITS,
+        expression,
+        cancel,
+    )
+}
+
+/// Search batches in parallel but return the results in batch order. Each reads
+/// the expression from standard input so its private values never become arguments.
+fn search(
+    root: &Path,
+    objects: &[&str],
+    arguments: &[&str],
+    paths: &[&str],
+    batch_size: usize,
     expression: &str,
     cancel: &Cancel,
 ) -> Result<Vec<git::Output>, Fault> {
-    let batches: Vec<&[&str]> = commits.chunks(GREP_COMMITS).collect();
+    let batches: Vec<&[&str]> = objects.chunks(batch_size).collect();
     let slots: Vec<Mutex<Option<Result<git::Output, Fault>>>> =
         batches.iter().map(|_| Mutex::new(None)).collect();
     let next = AtomicUsize::new(0);
@@ -1208,11 +1402,11 @@ fn search(
                     let Some(batch) = batches.get(index) else {
                         break;
                     };
-                    let mut arguments = vec!["grep", "-I", "-i", "-n", "-E", "-f", "-"];
-                    arguments.extend(batch.iter().copied());
-                    arguments.push("--");
-                    let patterns = Some(expression.as_bytes().to_vec());
-                    let output = git::run(root, &arguments, patterns, cancel);
+                    let mut command = arguments.to_vec();
+                    command.extend_from_slice(batch);
+                    command.push("--");
+                    command.extend(paths);
+                    let output = git_with(root, &command, expression, cancel);
                     *slots[index].lock().expect("the search slot") = Some(output);
                 }
             });

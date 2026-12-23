@@ -7,7 +7,8 @@
 //! committed inputs it pinned, contacting no host; `release unlock` removes a lock whose
 //! owner is provably gone; `release abandon` records that an unpublished attempt ends.
 //! `release plan` shows what a release of a version would do (`plan`), `release prepare`
-//! builds and smokes its local candidate (`local`), and `release run`, `resume` and
+//! builds and smokes its local candidate (`local`), `release rehearse` runs only that
+//! build and smoke and records nothing, and `release run`, `resume` and
 //! `verify` publish it with a local publisher and verify the publication
 //! (`publication`). `release notes` republishes a published release's notes from a later
 //! committed changelog entry (`republish`).
@@ -66,9 +67,26 @@ pub enum Error {
     NotCarried(String),
 }
 
+const INTERRUPT_ADVICE: &str = "; resume to reconcile the actual remote state";
+
 impl Error {
     fn interrupted() -> Error {
-        Error::Pending("interrupted; resume to reconcile the actual remote state".into())
+        Error::Pending(format!("interrupted{INTERRUPT_ADVICE}"))
+    }
+
+    fn for_action(self, action: Action) -> Self {
+        match (action, self) {
+            (Action::Rehearse, Error::Pending(message)) => {
+                let reason = message
+                    .strip_suffix(repo::REMOTE_TIMEOUT_ADVICE)
+                    .or_else(|| message.strip_suffix(INTERRUPT_ADVICE))
+                    .unwrap_or(&message);
+                Error::Pending(format!(
+                    "{reason}; check the local build and retry release rehearse"
+                ))
+            }
+            (_, error) => error,
+        }
     }
 
     fn code(&self) -> &'static str {
@@ -134,10 +152,9 @@ impl<'a> Publisher<'a> {
             Kind::Directory => {
                 Publisher::Directory(Directory::new(&repo.root, &release.directory)?)
             }
-            Kind::Github | Kind::GithubActions => Publisher::GitHub(GitHub {
-                repo,
-                repository: release.repository.clone(),
-            }),
+            Kind::Github | Kind::GithubActions => {
+                Publisher::GitHub(GitHub::new(repo, release.repository.clone()))
+            }
         })
     }
 
@@ -207,7 +224,7 @@ impl<'a> Publisher<'a> {
             Publisher::Directory(directory) => {
                 directory.download(tag, asset["name"].as_str().unwrap_or_default(), destination)
             }
-            Publisher::GitHub(github) => github.download(&asset["id"], destination),
+            Publisher::GitHub(github) => github.download(asset, destination),
         }
     }
 }
@@ -245,6 +262,7 @@ pub enum Action {
     Next,
     Plan,
     Prepare,
+    Rehearse,
     Bundle,
     Promote,
     Draft,
@@ -263,6 +281,7 @@ impl Action {
             Action::Next => "next",
             Action::Plan => "plan",
             Action::Prepare => "prepare",
+            Action::Rehearse => "rehearse",
             Action::Bundle => "bundle",
             Action::Promote => "promote",
             Action::Draft => "draft",
@@ -281,6 +300,7 @@ impl Action {
 pub struct Request<'a> {
     pub root: &'a Path,
     pub action: Action,
+    pub commit: Option<&'a str>,
     pub version: &'a str,
     pub bump: Option<Bump>,
     /// `--prerelease`, withdrawn: every action refuses it, with the reference's messages.
@@ -308,6 +328,7 @@ pub fn run(request: &Request, report: &mut Report) -> u8 {
         &mut held,
         &mut written,
     );
+    let outcome = outcome.map_err(|error| error.for_action(request.action));
     if let Err(error) = &outcome
         && !written
     {
@@ -341,6 +362,9 @@ fn act(
     held: &mut Option<lock::Lock>,
     written: &mut bool,
 ) -> Result<()> {
+    if request.commit.is_some() && request.action != Action::Rehearse {
+        return Err(refused("--commit is accepted only by release rehearse"));
+    }
     let spelled = storage::root_spelling(request.root)
         .map_err(|error| refused(format!("{}: {error}", request.root.display())))?;
     let root = storage::checked(&spelled)?;
@@ -350,6 +374,7 @@ fn act(
         Action::Next => next(request, &repo, report),
         Action::Plan => show(request, &repo, report),
         Action::Prepare => prepare(request, &repo, report, held),
+        Action::Rehearse => rehearse(request, &repo, report),
         Action::Bundle | Action::Promote | Action::Draft => {
             tagged(request)?;
             actions::helper(request, &repo, report)
@@ -566,10 +591,10 @@ fn prepare(
     let runner = checks::Runner::new(repo, request.json);
     let value = plan::plan(&runner, request.version, false)?;
     if saved::hosted(&value["settings"]) {
-        let github = GitHub {
+        let github = GitHub::new(
             repo,
-            repository: saved::from_plan(&value["settings"])?.release.repository,
-        };
+            saved::from_plan(&value["settings"])?.release.repository,
+        );
         return actions::prepare(
             &runner,
             &github,
@@ -585,6 +610,24 @@ fn prepare(
         return Err(refused("local preparation needs no --ci-run"));
     }
     local::prepare(&runner, &value, request.no_download, report)
+}
+
+/// `release rehearse`: the build and smoke of the local candidate of the version, as
+/// `release prepare` runs them, without the gate before them, the release lock or any
+/// record after them.
+fn rehearse(request: &Request, repo: &Repo, report: &mut Report) -> Result<()> {
+    tagged(request)?;
+    if request.publish || !request.plan_hash.is_empty() || request.no_download {
+        return Err(refused(
+            "rehearse runs only the build and smoke and records nothing; --publish, \
+             --plan-hash and --no-download are not accepted",
+        ));
+    }
+    let runner = checks::Runner::new(repo, request.json);
+    let head = repo.git(&["rev-parse", "HEAD"])?;
+    checks::clean(repo, None)?;
+    let value = plan::rehearsal(repo, request.version, request.commit.unwrap_or(&head))?;
+    local::rehearse(&runner, &value, &head, report)
 }
 
 fn status(request: &Request, repo: &Repo, report: &mut Report) -> Result<()> {
@@ -756,4 +799,24 @@ fn record_abandoned(repo: &Repo, receipt: &mut Value, path: &Path, reason: &str)
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rehearsal_interruption_never_suggests_resuming_publication() {
+        let interrupted = Error::interrupted();
+        let error = interrupted.clone().for_action(Action::Rehearse);
+        assert!(matches!(error, Error::Pending(_)));
+        assert!(
+            error
+                .to_string()
+                .contains("interrupted; check the local build and retry release rehearse")
+        );
+        assert_eq!(interrupted.clone().for_action(Action::Run), interrupted);
+        let cleanup = Error::CleanupUnconfirmed("still running".into());
+        assert_eq!(cleanup.clone().for_action(Action::Rehearse), cleanup);
+    }
 }
