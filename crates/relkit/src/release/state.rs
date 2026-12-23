@@ -15,8 +15,8 @@ use sha2::{Digest, Sha256};
 use super::plan::notes_for;
 use super::repo::{Repo, is_object_id};
 use super::semver::Version;
-use super::versions::{check_root, read_receipt};
-use super::{Result, feedback, refused, saved};
+use super::versions::{moved_elsewhere, moved_from, read_receipt, say_moved};
+use super::{Publisher as Destination, Result, feedback, refused, saved};
 use crate::canonical;
 use crate::config::release::{filename, fill_template};
 use crate::config::{CONFIG_NAME, ChangelogProfile, Publisher};
@@ -50,7 +50,9 @@ pub fn version_tag(value: &str) -> Result<(String, String)> {
 /// The receipt of `tag` at `path`, refused unless it is this checkout's schema-1
 /// receipt of that tag, its plan unchanged since it was fingerprinted and its recorded
 /// states ones a release writes. `same_version` also requires the plan to be this
-/// version's, as resuming it does.
+/// version's, as resuming it does. The receipt of a checkout since moved here counts
+/// when it publishes where this one does, as far as that is known without asking GitHub:
+/// publishing, verifying and republishing compare the recorded repository id themselves.
 pub fn read_state(repo: &Repo, path: &Path, tag: &str, same_version: bool) -> Result<Value> {
     let saved = read_receipt(&repo.root, path)?;
     if saved.get("schema") != Some(&json!(1)) || !saved.is_object() {
@@ -61,7 +63,7 @@ pub fn read_state(repo: &Repo, path: &Path, tag: &str, same_version: bool) -> Re
         .filter(|plan| plan.is_object())
         .ok_or_else(|| refused("malformed saved release state"))?;
     let text = |key: &str| plan.get(key).and_then(Value::as_str);
-    check_root(plan.get("root"), &repo.root, path)?;
+    let moved = moved_from(plan.get("root"), &repo.root, path)?;
     let identity_holds = saved.get("plan_sha256").and_then(Value::as_str)
         == Some(canonical::fingerprint(plan).as_str())
         && text("tag") == Some(tag)
@@ -73,7 +75,17 @@ pub fn read_state(repo: &Repo, path: &Path, tag: &str, same_version: bool) -> Re
              checkout",
         ));
     }
-    saved::from_plan(plan.get("settings").unwrap_or(&Value::Null))?;
+    let settings = saved::from_plan(plan.get("settings").unwrap_or(&Value::Null))?;
+    if let Some(moved) = moved {
+        let release = &settings.release;
+        let destination = Destination::new(repo, release)?;
+        if let Destination::GitHub(_) = destination {
+            repo.remote_identity(&release.remote, &release.repository)?;
+        } else if plan.get("repository_id") != Some(&destination.identity()?) {
+            return Err(moved_elsewhere(moved, path));
+        }
+        say_moved(moved);
+    }
     let one_of = |key: &str, allowed: &[&str]| {
         saved
             .get(key)
@@ -101,6 +113,8 @@ pub fn read_state(repo: &Repo, path: &Path, tag: &str, same_version: bool) -> Re
     if let Some(revisions) = saved.get("notes_revisions") {
         check_revisions(revisions)?;
     }
+    // Scratch paths were recorded below the checkout as it was then.
+    let recorded_root = moved.map_or(&*repo.root, Path::new);
     let retained = saved
         .get("retained_temporaries")
         .and_then(Value::as_array)
@@ -110,7 +124,7 @@ pub fn read_state(repo: &Repo, path: &Path, tag: &str, same_version: bool) -> Re
     {
         match temporary {
             Value::String(path) if !path.is_empty() => {
-                storage::inside(&repo.root, Path::new(path)).map_err(super::Error::from)?;
+                storage::inside(recorded_root, Path::new(path)).map_err(super::Error::from)?;
             }
             Value::Null | Value::Bool(false) => {}
             Value::String(_) => {}

@@ -2,7 +2,7 @@
 //! (`release/versions.py`). Only a publication is a boundary: a version tag that no
 //! release publishes neither advances the next number nor is skipped over.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 
 use serde_json::{Map, Value, json};
@@ -63,9 +63,14 @@ fn records(repo: &Repo, publisher: &Publisher) -> Result<Vec<(Version, Published
         .map_err(super::Error::from)?
         .join("releases");
     if receipts.exists() {
+        let mut moved = BTreeSet::new();
         for path in receipt_paths(&receipts)? {
             let state = read_receipt(&repo.root, &path)?;
-            check_recorded(&state, &repo.root, &path, &current, &releases)?;
+            let from = check_recorded(&state, &repo.root, &path, &current, &releases)?;
+            moved.extend(from.map(str::to_owned));
+        }
+        for from in &moved {
+            say_moved(from);
         }
     }
     let mut records = Vec::new();
@@ -127,14 +132,20 @@ pub fn same_root(stored: &Value, root: &Path) -> bool {
         .is_some_and(|stored| stored == root)
 }
 
-/// Refuse the receipt at `path` when the root it records is not the checkout at `root`,
-/// naming both: a moved or renamed checkout leaves its receipts intact, and only the
-/// two roots say so.
-pub fn check_root(stored: Option<&Value>, root: &Path, path: &Path) -> Result<()> {
+/// The checkout the receipt at `path` was written in, when it is not the one at `root`
+/// and its folder no longer exists: this checkout was then renamed or moved since, and
+/// the caller still has to compare where the two publish. A recorded folder that is
+/// there makes this checkout a copy, refused naming both.
+pub fn moved_from<'s>(
+    stored: Option<&'s Value>,
+    root: &Path,
+    path: &Path,
+) -> Result<Option<&'s str>> {
     if stored.is_some_and(|stored| same_root(stored, root)) {
-        return Ok(());
+        return Ok(None);
     }
     let recorded = match stored {
+        Some(Value::String(stored)) if is_gone(Path::new(stored)) => return Ok(Some(stored)),
         Some(Value::String(stored)) => format!("the checkout {stored}"),
         _ => "no checkout".to_owned(),
     };
@@ -146,22 +157,50 @@ pub fn check_root(stored: Option<&Value>, root: &Path, path: &Path) -> Result<()
     )))
 }
 
+/// Whether nothing is at the absolute `path`; a path that cannot be looked at may still
+/// be there.
+fn is_gone(path: &Path) -> bool {
+    path.is_absolute()
+        && std::fs::symlink_metadata(path)
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// The refusal of the receipt at `path` from the checkout `moved`, now gone, which
+/// published somewhere else than this one does.
+pub fn moved_elsewhere(moved: &str, path: &Path) -> super::Error {
+    refused(format!(
+        "invalid local publication receipt {}: it records the checkout {moved}, which no longer \
+         exists, and another publication repository than this checkout's; reconcile it explicitly",
+        path.display()
+    ))
+}
+
+/// Say on standard error that receipts of the checkout `moved`, now gone, are read as
+/// this one's.
+pub fn say_moved(moved: &str) {
+    eprintln!(
+        "relkit release: this checkout was moved from {moved}, which no longer exists; its \
+         release receipts still count"
+    );
+}
+
 /// Refuse a receipt that is not this checkout's, and one whose recorded publication the
-/// publisher no longer shows as it was.
-fn check_recorded(
-    state: &Value,
+/// publisher no longer shows as it was; what is returned is [`moved_from`]'s.
+fn check_recorded<'s>(
+    state: &'s Value,
     root: &Path,
     path: &Path,
     current: &Value,
     releases: &[Published],
-) -> Result<()> {
+) -> Result<Option<&'s str>> {
     let empty = Map::new();
     let plan = state
         .get("plan")
         .and_then(Value::as_object)
         .unwrap_or(&empty);
     let fingerprint = canonical::fingerprint(&Value::Object(plan.clone()));
-    check_root(plan.get("root"), root, path)?;
+    let recorded = state.get("plan").and_then(|plan| plan.get("root"));
+    let moved = moved_from(recorded, root, path)?;
     let invalid = |problem: &str| {
         refused(format!(
             "invalid local publication receipt {}: {problem}; reconcile it explicitly",
@@ -171,8 +210,14 @@ fn check_recorded(
     if state.get("plan_sha256").and_then(Value::as_str) != Some(fingerprint.as_str()) {
         return Err(invalid("its plan differs from its recorded fingerprint"));
     }
-    if plan.get("repository_id").is_some_and(|id| id != current) {
-        return Ok(());
+    let destination = plan.get("repository_id");
+    if destination != Some(current) {
+        if let Some(moved) = moved {
+            return Err(moved_elsewhere(moved, path));
+        }
+        if destination.is_some() {
+            return Ok(None);
+        }
     }
     let malformed = || invalid("it does not name its published release");
     let mut known = Vec::new();
@@ -212,7 +257,7 @@ fn check_recorded(
             ));
         }
     }
-    Ok(())
+    Ok(moved)
 }
 
 /// Python's truthiness of a JSON value.
@@ -512,7 +557,7 @@ mod tests {
         let shown = [release("v1.0.0", json!("a"), false)];
         assert_eq!(
             check_recorded(&state, &root, Path::new(PATH), &json!("here"), &shown),
-            Ok(())
+            Ok(None)
         );
     }
 
@@ -522,7 +567,7 @@ mod tests {
         let state = receipt(&root, "elsewhere", "v1.0.0", json!("a"));
         assert_eq!(
             check_recorded(&state, &root, Path::new(PATH), &json!("here"), &[]),
-            Ok(())
+            Ok(None)
         );
     }
 
@@ -551,9 +596,38 @@ mod tests {
     }
 
     #[test]
+    fn a_receipt_of_a_checkout_that_is_gone_counts_only_for_the_same_destination() {
+        let root = root();
+        let scratch = tempfile::tempdir().expect("scratch");
+        let old = scratch.path().join("before-the-rename");
+        let state = receipt(&old, "here", "v1.0.0", json!("a"));
+        let judge = |destination: &str, shown: &[Published]| {
+            check_recorded(&state, &root, Path::new(PATH), &json!(destination), shown)
+                .map(|moved| moved.map(str::to_owned))
+                .map_err(|error| error.to_string())
+        };
+        let shown = [release("v1.0.0", json!("a"), false)];
+        let gone = old.to_string_lossy().into_owned();
+        assert_eq!(judge("here", &shown), Ok(Some(gone.clone())));
+        // Its publication is still checked, and another destination is not this checkout's.
+        let error = judge("here", &[]).expect_err("the release disappeared");
+        assert!(error.contains("disappeared or changed identity"), "{error}");
+        let error = judge("elsewhere", &shown).expect_err("another destination");
+        assert!(
+            error.contains(&gone) && error.contains("another publication repository"),
+            "{error}"
+        );
+        // With the recorded folder there, this checkout is a copy beside it.
+        std::fs::create_dir(&old).expect("the old checkout");
+        let error = judge("here", &shown).expect_err("a copy");
+        assert!(error.contains("and this checkout is"), "{error}");
+    }
+
+    #[test]
     fn a_receipt_of_another_checkout_or_with_a_changed_plan_is_refused_by_name() {
         let root = root();
-        let other = storage::root_spelling(Path::new("other")).expect("absolute");
+        let elsewhere = tempfile::tempdir().expect("another checkout");
+        let other = dunce::canonicalize(elsewhere.path()).expect("absolute");
         let foreign = receipt(&other, "here", "v1.0.0", json!("a"));
         let mut rootless = foreign.clone();
         rootless["plan"]["root"] = Value::Null;

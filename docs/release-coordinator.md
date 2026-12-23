@@ -168,6 +168,13 @@ ancestry, local/remote published-tag drift, or a deleted/replaced release known 
 local receipts requires explicit reconciliation. A release deleted before this
 checkout ever observed it cannot be distinguished from an unpublished tag.
 
+Each receipt records the folder of the checkout that wrote it. After you rename or move
+the project, its receipts still count once nothing is left at the old path, if this
+checkout publishes to the same repository. The release commands name the old path on
+standard error. While a folder is still there, this checkout is treated as a copy and
+its receipts are refused. A `directory` destination inside the project moves with it and
+so becomes another destination: its receipts are refused after a rename too.
+
 `release next` proposes stable versions only, and every action refuses `--prerelease`.
 A pre-release version such as `1.0.0-rc.1`, named to `plan` and `run`, is not refused,
 though no conformance case specifies that path. It is planned like any other version: it

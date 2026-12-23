@@ -2,6 +2,8 @@
 //! them, older receipts included (`release/feedback.py`): the tag, the publication, the
 //! CI verdict and whether the release is accepted.
 
+use std::path::Path;
+
 use serde_json::{Value, json};
 
 /// A string field of `state`, or `""`.
@@ -80,8 +82,9 @@ fn accepted(state: &Value) -> bool {
     facts(state)["acceptance"] == "accepted"
 }
 
-/// The command that would carry the release on, if one would.
-pub fn next_action(state: &Value) -> Option<Vec<String>> {
+/// The command that would carry the release on, if one would, in the checkout at `root`:
+/// it may have moved since the receipt was written.
+pub fn next_action(state: &Value, root: &Path) -> Option<Vec<String>> {
     if text(state, "process_cleanup") == "unconfirmed"
         || present(state, "outcome")
         || accepted(state)
@@ -90,7 +93,7 @@ pub fn next_action(state: &Value) -> Option<Vec<String>> {
     }
     let plan = state.get("plan")?;
     let tag = plan.get("tag").and_then(Value::as_str).unwrap_or_default();
-    let root = plan.get("root").and_then(Value::as_str).unwrap_or_default();
+    let root = &*root.to_string_lossy();
     let words = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect();
     if text(state, "publication") == "published" && text(state, "verification") != "passed" {
         return Some(words(&["relkit", "release", "verify", tag, "--root", root]));
@@ -128,6 +131,9 @@ pub fn summary(state: &Value) -> String {
 mod tests {
     use super::*;
 
+    /// Where the checkout is now; its receipts record where it was.
+    const MOVED: &str = "/srv/moved";
+
     fn receipt(publisher: Option<&str>, fields: Value) -> Value {
         let mut state = json!({
             "publication": "published",
@@ -152,7 +158,7 @@ mod tests {
                 json!({"ci_verdict": "not-required", "tag_oid": "a"}),
             );
             assert_eq!(facts(&state)["acceptance"], "accepted", "{publisher}");
-            assert_eq!(next_action(&state), None);
+            assert_eq!(next_action(&state, Path::new(MOVED)), None);
         }
         // An Actions release, or one whose receipt predates the publisher field, needs
         // its CI to have passed.
@@ -187,27 +193,31 @@ mod tests {
     fn an_unfinished_release_names_its_next_command() {
         let unverified = receipt(Some("github"), json!({"verification": "failed"}));
         assert_eq!(
-            next_action(&unverified).expect("verify").join(" "),
-            "relkit release verify v1.0.0 --root /srv/project"
+            next_action(&unverified, Path::new(MOVED))
+                .expect("verify")
+                .join(" "),
+            "relkit release verify v1.0.0 --root /srv/moved"
         );
         let pending = receipt(
             Some("github"),
             json!({"publication": "draft", "ci_verdict": "pending"}),
         );
         assert_eq!(
-            next_action(&pending).expect("resume").join(" "),
-            "relkit release resume v1.0.0 --publish --root /srv/project"
+            next_action(&pending, Path::new(MOVED))
+                .expect("resume")
+                .join(" "),
+            "relkit release resume v1.0.0 --publish --root /srv/moved"
         );
         let failed = receipt(
             Some("github"),
             json!({"publication": "draft", "ci_verdict": "failed"}),
         );
-        assert_eq!(next_action(&failed), None);
+        assert_eq!(next_action(&failed, Path::new(MOVED)), None);
         let abandoned = receipt(
             Some("github"),
             json!({"publication": "draft", "outcome": {"status": "abandoned"}}),
         );
-        assert_eq!(next_action(&abandoned), None);
+        assert_eq!(next_action(&abandoned, Path::new(MOVED)), None);
         assert_eq!(
             summary(&pending),
             "tag=absent, publication=draft, CI=pending, artifacts=passed, acceptance=incomplete, cleanup=passed"

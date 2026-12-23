@@ -902,3 +902,20 @@ and `check_error`. The reference scans no bytes and passes. The case
 **Why.** A pass said that content nobody had read was safe to publish.
 
 Made on the maintainer's task of 2026-12-23.
+
+## <a id="dx-release-5"></a>dx-release-5. The receipts of a checkout that was renamed or moved
+
+**What differs.** A receipt that records another checkout counts as this one's when
+nothing is left at the recorded path and both publish to the same destination: the
+repository id for GitHub, the path for a directory. The release commands say so on
+standard error, and the next command they propose names the checkout as it is now.
+`release status`, which contacts nobody, compares the name in the remote's URL instead
+of the id. The reference refuses every such receipt, as relkit still does while the
+recorded folder is there. The cases
+`release-a-receipt-of-a-moved-checkout-still-counts` and
+`release-status-refuses-a-moved-checkout-that-publishes-elsewhere` hold it.
+
+**Why.** Renaming a project stopped its releases, and setting the old receipts aside
+gave up the check that the releases they record are still published.
+
+Made on the maintainer's decision of 2026-12-23.

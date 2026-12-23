@@ -281,8 +281,11 @@ receipts is not inferred to have passed. Legacy `publication = not-pushed` means
 no publication was observed, not that a tag is absent.
 
 Status reads a bounded schema-1 receipt and checks its plan digest, checkout
-identity and pinned committed inputs. It does **not** contact GitHub, execute
-project commands, create a lock, append logs, clean files or rerun verification.
+identity and pinned committed inputs. For the receipt of a project
+[since renamed or moved](release-coordinator.md#select-a-version-and-prepare-a-candidate)
+it compares the repository by the name in the remote's URL, not by its id. It does
+**not** contact GitHub, execute project commands, create a lock, append logs, clean
+files or rerun verification.
 Exit `0` means the receipt was read, even when its recorded verification failed.
 Missing, unsafe, malformed or unsupported receipts return `2`. Local edits are
 untouched; `local_changes` and recorded outcomes are historical, not a fresh scan.

@@ -98,6 +98,7 @@ pub fn run(
     {
         *written = true;
         record_failure(
+            &repo.root,
             error,
             &mut state,
             &path,
@@ -111,6 +112,7 @@ pub fn run(
 
 /// The failure of a run that has a receipt, recorded in it and reported.
 fn record_failure(
+    root: &Path,
     error: &Error,
     state: &mut Value,
     path: &Path,
@@ -162,7 +164,7 @@ fn record_failure(
             text(&state["temporary"])
         );
     }
-    record_result(report, state, path);
+    record_result(root, report, state, path);
     if let Some(next) = &report.next_action {
         eprintln!("relkit release: next: {}", list2cmdline(next));
     }
@@ -175,11 +177,11 @@ fn record_failure(
 }
 
 /// `data.release` and the next action for the run that wrote `state`.
-fn record_result(report: &mut Report, state: &Value, path: &Path) {
+fn record_result(root: &Path, report: &mut Report, state: &Value, path: &Path) {
     report
         .data
         .insert("release".into(), release_view(state, path, false));
-    report.next_action = feedback::next_action(state);
+    report.next_action = feedback::next_action(state, root);
 }
 
 /// Refuse what this implementation does not carry: an Actions release without a CI
@@ -418,10 +420,12 @@ fn publish_and_verify(
         made(&temporary)?;
         workspace.remember(&temporary)?;
         workspace.scratch(&temporary)?;
-        if let Some(old) = state
-            .get("temporary")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
+        // A checkout since moved took its scratch along: nothing is at the recorded path.
+        if versions::same_root(&state["plan"]["root"], &repo.root)
+            && let Some(old) = state
+                .get("temporary")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
         {
             let old_path = storage::inside(&repo.root, Path::new(&old)).map_err(Error::from)?;
             if old_path.exists() {
@@ -522,7 +526,7 @@ fn publish_and_verify(
     let changes = repo.git(&["status", "--porcelain=v1", "--untracked-files=all"])?;
     state["local_changes"] = (!changes.is_empty()).into();
     save(path, state)?;
-    record_result(report, state, path);
+    record_result(&repo.root, report, state, path);
     runner.say(&format!(
         "relkit release: published and verified {tag} @ {}; receipt: {}",
         text(&value["sha"]),

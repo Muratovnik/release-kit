@@ -643,7 +643,7 @@ fn status(request: &Request, repo: &Repo, report: &mut Report) -> Result<()> {
     report
         .data
         .insert("release".into(), state::release_view(&saved, &path, true));
-    report.next_action = feedback::next_action(&saved);
+    report.next_action = feedback::next_action(&saved, &repo.root);
     say(
         request,
         &format!(
@@ -716,7 +716,7 @@ fn abandon(
     report
         .data
         .insert("release".into(), state::release_view(&saved, &path, true));
-    report.next_action = feedback::next_action(&saved);
+    report.next_action = feedback::next_action(&saved, &repo.root);
     say(
         request,
         &format!(
