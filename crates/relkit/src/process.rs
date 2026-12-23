@@ -188,6 +188,8 @@ pub fn run(mut command: Command, options: Options) -> Result<Finished, RunError>
     if let Some(end) = stand_in::next(&command) {
         return end;
     }
+    #[cfg(test)]
+    RUNS.set(RUNS.get() + 1);
     command
         .stdin(if options.stdin.is_some() {
             Stdio::piped()
@@ -265,6 +267,13 @@ pub fn run(mut command: Command, options: Options) -> Result<Finished, RunError>
             }
         },
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many commands [`run`] has started on this thread: a process costs tens of
+    /// milliseconds on Windows, so some tests hold their number.
+    pub static RUNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Ends a unit test gives to commands instead of running them, for what no portable

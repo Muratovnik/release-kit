@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use serde_json::{Map, Value, json};
 
@@ -28,12 +28,53 @@ use crate::text::pystr::{repr, splitlines, strip};
 /// Only objects reachable from `refs/remotes/<remote>/*` count. A tag does not make its
 /// commit published: a release creates its tag before it pushes, and nothing in a
 /// checkout tells a fetched tag from a local one without asking the remote.
-#[derive(Debug, Clone, Default)]
-pub struct PublishedHistory {
+#[derive(Debug)]
+pub struct PublishedHistory<'a> {
     pub remote: String,
     pub commits: HashSet<String>,
-    pub blobs: HashSet<String>,
-    pub paths: HashSet<String>,
+    /// The blobs and path names of those commits. Listing them walks the whole history
+    /// the remote holds, seconds in a large repository, and only a finding of the owner
+    /// policy asks for them, so the first one does.
+    contents: OnceLock<Result<Contents, Fault>>,
+    source: Source<'a>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Contents {
+    blobs: HashSet<String>,
+    paths: HashSet<String>,
+}
+
+/// Where a published history's contents are read from.
+#[derive(Debug, Clone)]
+struct Source<'a> {
+    root: &'a Path,
+    /// The remote-tracking refs that stand for no commit.
+    tips: Vec<String>,
+    cancel: &'a Cancel,
+}
+
+impl PublishedHistory<'_> {
+    /// The contents; without them when they cannot be read, which
+    /// [`PublishedFindings::fault`] then tells.
+    fn contents(&self) -> Option<&Contents> {
+        self.contents
+            .get_or_init(|| {
+                let Source { root, tips, cancel } = &self.source;
+                let selection = [format!("--remotes={}", self.remote)];
+                let inventory = blob_inventory(root, &selection, Some(tips), cancel)?;
+                Ok(Contents {
+                    paths: inventory
+                        .path_names()
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect(),
+                    blobs: inventory.paths.into_keys().collect(),
+                })
+            })
+            .as_ref()
+            .ok()
+    }
 }
 
 /// `audit._local_url`: whether Git reaches `url` on this machine, by Git's own reading
@@ -57,11 +98,11 @@ pub fn is_local_url(url: &str) -> bool {
 /// A remote at a path on this machine publishes nothing: a clone made from the working
 /// checkout has every local branch of that checkout under its `origin`, so counting
 /// those as published would pass the whole unpublished history.
-pub fn published_history(
-    root: &Path,
+pub fn published_history<'a>(
+    root: &'a Path,
     remote: &str,
-    cancel: &Cancel,
-) -> Result<(Option<PublishedHistory>, String), Fault> {
+    cancel: &'a Cancel,
+) -> Result<(Option<PublishedHistory<'a>>, String), Fault> {
     let nothing = |why: String| Ok((None, format!("no history counts as published: {why}")));
     if !is_remote_name(remote) {
         return nothing(format!("{} cannot name a Git remote", repr(remote)));
@@ -78,7 +119,11 @@ pub fn published_history(
     let tracking = format!("refs/remotes/{remote}");
     let references = git::run(
         root,
-        &["for-each-ref", "--format=%(objectname)", &tracking],
+        &[
+            "for-each-ref",
+            "--format=%(objectname) %(objecttype)",
+            &tracking,
+        ],
         None,
         cancel,
     )?;
@@ -88,16 +133,23 @@ pub fn published_history(
         ));
     }
     let references = String::from_utf8_lossy(&references.stdout);
-    let mut tips: Vec<String> = references.split_whitespace().map(str::to_owned).collect();
-    tips.sort();
-    tips.dedup();
-    if tips.is_empty() {
+    let references = splitlines(&references);
+    if references.is_empty() {
         return nothing(format!(
             "{remote} has no remote-tracking refs; `git fetch {remote}` records what it holds"
         ));
     }
-    let selection = vec![format!("--remotes={remote}")];
-    let commits = git::run(root, &["rev-list", &selection[0]], None, cancel)?;
+    // A commit's contents come with the walk; any other object is read by itself.
+    let mut tips: Vec<String> = references
+        .into_iter()
+        .filter(|record| !record.ends_with(" commit"))
+        .filter_map(|record| record.split_whitespace().next())
+        .map(str::to_owned)
+        .collect();
+    tips.sort();
+    tips.dedup();
+    let selection = format!("--remotes={remote}");
+    let commits = git::run(root, &["rev-list", &selection], None, cancel)?;
     if !commits.success() {
         return Err(Fault::Failed(
             commits.message("Git published revision inventory failed"),
@@ -108,16 +160,11 @@ pub fn published_history(
         .flat_map(str::split_whitespace)
         .map(str::to_owned)
         .collect();
-    let inventory = blob_inventory(root, &selection, Some(&tips), cancel)?;
     let published = PublishedHistory {
         remote: remote.to_owned(),
-        paths: inventory
-            .path_names()
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-        blobs: inventory.paths.into_keys().collect(),
         commits,
+        contents: OnceLock::new(),
+        source: Source { root, tips, cancel },
     };
     let basis = format!(
         "published history: {} commit(s) reachable from refs/remotes/{remote}/",
@@ -132,16 +179,16 @@ pub fn published_history(
 /// `machine-observation` is listed only while the public rule that also reports it is
 /// off, since a finding cannot tell which of the two made it.
 #[derive(Debug)]
-pub struct PublishedFindings {
-    pub published: PublishedHistory,
+pub struct PublishedFindings<'a> {
+    pub published: PublishedHistory<'a>,
     kinds: Vec<&'static str>,
     /// Each subject and kind with how often it was taken. The blob scan runs on its own
     /// thread beside the other history stages.
     counts: Mutex<BTreeMap<(String, String), u64>>,
 }
 
-impl PublishedFindings {
-    pub fn new(published: PublishedHistory, forbid_machine_observations: bool) -> Self {
+impl<'a> PublishedFindings<'a> {
+    pub fn new(published: PublishedHistory<'a>, forbid_machine_observations: bool) -> Self {
         let mut kinds = vec![
             rules::DECLARED_NAME,
             rules::OWNER_WORKFLOW,
@@ -162,8 +209,14 @@ impl PublishedFindings {
         self.kinds.contains(&kind)
     }
 
-    fn take(&self, kind: &str, subject: &str, held: bool) -> bool {
-        if !held || !self.lists(kind) {
+    /// Why what the remote holds could not be read, once a finding asked for it: the
+    /// findings it left refused are then no verdict.
+    pub fn fault(&self) -> Option<Fault> {
+        self.published.contents.get()?.as_ref().err().cloned()
+    }
+
+    fn take(&self, kind: &str, subject: &str, held: impl FnOnce() -> bool) -> bool {
+        if !self.lists(kind) || !held() {
             return false;
         }
         let mut counts = self.counts.lock().expect("the published counts");
@@ -175,17 +228,23 @@ impl PublishedFindings {
 
     /// Whether a finding in this blob's content is listed instead of refused.
     pub fn blob(&self, kind: &str, object: &str, relative: &str) -> bool {
-        self.take(kind, relative, self.published.blobs.contains(object))
+        self.take(kind, relative, || {
+            let contents = self.published.contents();
+            contents.is_some_and(|contents| contents.blobs.contains(object))
+        })
     }
 
     /// Whether a finding in this path's name is listed instead of refused.
     pub fn path(&self, kind: &str, relative: &str) -> bool {
-        self.take(kind, relative, self.published.paths.contains(relative))
+        self.take(kind, relative, || {
+            let contents = self.published.contents();
+            contents.is_some_and(|contents| contents.paths.contains(relative))
+        })
     }
 
     /// Whether a finding this commit carries is listed instead of refused.
     pub fn commit(&self, kind: &str, commit: &str, subject: &str) -> bool {
-        self.take(kind, subject, self.published.commits.contains(commit))
+        self.take(kind, subject, || self.published.commits.contains(commit))
     }
 
     /// Each subject and kind listed, with its count, sorted.
@@ -201,23 +260,23 @@ impl PublishedFindings {
 
 /// What counted as published for one audit, and why.
 #[derive(Debug)]
-pub struct Published {
+pub struct Published<'a> {
     /// `None` when nothing counts as published.
-    pub listed: Option<PublishedFindings>,
+    pub listed: Option<PublishedFindings<'a>>,
     /// The line that says what counted and why; empty when nothing was looked up.
     pub basis: String,
 }
 
-impl Published {
+impl<'a> Published<'a> {
     /// `publication._published_findings`: what `remote` already holds, to set the owner
     /// policy's findings in it apart. Without owner rules there is nothing to set apart,
     /// so nothing is looked up.
     pub fn look_up(
-        root: &Path,
+        root: &'a Path,
         policy: &Policy,
         remote: &str,
-        cancel: &Cancel,
-    ) -> Result<Published, Fault> {
+        cancel: &'a Cancel,
+    ) -> Result<Published<'a>, Fault> {
         if policy.owner.is_none() {
             return Ok(Published {
                 listed: None,
@@ -303,13 +362,21 @@ mod tests {
 
     #[test]
     fn a_finding_is_listed_only_for_an_owner_kind_the_remote_holds() {
-        let published = PublishedHistory {
+        let cancel = Cancel::new();
+        let published = || PublishedHistory {
             remote: "origin".into(),
             commits: HashSet::from(["c1".to_owned()]),
-            blobs: HashSet::from(["b1".to_owned()]),
-            paths: HashSet::from(["docs/a.md".to_owned()]),
+            contents: OnceLock::from(Ok(Contents {
+                blobs: HashSet::from(["b1".to_owned()]),
+                paths: HashSet::from(["docs/a.md".to_owned()]),
+            })),
+            source: Source {
+                root: Path::new("unread"),
+                tips: Vec::new(),
+                cancel: &cancel,
+            },
         };
-        let listed = PublishedFindings::new(published.clone(), false);
+        let listed = PublishedFindings::new(published(), false);
         assert!(listed.blob(rules::DECLARED_NAME, "b1", "a.md"));
         assert!(listed.blob(rules::DECLARED_NAME, "b1", "a.md"));
         assert!(!listed.blob(rules::DECLARED_NAME, "b2", "a.md"));
@@ -330,7 +397,7 @@ mod tests {
             ]
         );
         // The public rule that also reports a machine observation keeps it refused.
-        let forbidden = PublishedFindings::new(published, true);
+        let forbidden = PublishedFindings::new(published(), true);
         assert!(!forbidden.commit(rules::MACHINE_OBSERVATION, "c1", "commit message"));
         assert!(forbidden.entries().is_empty());
     }

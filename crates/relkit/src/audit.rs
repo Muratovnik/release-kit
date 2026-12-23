@@ -65,15 +65,15 @@ pub trait PolicyScan: Sync {
 
 /// What the history scan found: its failures, and what counted as published.
 #[derive(Debug)]
-pub struct HistoryOutcome {
+pub struct HistoryOutcome<'a> {
     pub failures: Vec<String>,
-    pub published: crate::exposure::published::Published,
+    pub published: crate::exposure::published::Published<'a>,
 }
 
 /// The policy's rules over every publishable commit, beside the worktree's. It runs on
 /// its own thread beside the engines; an error ends the audit after the policy scan's.
 pub trait HistoryScan: Sync {
-    fn scan(&self, root: &Path, cancel: &Cancel) -> Result<HistoryOutcome, Fault>;
+    fn scan<'a>(&self, root: &'a Path, cancel: &'a Cancel) -> Result<HistoryOutcome<'a>, Fault>;
 }
 
 /// A scan that applies no rule and finds nothing, for an audit of the engines alone.
@@ -695,7 +695,7 @@ mod tests {
     struct History(Result<Vec<String>, Fault>);
 
     impl HistoryScan for History {
-        fn scan(&self, _: &Path, _: &Cancel) -> Result<HistoryOutcome, Fault> {
+        fn scan<'a>(&self, _: &'a Path, _: &'a Cancel) -> Result<HistoryOutcome<'a>, Fault> {
             Ok(HistoryOutcome {
                 failures: self.0.clone()?,
                 published: crate::exposure::published::Published {

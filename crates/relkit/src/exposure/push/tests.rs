@@ -82,7 +82,7 @@ fn the_scanner_is_given_the_pushed_range_and_no_other_ref() {
     )
     .expect("scope");
     assert_eq!(scope.log_opts(), format!("{second} --not {first}"));
-    assert_eq!(scope.commits, 1);
+    assert_eq!(scope.commits, std::slice::from_ref(second));
     assert_eq!(
         scope.references,
         [(
@@ -91,16 +91,17 @@ fn the_scanner_is_given_the_pushed_range_and_no_other_ref() {
             second.clone()
         )]
     );
-    assert_eq!(scope.tips, std::slice::from_ref(second));
+    // A pushed commit is read by its range, so it is no tip to read apart.
+    assert_eq!(scope.tips, Vec::<String>::new());
     // A new ref subtracts what the remote's tracking refs hold; a URL subtracts nothing.
     let created = [update(second, "refs/heads/topic", ZERO)];
     let scope = push_scope(root, "origin", &created, &cancel).expect("scope");
     assert_eq!(scope.log_opts(), format!("{second} --not --remotes=origin"));
-    assert_eq!(scope.commits, 1);
+    assert_eq!(scope.commits, std::slice::from_ref(second));
     let url = "https://example.invalid/project.git";
     let scope = push_scope(root, url, &created, &cancel).expect("scope");
     assert_eq!(scope.log_opts(), *second);
-    assert_eq!(scope.commits, 2);
+    assert_eq!(scope.commits, [second.clone(), first.clone()]);
     // A tree carries no commit, and its object is still a tip to read.
     let tree = git(root, &["rev-parse", "HEAD^{tree}"]);
     let scope = push_scope(
@@ -111,7 +112,7 @@ fn the_scanner_is_given_the_pushed_range_and_no_other_ref() {
     )
     .expect("scope");
     assert_eq!(scope.log_opts(), "--all --not --all");
-    assert_eq!((scope.commits, scope.tips.clone()), (0, vec![tree.clone()]));
+    assert_eq!((scope.commits.len(), &scope.tips), (0, &vec![tree.clone()]));
     assert_eq!(scope.references[0].1, "tree");
     // An object this checkout lacks refuses the audit.
     let missing = "2".repeat(40);
@@ -126,6 +127,102 @@ fn the_scanner_is_given_the_pushed_range_and_no_other_ref() {
             "a pushed object is not available in this repository"
         ))
     );
+}
+
+/// An owner policy that declares `values`.
+fn owned(root: &Path, values: &[&str]) -> owner::Policy {
+    owner::Policy {
+        config: crate::config::parse(root, "[exposure]\n").expect("relkit.toml"),
+        owner: Some(owner::OwnerPolicy {
+            root: root.join("private"),
+            values_path: root.join("private/values"),
+            semantic_path: root.join("private/semantic"),
+        }),
+        rules: owner::OwnerRules {
+            private_values: values.iter().map(|value| (*value).to_owned()).collect(),
+            ..owner::OwnerRules::default()
+        },
+    }
+}
+
+type Judged = (Vec<String>, Vec<(String, String, u64)>);
+
+/// The rules over `scope` as the push audit applies them: their findings and what counts
+/// as published.
+fn judged(
+    root: &Path,
+    policy: &owner::Policy,
+    scope: &PushScope,
+    cancel: &Cancel,
+) -> Result<Judged, Fault> {
+    let published = Published::look_up(root, policy, "origin", cancel)?;
+    let listed = published.listed.as_ref();
+    let failures = History::new(policy).failures(root, Some(scope), listed, cancel)?;
+    Ok((failures, listed.expect("a hosted remote").entries()))
+}
+
+/// Every Git process a push audit starts is repeated on every push: a clean one starts a
+/// fixed number, and what the remote holds is listed only for a finding it may excuse.
+#[test]
+fn a_clean_push_starts_few_processes_and_a_finding_looks_up_what_the_remote_holds() {
+    let repository = repository();
+    let (root, first, second) = (&repository.root, &repository.first, &repository.second);
+    let cancel = Cancel::new();
+    let runs = || crate::process::RUNS.get();
+    let before = runs();
+    let scope = push_scope(
+        root,
+        "origin",
+        &[update(second, "refs/heads/main", first)],
+        &cancel,
+    )
+    .expect("scope");
+    // The objects' types, and the pushed commits.
+    assert_eq!(runs() - before, 2);
+    let before = runs();
+    let clean = judged(root, &owned(root, &["Someservice"]), &scope, &cancel).expect("a verdict");
+    assert_eq!(clean, (Vec::new(), Vec::new()));
+    // The remote's address, refs and commits; the shallow state with the grafts, and the
+    // replace refs; the pushed blobs, messages and commit headers. The content search and
+    // the blob reader run on threads of their own.
+    assert_eq!(runs() - before, 8);
+
+    // The pushed commit brings back a file the remote already has, and a new one.
+    std::fs::write(root.join("again.txt"), "one\n").expect("write");
+    std::fs::write(root.join("new.txt"), "one more\n").expect("write");
+    git(root, &["add", "."]);
+    git(root, &["commit", "-q", "-m", "third"]);
+    let third = git(root, &["rev-parse", "HEAD"]);
+    let pushed = [update(&third, "refs/heads/main", first)];
+    let scope = push_scope(root, "origin", &pushed, &cancel).expect("scope");
+    let (failures, listed) =
+        judged(root, &owned(root, &["one"]), &scope, &cancel).expect("a verdict");
+    assert!(!failures.is_empty());
+    assert!(
+        failures.iter().all(|failure| failure.contains("new.txt")),
+        "{failures:?}"
+    );
+    assert!(
+        listed.iter().any(|(subject, _, _)| subject == "again.txt"),
+        "{listed:?}"
+    );
+}
+
+/// What the remote holds cannot be walked: the finding it might excuse has no verdict.
+#[test]
+fn an_unreadable_published_history_is_a_fault_once_a_finding_needs_it() {
+    let repository = repository();
+    let root = &repository.root;
+    let policy = owned(root, &[]);
+    let cancel = Cancel::new();
+    let published = Published::look_up(root, &policy, "origin", &cancel).expect("looked up");
+    let listed = published.listed.as_ref().expect("a hosted remote");
+    git(root, &["config", "core.repositoryFormatVersion", "9"]);
+    assert_eq!(listed.fault(), None);
+    assert!(!listed.blob(crate::rules::HOME_DIRECTORY, "0", "a.txt"));
+    assert_eq!(listed.fault(), None);
+    assert!(!listed.blob(crate::rules::DECLARED_NAME, "0", "a.txt"));
+    assert!(matches!(listed.fault(), Some(Fault::Failed(_))));
 }
 
 const A: &str = "1111111111111111111111111111111111111111";

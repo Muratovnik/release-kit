@@ -102,13 +102,14 @@ pub fn parse_updates(text: &str) -> Result<Vec<PushedRef>, String> {
 /// `revisions` selects exactly the commits the remote does not have, as arguments for
 /// `git log` and `git rev-list`; it selects nothing when only a non-commit object is
 /// pushed. `references` are the remote ref names with their objects' types and names,
-/// and `tips` every pushed object, so a ref aimed at a tree or blob is still read.
+/// and `tips` every pushed object that stands for no commit, so a ref aimed at a tree or
+/// blob is still read. `commits` are the selected commits, in Git's order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PushScope {
     pub revisions: Vec<String>,
     pub references: Vec<(String, String, String)>,
     pub tips: Vec<String>,
-    pub commits: u64,
+    pub commits: Vec<String>,
 }
 
 impl PushScope {
@@ -181,26 +182,12 @@ pub fn push_scope(
             revisions: words(&NO_COMMITS),
             references: Vec::new(),
             tips: Vec::new(),
-            commits: 0,
+            commits: Vec::new(),
         });
     }
     let mut local: Vec<String> = live.iter().map(|update| update.local_sha.clone()).collect();
     local.sort();
     local.dedup();
-    let direct = object_types(root, &local, INVENTORY, cancel)?;
-    let peeled_names: Vec<String> = local.iter().map(|name| format!("{name}^{{}}")).collect();
-    let peeled = object_types(root, &peeled_names, INVENTORY, cancel)?;
-    if direct.iter().chain(&peeled).any(|kind| kind == "missing") {
-        return Err(Fault::failed(
-            "a pushed object is not available in this repository",
-        ));
-    }
-    let commits: Vec<&str> = local
-        .iter()
-        .zip(&peeled)
-        .filter(|(_, kind)| *kind == "commit")
-        .map(|(name, _)| name.as_str())
-        .collect();
     let mut remote_ids: Vec<String> = live
         .iter()
         .filter(|update| !update.creates())
@@ -208,18 +195,36 @@ pub fn push_scope(
         .collect();
     remote_ids.sort();
     remote_ids.dedup();
-    let remote_kinds = if remote_ids.is_empty() {
-        Vec::new()
-    } else {
-        let names: Vec<String> = remote_ids
-            .iter()
-            .map(|name| format!("{name}^{{commit}}"))
-            .collect();
-        object_types(root, &names, INVENTORY, cancel)?
-    };
+    // One Git process types each pushed object, what it peels to and the remote's tips.
+    let names: Vec<String> = local
+        .iter()
+        .cloned()
+        .chain(local.iter().map(|name| format!("{name}^{{}}")))
+        .chain(remote_ids.iter().map(|name| format!("{name}^{{commit}}")))
+        .collect();
+    let kinds = object_types(root, &names, INVENTORY, cancel)?;
+    let (direct, rest) = kinds.split_at(local.len());
+    let (peeled, remote_kinds) = rest.split_at(local.len());
+    if direct.iter().chain(peeled).any(|kind| kind == "missing") {
+        return Err(Fault::failed(
+            "a pushed object is not available in this repository",
+        ));
+    }
+    let commits: Vec<&str> = local
+        .iter()
+        .zip(peeled)
+        .filter(|(_, kind)| *kind == "commit")
+        .map(|(name, _)| name.as_str())
+        .collect();
+    let tips = local
+        .iter()
+        .zip(peeled)
+        .filter(|(_, kind)| *kind != "commit")
+        .map(|(name, _)| name.clone())
+        .collect();
     let mut negatives: Vec<String> = remote_ids
         .iter()
-        .zip(&remote_kinds)
+        .zip(remote_kinds)
         .filter(|(_, kind)| *kind == "commit")
         .map(|(name, _)| name.clone())
         .collect();
@@ -228,30 +233,26 @@ pub fn push_scope(
         negatives.push(format!("--remotes={remote}"));
     }
     let mut revisions: Vec<String> = words(&NO_COMMITS);
-    let mut count = 0;
+    let mut selected = Vec::new();
     if !commits.is_empty() {
         revisions = commits.iter().map(|commit| (*commit).to_owned()).collect();
         if !negatives.is_empty() {
             revisions.push("--not".into());
             revisions.extend(negatives);
         }
-        let mut arguments = vec!["rev-list", "--count"];
+        let mut arguments = vec!["rev-list"];
         arguments.extend(revisions.iter().map(String::as_str));
-        let counted = git::run(root, &arguments, None, cancel)?;
-        if !counted.success() {
+        let listed = git::run(root, &arguments, None, cancel)?;
+        if !listed.success() {
             return Err(Fault::Failed(
-                counted.message("Git pushed revision inventory failed"),
+                listed.message("Git pushed revision inventory failed"),
             ));
         }
-        let counted = String::from_utf8_lossy(&counted.stdout);
-        let counted = strip(&counted);
-        count = if counted.is_empty() {
-            0
-        } else {
-            counted
-                .parse()
-                .map_err(|_| Fault::failed("Git pushed revision inventory returned no count"))?
-        };
+        selected = splitlines(&String::from_utf8_lossy(&listed.stdout))
+            .into_iter()
+            .filter(|commit| !commit.is_empty())
+            .map(str::to_owned)
+            .collect();
     }
     let kind_of = |sha: &str| {
         let index = local.binary_search_by(|name| name.as_str().cmp(sha));
@@ -269,8 +270,8 @@ pub fn push_scope(
                 )
             })
             .collect(),
-        tips: local.clone(),
-        commits: count,
+        tips,
+        commits: selected,
     })
 }
 
@@ -317,35 +318,51 @@ pub fn run(audit: &PushAudit, report: &mut Report) -> Verdict {
         Err(error) => return refuse(report, "configuration_error", error.to_string()),
     };
     let root = policy.config.root.as_path();
-    let judged = push_scope(root, audit.remote, &audit.updates, audit.cancel).and_then(|scope| {
+    let scope = match push_scope(root, audit.remote, &audit.updates, audit.cancel) {
+        Ok(scope) => scope,
+        Err(Fault::Interrupted) => return Verdict::Interrupted,
+        Err(fault) => return refuse(report, "check_error", fault.to_string()),
+    };
+    let commits = scope.commits.len();
+    // The secret scanner reads the same commits and needs nothing the rules find, so it
+    // runs beside them; what the rules found is reported first.
+    let (judged, scanned) = std::thread::scope(|threads| {
+        let scanned =
+            (commits > 0).then(|| threads.spawn(|| secrets(audit, root, &policy, &scope)));
         // A pushed commit can carry a blob the remote already holds, inherited unchanged
         // or brought back by a merge or a revert. The push does not publish it again.
-        let published = Published::look_up(root, &policy, audit.remote, audit.cancel)?;
-        let failures = History::new(&policy).failures(
-            root,
-            Some(&scope),
-            published.listed.as_ref(),
-            audit.cancel,
-        )?;
-        Ok((scope, published, failures))
+        let judged =
+            Published::look_up(root, &policy, audit.remote, audit.cancel).and_then(|published| {
+                let failures = History::new(&policy).failures(
+                    root,
+                    Some(&scope),
+                    published.listed.as_ref(),
+                    audit.cancel,
+                )?;
+                let guard_problem = if audit.owner_required {
+                    guard::problem(root, Ok(&policy.config))
+                } else {
+                    None
+                };
+                Ok((published, failures, guard_problem))
+            });
+        let scanned = scanned.map(|scanned| {
+            scanned
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        });
+        (judged, scanned)
     });
-    let (scope, published, mut failures) = match judged {
+    let (published, mut failures, guard_problem) = match judged {
         Ok(judged) => judged,
         Err(Fault::Interrupted) => return Verdict::Interrupted,
         Err(fault) => return refuse(report, "check_error", fault.to_string()),
     };
-    report
-        .data
-        .insert("pushed_commits".into(), scope.commits.into());
+    report.data.insert("pushed_commits".into(), commits.into());
     published.report(report, |line| audit.console.say(line));
-    let guard_problem = if audit.owner_required {
-        guard::problem(root, Ok(&policy.config))
-    } else {
-        None
-    };
     failures.extend(guard_problem.iter().cloned());
-    if scope.commits > 0 {
-        let code = match secrets(audit, root, &policy, &scope) {
+    if let Some(scanned) = scanned {
+        let code = match scanned {
             Ok(code) => code,
             Err(Fault::Interrupted) => return Verdict::Interrupted,
             Err(fault) => {
@@ -397,8 +414,7 @@ pub fn run(audit: &PushAudit, report: &mut Report) -> Verdict {
         ""
     };
     audit.console.say(&format!(
-        "relkit audit: passed ({} pushed commit(s) checked){suffix}",
-        scope.commits
+        "relkit audit: passed ({commits} pushed commit(s) checked){suffix}"
     ));
     Verdict::Exit(0)
 }

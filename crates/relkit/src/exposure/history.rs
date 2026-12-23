@@ -378,12 +378,31 @@ fn precondition_failures(
     cancel: &Cancel,
 ) -> Result<Vec<String>, Fault> {
     let mut failures = Vec::new();
-    let shallow = git::run(
+    // Both answers come from one process; one that fails is asked again apart, so that
+    // each failure keeps its own words.
+    let shallow_query = ["rev-parse", "--is-shallow-repository"];
+    let grafts_query = ["rev-parse", "--git-path", "info/grafts"];
+    let together = git::run(
         root,
-        &["rev-parse", "--is-shallow-repository"],
+        &[&shallow_query[..], &grafts_query[1..]].concat(),
         None,
         cancel,
     )?;
+    let answers = text(&together.stdout);
+    let (shallow, grafts) = match splitlines(&answers)[..] {
+        [shallow, grafts] if together.success() => {
+            let answered = |line: &str| git::Output {
+                code: 0,
+                stdout: line.into(),
+                stderr: Vec::new(),
+            };
+            (answered(shallow), answered(grafts))
+        }
+        _ => (
+            git::run(root, &shallow_query, None, cancel)?,
+            git::run(root, &grafts_query, None, cancel)?,
+        ),
+    };
     if !shallow.success() {
         failures.push(shallow.message("Git shallow-state lookup failed"));
     } else if strip(&text(&shallow.stdout)) == "true" && shallow_matters {
@@ -413,12 +432,6 @@ fn precondition_failures(
             ));
         }
     }
-    let grafts = git::run(
-        root,
-        &["rev-parse", "--git-path", "info/grafts"],
-        None,
-        cancel,
-    )?;
     if !grafts.success() {
         failures.push(grafts.message("Git graft lookup failed"));
     } else {
@@ -528,6 +541,9 @@ impl<'p> History<'p> {
         if complete {
             failures.extend(blobs?);
         }
+        if let Some(fault) = listed.and_then(PublishedFindings::fault) {
+            return Err(fault);
+        }
         Ok(failures)
     }
 
@@ -559,18 +575,25 @@ impl<'p> History<'p> {
         failures.extend(self.reference_failures(root, scope, cancel)?);
         let exempt = self.attribution_exempt(root, revisions, scope, &mut failures, cancel)?;
         failures.extend(self.message_failures(root, revisions, &exempt, listed, cancel)?);
-        let mut arguments = vec!["rev-list"];
-        arguments.extend(revisions.iter().map(String::as_str));
-        let reachable = git::run(root, &arguments, None, cancel)?;
-        if !reachable.success() {
-            failures.push(reachable.message("Git revision inventory failed"));
-            return Ok((failures, false));
-        }
-        let reachable = text(&reachable.stdout);
-        let commits: Vec<&str> = splitlines(&reachable)
-            .into_iter()
-            .filter(|commit| !commit.is_empty())
-            .collect();
+        // The commits a push publishes are listed when its range is.
+        let reachable = match scope {
+            Some(scope) => scope.commits.clone(),
+            None => {
+                let mut arguments = vec!["rev-list"];
+                arguments.extend(revisions.iter().map(String::as_str));
+                let reachable = git::run(root, &arguments, None, cancel)?;
+                if !reachable.success() {
+                    failures.push(reachable.message("Git revision inventory failed"));
+                    return Ok((failures, false));
+                }
+                splitlines(&text(&reachable.stdout))
+                    .into_iter()
+                    .filter(|commit| !commit.is_empty())
+                    .map(str::to_owned)
+                    .collect()
+            }
+        };
+        let commits: Vec<&str> = reachable.iter().map(String::as_str).collect();
         failures.extend(self.header_failures(root, &commits, &exempt, listed, cancel)?);
         let in_scope = scope.is_some().then_some(&history_paths);
         failures.extend(self.line_failures(root, &commits, inventory, in_scope, listed, cancel)?);
@@ -920,6 +943,7 @@ impl<'p> History<'p> {
             root,
             commits,
             inventory,
+            in_scope,
             &expression,
             |relative| {
                 rules::kinds_in_path(relative, &self.scan.path_options()).is_empty()
@@ -1310,7 +1334,6 @@ fn search_paths<'a>(
         Err(fault) => return Err(fault),
     };
     let mut paths = BTreeSet::new();
-    let mut bytes = 0;
     for result in &results {
         let hits = match (
             result.code,
@@ -1331,29 +1354,35 @@ fn search_paths<'a>(
             else {
                 return Ok(None);
             };
-            for path in relatives.iter().filter(|path| !path.is_empty()) {
-                // These paths cannot reliably round-trip through Git's argv.
-                // On macOS, Git may precompose a decomposed name from a tree.
-                if path.contains('\u{fffd}') || cfg!(target_os = "macos") && !path.is_ascii() {
-                    return Ok(None);
-                }
-                if paths.insert(path.as_str()) {
-                    // Each quote/backslash may need an extra character, plus surrounding
-                    // quotes and one separator. UTF-8 bytes bound UTF-16 code units.
-                    bytes += path.len()
-                        + path
-                            .bytes()
-                            .filter(|byte| matches!(byte, b'\\' | b'"'))
-                            .count()
-                        + 3;
-                    if bytes > GREP_PATH_BYTES {
-                        return Ok(None);
-                    }
-                }
-            }
+            paths.extend(relatives.iter().map(String::as_str));
         }
     }
-    Ok(Some(paths.into_iter().collect()))
+    Ok(path_arguments(paths))
+}
+
+/// `paths`, each once and sorted, as literal arguments of a Git search, or `None` when
+/// they do not fit one command line or Git may not read one back as the name in a tree.
+fn path_arguments<'a>(paths: impl IntoIterator<Item = &'a str>) -> Option<Vec<&'a str>> {
+    let paths: BTreeSet<&str> = paths.into_iter().filter(|path| !path.is_empty()).collect();
+    let mut bytes = 0;
+    for path in &paths {
+        // On macOS, Git may precompose a decomposed name from a tree.
+        if path.contains('\u{fffd}') || cfg!(target_os = "macos") && !path.is_ascii() {
+            return None;
+        }
+        // Each quote/backslash may need an extra character, plus surrounding quotes and
+        // one separator. UTF-8 bytes bound UTF-16 code units.
+        bytes += path.len()
+            + path
+                .bytes()
+                .filter(|byte| matches!(byte, b'\\' | b'"'))
+                .count()
+            + 3;
+        if bytes > GREP_PATH_BYTES {
+            return None;
+        }
+    }
+    Some(paths.into_iter().collect())
 }
 
 fn grep_succeeded(result: &git::Output) -> bool {
@@ -1364,13 +1393,20 @@ fn search_lines(
     root: &Path,
     commits: &[&str],
     inventory: &BlobInventory,
+    in_scope: Option<&BTreeSet<&str>>,
     expression: &str,
     can_name_path: impl Fn(&str) -> bool,
     cancel: &Cancel,
 ) -> Result<Vec<git::Output>, Fault> {
     let arguments = ["grep", "-I", "-i", "-n", "-E", "-f", "-"];
+    // A push is judged by the lines of the files it adds or changes, so only those are
+    // searched in its commits' trees.
+    let paths = match in_scope {
+        Some(paths) => path_arguments(paths.iter().copied()),
+        None => search_paths(root, commits, inventory, expression, cancel)?,
+    };
     // A name flagged by the publication rules can itself carry a private value.
-    if let Some(paths) = search_paths(root, commits, inventory, expression, cancel)?
+    if let Some(paths) = paths
         && paths.iter().all(|path| can_name_path(path))
     {
         if paths.is_empty() {
@@ -1485,7 +1521,7 @@ pub struct HistoryAudit<'p> {
 }
 
 impl HistoryScan for HistoryAudit<'_> {
-    fn scan(&self, root: &Path, cancel: &Cancel) -> Result<HistoryOutcome, Fault> {
+    fn scan<'a>(&self, root: &'a Path, cancel: &'a Cancel) -> Result<HistoryOutcome<'a>, Fault> {
         let remote = self
             .policy
             .config

@@ -178,17 +178,55 @@ fn the_history_grep_probes_unique_blobs_and_preserves_every_matching_tree_locati
     assert!(!found.contains("hidden.txt"));
     assert_eq!(
         stdout(
-            search_lines(&root, &commits, &inventory, expression, |_| true, &cancel)
-                .expect("narrowed")
+            search_lines(
+                &root,
+                &commits,
+                &inventory,
+                None,
+                expression,
+                |_| true,
+                &cancel
+            )
+            .expect("narrowed")
         ),
         expected,
     );
 
+    // A push is searched in the files it adds or changes alone, one absent from some of
+    // its commits included, and the paths are literal.
+    let pushed = BTreeSet::from(["merge [result].txt", "new[1].txt", "hidden.txt"]);
+    let narrowed = stdout(
+        search_lines(
+            &root,
+            &commits,
+            &inventory,
+            Some(&pushed),
+            expression,
+            |_| true,
+            &cancel,
+        )
+        .expect("pushed files"),
+    );
+    let within: String = found
+        .split_inclusive('\n')
+        .filter(|line| pushed.contains(line.split(':').nth(1).expect("a path")))
+        .collect();
+    assert!(within.lines().count() < found.lines().count());
+    assert_eq!(String::from_utf8_lossy(&narrowed), within);
+
     // A filename that cannot be disclosed uses the original search.
     assert_eq!(
         stdout(
-            search_lines(&root, &commits, &inventory, expression, |_| false, &cancel)
-                .expect("private filename fallback")
+            search_lines(
+                &root,
+                &commits,
+                &inventory,
+                None,
+                expression,
+                |_| false,
+                &cancel
+            )
+            .expect("private filename fallback")
         ),
         expected
     );
@@ -216,8 +254,16 @@ fn the_history_grep_probes_unique_blobs_and_preserves_every_matching_tree_locati
     );
     assert_eq!(
         stdout(
-            search_lines(&root, &rewritten, &inventory, expression, |_| true, &cancel)
-                .expect("rewritten")
+            search_lines(
+                &root,
+                &rewritten,
+                &inventory,
+                None,
+                expression,
+                |_| true,
+                &cancel
+            )
+            .expect("rewritten")
         ),
         stdout(original(&rewritten, expression))
     );
@@ -234,8 +280,16 @@ fn the_history_grep_probes_unique_blobs_and_preserves_every_matching_tree_locati
     );
     assert_eq!(
         stdout(
-            search_lines(&root, &commits, &broken, expression, |_| true, &cancel)
-                .expect("fallback")
+            search_lines(
+                &root,
+                &commits,
+                &broken,
+                None,
+                expression,
+                |_| true,
+                &cancel
+            )
+            .expect("fallback")
         ),
         expected,
     );
@@ -273,6 +327,7 @@ fn the_history_grep_probes_unique_blobs_and_preserves_every_matching_tree_locati
                 &root,
                 &commits_with_raw_path,
                 &raw,
+                None,
                 expression,
                 |_| true,
                 &cancel
