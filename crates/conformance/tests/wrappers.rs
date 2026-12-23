@@ -249,6 +249,63 @@ exit $LASTEXITCODE
     )
 }
 
+/// The lines of `text` without the colors PowerShell 7 puts around an error record.
+fn plain_lines(text: &str) -> Vec<String> {
+    let mut plain = String::new();
+    let mut rest = text;
+    while let Some((before, colored)) = rest.split_once("\u{1b}[") {
+        plain.push_str(before);
+        rest = colored.split_once('m').map_or("", |(_, after)| after);
+    }
+    plain.push_str(rest);
+    plain.lines().map(str::to_owned).collect()
+}
+
+/// A PowerShell caller sees the lines relkit writes to standard error as they are,
+/// whether relkit passes or fails and whether its output goes on in a pipeline, and not
+/// as errors of the wrapper: a passing audit once read as a failed `Invoke-Relkit`.
+fn standard_error_reads_as_relkit_wrote_it(shell: &Shell) -> Outcome {
+    let tree = host_tree()?;
+    place_entry(&tree.entry(), b"")?;
+    for (exit, script) in [
+        (0, "& ./.github/relkit.ps1 audit"),
+        (0, "& ./.github/relkit.ps1 audit | Select-Object -Last 1"),
+        (
+            7,
+            "$ErrorActionPreference = 'Stop'; $env:WRAPPED_RELKIT_EXIT = '7'; \
+             & ./.github/relkit.ps1 audit | Select-Object -Last 1",
+        ),
+    ] {
+        let run = powershell(&tree, shell, &format!("{script}; exit $LASTEXITCODE"))?;
+        let lines = plain_lines(&run.stderr_text());
+        ensure(
+            run.code == Some(exit) && lines == ["wrapped relkit ran"],
+            || format!("{script}: expected exit {exit} and relkit's line alone, got {run}"),
+        )?;
+        ensure(run.stdout_text().contains("\"args\":[\"audit\"]"), || {
+            format!("{script}: lost standard output: {run}")
+        })?;
+    }
+    // Redirected or merged, the lines are still on the error stream, and only there.
+    let run = powershell(
+        &tree,
+        shell,
+        r#"
+& ./.github/relkit.ps1 audit 2> diag.log > out.log
+if ((Get-Content -Raw diag.log).Trim() -cne 'wrapped relkit ran') { throw 'changed diagnostic' }
+if (Select-String -Quiet -SimpleMatch 'wrapped relkit ran' out.log) { throw 'mixed streams' }
+$records = @(& ./.github/relkit.ps1 audit 2>&1 |
+    Where-Object { $_ -is [Management.Automation.ErrorRecord] })
+if ($records.Count -ne 1 -or "$($records[0])" -cne 'wrapped relkit ran') { throw 'lost record' }
+exit $LASTEXITCODE
+"#,
+    )?;
+    ensure(
+        run.code == Some(0) && run.stdout.is_empty() && run.stderr.is_empty(),
+        || format!("{run}"),
+    )
+}
+
 fn xdg_cache_home_moves_the_cache(shell: &Shell) -> Outcome {
     let tree = host_tree()?;
     let base = tree.scratch.base.join("xdg");
@@ -787,6 +844,11 @@ const CASES: &[(&str, CaseFn, Applies)] = &[
     (
         "redirects_a_release_plan_and_diagnostics",
         redirects_a_release_plan_and_diagnostics,
+        Applies::PowerShell,
+    ),
+    (
+        "standard_error_reads_as_relkit_wrote_it",
+        standard_error_reads_as_relkit_wrote_it,
         Applies::PowerShell,
     ),
     (

@@ -130,6 +130,20 @@ function Invoke-Relkit([string]$path) {
                 return $reader.ReadLineAsync()
             }
 
+            # A line of standard error goes to the error stream, where a caller redirects
+            # it, as the record PowerShell itself makes of one: its formats print a record
+            # with exactly this id as its text alone. Write-Error, or a function, adds a
+            # command's name to the id, and an ordinary stage line then reads as a failure
+            # of this script; a script block has no name to add.
+            $writeDiagnostic = {
+                [CmdletBinding()]
+                param([string]$text)
+                $ErrorActionPreference = 'Continue'
+                $PSCmdlet.WriteError([Management.Automation.ErrorRecord]::new(
+                        [Management.Automation.RemoteException]::new($text),
+                        'NativeCommandErrorMessage', 'NotSpecified', $null))
+            }
+
             # Keep a read pending on each pipe so neither can block the other.
             $readers = @($out, $err)
             $pending = @{}
@@ -152,15 +166,7 @@ function Invoke-Relkit([string]$path) {
                     if ($reader -eq $out) {
                         $line
                     } else {
-                        # Group ready lines so PowerShell prints its error context once.
-                        $message = [Text.StringBuilder]::new($line)
-                        while ($message.Length -lt 8192 -and $pending[$err].IsCompleted) {
-                            $next = $pending[$err].GetAwaiter().GetResult()
-                            if ($null -eq $next) { break }
-                            [void]$message.AppendLine().Append($next)
-                            $pending[$err] = $err.ReadLineAsync()
-                        }
-                        Write-Error -Message $message.ToString() -ErrorId NativeCommandError -ErrorAction Continue
+                        & $writeDiagnostic $line
                     }
                 }
             }
