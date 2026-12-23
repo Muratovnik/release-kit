@@ -775,7 +775,7 @@ mod tests {
         let logged = std::fs::read_to_string(&log).expect("log");
         assert_eq!(logged.matches("[git exit=").count(), 1, "{logged}");
         for name in [&missing, &tree] {
-            let refusal = found.get(name).err().expect("no commit");
+            let refusal = found.get(name).expect_err("no commit");
             assert_eq!(
                 refusal.to_string(),
                 "git rev-parse exited 128; see the release log"
