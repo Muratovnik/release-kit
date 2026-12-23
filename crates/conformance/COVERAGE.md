@@ -31,6 +31,7 @@ scopes also touches them.
 | `audit` (worktree scope, default) | port | every `audit-*` case; `audit-worktree-clean` |
 | `audit --json` envelope, exit/status pairing | port | every case with `expect.json`; `audit-usage-error-json` |
 | exit codes `0`, `1`, `2` | port | `audit-worktree-clean`, `audit-worktree-private-value`, `audit-configured-missing-policy-refuses` |
+| a directory Git lists no publishable file in, such as an archive unpacked into an ignored directory: refused with exit 2, `check_error`, before an engine runs ([dx-audit-3](DIFFERENCES.md#dx-audit-3)) | port | `audit-a-directory-git-lists-nothing-in-is-refused` |
 | workspaces older than a day that earlier runs left are named by the worktree and history audits, not by a hook's ([dx-audit-2](DIFFERENCES.md#dx-audit-2)); a snapshot that fails halfway leaves none | not black-box | a case cannot date a directory or lose a Git object; the unit tests `a_worktree_audit_names_old_workspaces_and_keeps_them` and `a_snapshot_that_fails_halfway_leaves_no_workspace` in `crates/relkit/src/audit.rs` |
 | `relkit.toml` missing: exit 2, `configuration_error` | port | `audit-missing-repository-policy-refuses` |
 | a refused policy's `data`: the scope and `engines` with no result | port | `audit-invalid-policy-refusal-reports-no-engine-run` |

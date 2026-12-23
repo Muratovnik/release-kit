@@ -118,7 +118,9 @@ relkit audit --push --remote origin   # 行由标准输入提供
 relkit audit --commit --message .git/COMMIT_EDITMSG
 ```
 
-工作树范围包括被跟踪的文件，以及未被跟踪但也未被忽略的待发布候选文件。暂存范围读取 Git
+工作树范围包括被跟踪的文件，以及未被跟踪但也未被忽略的待发布候选文件。如果 Git 在某个目录中
+没有列出任何可发布的文件，例如解压到另一个仓库的被忽略目录中的归档，审计会以退出码 `2`
+拒绝：其中没有可读取的内容。暂存范围读取 Git
 索引：`relkit.toml`、Betterleaks 配置及其相对路径的策略文件都必须已入索引。未暂存的策略
 改动不属于该结论。Betterleaks 扫描已暂存的改动；策略与 Markdown 检查索引内容。
 

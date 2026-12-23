@@ -249,6 +249,19 @@ fn run_logged(
         Err(Fault::Interrupted) => return Verdict::Interrupted,
         Err(fault) => return refuse(report, "check_error", &fault),
     };
+    if inventory.worktree.is_empty() {
+        // A pass would say that content nobody read is safe to publish.
+        return refuse(
+            report,
+            "check_error",
+            &Fault::Failed(format!(
+                "nothing to audit: Git lists no publishable file in {}; an unpacked archive or \
+                 an ignored directory inside another repository is not a checkout of its own, \
+                 so run the audit in the repository that is published",
+                audit.root.display()
+            )),
+        );
+    }
     let mut engines = EngineOutcomes::default();
     let (raised, policy, history) = std::thread::scope(|scope| {
         let rules = scope.spawn(|| {

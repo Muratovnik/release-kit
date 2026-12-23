@@ -134,7 +134,9 @@ Replacing a tracked directory with a symlink publishes the link text; the scanne
 does not read the old child paths through that link.
 Sparse-checkout entries still belong to the index. A symlink that conflicts with
 an indexed sparse path requires manual resolution before engine worktree scanning.
-Directory junctions and other directory reparse points refuse worktree traversal;
+A directory in which Git lists no publishable file, such as an archive unpacked into an
+ignored directory of another repository, is refused with exit `2`: nothing in it would be
+read. Directory junctions and other directory reparse points refuse worktree traversal;
 the staged scope can inspect the raw Git index without following those mounts.
 Staged scope reads the Git index: `relkit.toml`, Betterleaks configuration and its
 relative policy files must be indexed. Unstaged policy edits are not part of that

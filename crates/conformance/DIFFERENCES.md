@@ -891,3 +891,14 @@ either. The unit test `a_worktree_audit_names_old_workspaces_and_keeps_them` in
 **Why.** Nothing else told a project that they accumulate.
 
 Made on the maintainer's task of 2026-12-23.
+
+## <a id="dx-audit-3"></a>dx-audit-3. An audit with nothing to read
+
+**What differs.** An audit of a directory in which Git lists no publishable file, such as
+an archive unpacked into an ignored directory of another repository, refuses with exit 2
+and `check_error`. The reference scans no bytes and passes. The case
+`audit-a-directory-git-lists-nothing-in-is-refused` holds it.
+
+**Why.** A pass said that content nobody had read was safe to publish.
+
+Made on the maintainer's task of 2026-12-23.
