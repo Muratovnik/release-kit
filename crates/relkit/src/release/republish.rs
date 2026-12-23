@@ -19,7 +19,7 @@ use super::plan::notes_at;
 use super::publication::body_text;
 use super::repo::Repo;
 use super::scratch::Scratch;
-use super::state::{self, save, validate_saved_plan};
+use super::state::{self, Layout, save, validate_saved_plan};
 use super::{
     Error, Published, Publisher, Request, Result, refused, require_native_layout, saved, say,
     shown, tagged, utc_now, versions,
@@ -304,7 +304,7 @@ pub fn run(
         *held = Some(lock::acquire(repo, &tag)?);
     }
     let mut saved = state::read_state(repo, &path, &tag, false)?;
-    validate_saved_plan(repo, &saved["plan"])?;
+    validate_saved_plan(repo, &saved["plan"], Layout::AsRecorded)?;
     let settings = saved::from_plan(&saved["plan"]["settings"])?;
     let store = Publisher::new(repo, &settings.release)?;
     let mut data = notes(repo, &store, &mut saved, &path, request.publish)?;

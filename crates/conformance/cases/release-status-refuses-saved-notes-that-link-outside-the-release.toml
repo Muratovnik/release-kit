@@ -1,0 +1,137 @@
+description = """
+Reading a receipt without the markup rules of the changelog profile still checks the
+commits its notes link to: a link to a commit outside the release is refused, exit 2,
+also on a continuation line."""
+
+[fixture]
+
+[[fixture.commits]]
+message = "feat: add the first command"
+files = { "command.txt" = "first\n" }
+
+[[fixture.commits]]
+message = "feat: work elsewhere"
+branch = "side"
+files = { "side.txt" = "side\n" }
+
+[[fixture.commits]]
+message = "feat: start the project"
+branch = "main"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"VERSION" = "1.0.0\n"
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[release]
+publisher = "github"
+repository = "example/project"
+version_file = "VERSION"
+version_pattern = "^([0-9]+[.][0-9]+[.][0-9]+)$"
+assets = []
+checks = [["relkit-case-command", "expect-file", "VERSION"]]
+smoke = [["relkit-case-command", "expect-file", "VERSION"]]
+smoke_platforms = ["linux", "darwin", "win32"]
+"""
+"CHANGELOG.md" = """
+## [1.0.0] (2026-09-02)
+
+### Features
+
+- add the first command
+  ([4c50441](https://github.com/example/project/commit/4c504410a5163e368d49aa7c42ed4662c8949083))
+  ([945e245](https://github.com/example/project/commit/945e245f7e4c79a02c26b656a634dc2fe270ec1d))
+"""
+
+[[fixture.tags]]
+name = "v1.0.0"
+message = "Release 1.0.0"
+target = "HEAD"
+
+[fixture.receipts."v1.0.0"]
+state = '''
+{
+  "schema": 1,
+  "publication": "published",
+  "verification": "passed",
+  "cleanup": "passed",
+  "ci_verdict": "not-required",
+  "release_id": 1,
+  "pushed": true,
+  "plan": {
+    "schema": 1,
+    "tool_version": "0.37.0",
+    "root": "${root}",
+    "repository_id": 4242,
+    "settings": {
+      "version_file": "VERSION",
+      "version_pattern": "^([0-9]+[.][0-9]+[.][0-9]+)$",
+      "assets": [],
+      "checks": [
+        [
+          "relkit-case-command",
+          "expect-file",
+          "VERSION"
+        ]
+      ],
+      "smoke": [
+        [
+          "relkit-case-command",
+          "expect-file",
+          "VERSION"
+        ]
+      ],
+      "smoke_platforms": [
+        "linux",
+        "darwin",
+        "win32"
+      ],
+      "repository": "example/project",
+      "workflow": "",
+      "required_jobs": [],
+      "publisher": "github",
+      "build": [],
+      "directory": ".cache/releases",
+      "remote": "origin",
+      "branch": "",
+      "changelog": "CHANGELOG.md",
+      "checksum_file": "",
+      "require_guard": false,
+      "owner_audit": false,
+      "require_provenance": false,
+      "timeout": 1800,
+      "command_timeout": 600,
+      "candidate_jobs": [],
+      "candidate_artifact": "release-candidate"
+    },
+    "sha": "${rev:HEAD}",
+    "version": "1.0.0",
+    "tag": "v1.0.0",
+    "previous": null,
+    "previous_source": "published-release",
+    "workflow_id": null,
+    "notes": "## [1.0.0] (2026-09-02)\n\n### Features\n\n- add the first command\n  ([4c50441](https://github.com/example/project/commit/4c504410a5163e368d49aa7c42ed4662c8949083))\n  ([945e245](https://github.com/example/project/commit/945e245f7e4c79a02c26b656a634dc2fe270ec1d))",
+    "assets": [],
+    "checksum_file": "",
+    "workflow_jobs": {
+      "declared": {},
+      "unverified": [],
+      "optional": []
+    },
+    "host": "linux",
+    "pushes": [
+      "refs/tags/v1.0.0:refs/tags/v1.0.0"
+    ],
+    "source_config_sha256": "${sha256:relkit.toml}"
+  }
+}
+'''
+
+[run]
+args = ["release", "status", "v1.0.0", "--json"]
+
+[expect]
+exit = 2
+stderr = ["changelog references a commit outside the release"]

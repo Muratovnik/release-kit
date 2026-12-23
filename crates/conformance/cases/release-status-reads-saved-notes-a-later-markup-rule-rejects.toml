@@ -1,10 +1,15 @@
 description = """
-Characterization of current behaviour, which a later decision may change: release
-status re-checks a receipt's saved notes with the current changelog rules, so a release
-published while a change's commit link could stand on its continuation line, before
-the rule that it stands on the top-level bullet line, is refused, exit 2."""
+release status reads a receipt whose saved notes a later markup rule rejects: this one was
+published while a change's commit link could stand on its continuation line, before the
+rule that it stands on the top-level bullet line. The notes were judged by the relkit
+that published them, so they are only required to be the entry the pinned changelog
+carries. The new rule once made the receipt unreadable, exit 2."""
 
 [fixture]
+
+[[fixture.commits]]
+message = "feat: add the first command"
+files = { "command.txt" = "first\n" }
 
 [[fixture.commits]]
 message = "feat: start the project"
@@ -32,7 +37,7 @@ smoke_platforms = ["linux", "darwin", "win32"]
 ### Features
 
 - add the first command
-  ([abc1234](https://github.com/example/project/commit/abc1234567))
+  ([4c50441](https://github.com/example/project/commit/4c504410a5163e368d49aa7c42ed4662c8949083))
 """
 
 [[fixture.tags]]
@@ -102,7 +107,7 @@ state = '''
     "previous": null,
     "previous_source": "published-release",
     "workflow_id": null,
-    "notes": "## [1.0.0] (2026-09-02)\n\n### Features\n\n- add the first command\n  ([abc1234](https://github.com/example/project/commit/abc1234567))",
+    "notes": "## [1.0.0] (2026-09-02)\n\n### Features\n\n- add the first command\n  ([4c50441](https://github.com/example/project/commit/4c504410a5163e368d49aa7c42ed4662c8949083))",
     "assets": [],
     "checksum_file": "",
     "workflow_jobs": {
@@ -123,5 +128,7 @@ state = '''
 args = ["release", "status", "v1.0.0", "--json"]
 
 [expect]
-exit = 2
-stderr = ["ordinary change needs a commit link with a matching hash label on its top-level bullet line"]
+exit = 0
+json = """
+{"data": {"release": {"observation": "local-receipt", "tag": "v1.0.0", "publication": "published"}}}
+"""

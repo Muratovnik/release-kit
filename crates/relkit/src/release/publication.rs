@@ -29,7 +29,7 @@ use super::repo::{Repo, TIMEOUT};
 use super::saved::{self, saved_settings};
 use super::scratch::Scratch;
 use super::semver::Version;
-use super::state::{self, release_view, save, validate_saved_plan};
+use super::state::{self, Layout, release_view, save, validate_saved_plan};
 use super::{
     Action, Error, Published, Publisher, Request, Result, feedback, local, refused, republish,
     shown, utc_now, versions,
@@ -336,7 +336,14 @@ fn carry(
         state = saved;
         recorded.path = Some(path.clone());
         recorded.state = Some(state.clone());
-        validate_saved_plan(repo, &state["plan"])?;
+        // Verification reads a release that is published already; any other action here
+        // may still publish the plan.
+        let layout = if verify {
+            Layout::AsRecorded
+        } else {
+            Layout::Judged
+        };
+        validate_saved_plan(repo, &state["plan"], layout)?;
     }
     recorded.path = Some(path.clone());
     recorded.state = Some(state.clone());

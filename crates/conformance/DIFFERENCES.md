@@ -827,3 +827,37 @@ for the gate, without keeping its own copy of how a preparation runs them: the
 placeholders, the temporary directory variables and the timeout stay Release Kit's.
 
 Approved by the maintainer on 2026-12-16.
+
+## <a id="dx-release-3"></a>dx-release-3. Saved notes and later markup rules
+
+**What differs.** `release status`, `release verify` and `release notes` hold the notes a
+receipt saved to the entry the pinned changelog carries, its comparison link and its
+commit links, and no longer to the layout rules of the `conventional-changelog` profile.
+The reference applies the layout rules of the version that reads the receipt, so a rule
+added after a release makes its receipt unreadable, exit 2. An action that may still
+publish the plan, and the entry `release notes` republishes, meet the current rules in
+both. The cases
+`release-status-reads-saved-notes-a-later-markup-rule-rejects`,
+`release-verify-accepts-saved-notes-a-later-markup-rule-rejects`,
+`release-status-refuses-saved-notes-the-pinned-changelog-does-not-carry` and
+`release-status-refuses-saved-notes-that-link-outside-the-release` hold it.
+
+**Why.** The notes were judged when they were published and cannot be changed by reading
+them; a refusal hid the record of a release that is intact.
+
+Made on the maintainer's task of 2026-12-23.
+
+## <a id="dx-audit-1"></a>dx-audit-1. A directory rule and a required path that does not exist
+
+**What differs.** A path of `required_ignores` that is neither on the disk nor in the
+index counts as ignored when a rule for directories alone, such as `dist/`, names it.
+The reference reports it as `not-ignored` until the directory exists. A rule for a
+directory's contents alone, a negated rule and an existing or indexed file of that name
+are reported in both. The case `audit-required-ignores` and the unit test
+`a_rule_for_directories_covers_a_required_path_only_while_it_is_absent` in
+`crates/relkit/src/exposure/declarations.rs` hold it.
+
+**Why.** Every fresh worktree failed the audit with a correct `.gitignore`, and passed it
+once the empty directories were made.
+
+Made on the maintainer's task of 2026-12-23.

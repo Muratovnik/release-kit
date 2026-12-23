@@ -58,7 +58,7 @@ scopes also touches them.
 | `private_paths` | port | `audit-private-path-surfaces`, `audit-declared-private-paths-keep-structural-exceptions` |
 | `private_files` | port | `audit-private-path-surfaces` |
 | `private_suffixes` | port | `audit-private-path-surfaces`, `audit-untracked-candidate-is-scanned` |
-| `required_ignores` | port | `audit-required-ignores` |
+| `required_ignores`; a directory rule for a path that does not exist yet ([dx-audit-1](DIFFERENCES.md#dx-audit-1)) | port | `audit-required-ignores` |
 | `allowed_users` | port | `audit-allowed-users-add-a-project-placeholder` |
 | `betterleaks_config` | port | `audit-project-secret-policy-is-used`, `audit-named-secret-policy-is-used`, `audit-missing-secret-policy-falls-back-to-the-default` |
 | `hosted_ci = "public-only"` | port | `audit-hosted-ci-public-only` |
@@ -564,7 +564,7 @@ publisher first and then verify or republish. The previous and next version are 
 | `release status` shows a receipt's facts apart: a tag pushed without a release, failed CI beside verified artifacts, acceptance and the next action | port | `release-status-shows-a-pushed-tag-without-a-release-apart`, `release-status-shows-failed-ci-beside-verified-artifacts` |
 | `release status` of a receipt without `ci_verdict` and without `publisher`: the Actions meaning, the CI verdict from its recorded CI stage | port | `release-status-reads-an-old-receipt-without-a-ci-verdict` |
 | `release status` of a receipt with malformed notes revisions: refused, exit 2 | port | `release-status-refuses-a-malformed-notes-revision` |
-| `release status` re-checks saved notes with the current changelog rules, so a receipt published before a stricter markup rule is refused, exit 2: current behaviour, characterized, which a later decision may change | port | `release-status-refuses-saved-notes-a-later-markup-rule-rejects` |
+| `release status` and `release verify` hold saved notes to the pinned changelog and its links, not to a markup rule added since the release was published ([dx-release-3](DIFFERENCES.md#dx-release-3)) | port | `release-status-reads-saved-notes-a-later-markup-rule-rejects`, `release-verify-accepts-saved-notes-a-later-markup-rule-rejects`, `release-status-refuses-saved-notes-the-pinned-changelog-does-not-carry`, `release-status-refuses-saved-notes-that-link-outside-the-release` |
 | `release plan` with the `github` publisher: no previous release when only a higher unpublished tag exists; the text plan says no command ran and names the JSON plan's fingerprint | port | `release-plan-ignores-an-unpublished-higher-tag-and-explains-itself` |
 | the changes of a skipped candidate are carried into the current entry | not black-box | a case would need a changelog naming fixture commit hashes; no test holds it since the Python implementation was removed (the tree of tag `v1.0.0` keeps `test_skipped_candidate_changes_must_be_in_curated_current_entry` in `tests/test_release_versions.py`) |
 

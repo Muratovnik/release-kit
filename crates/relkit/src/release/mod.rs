@@ -639,7 +639,7 @@ fn status(request: &Request, repo: &Repo, report: &mut Report) -> Result<()> {
     }
     let path = state::receipt_path(repo, &tag)?;
     let saved = state::read_state(repo, &path, &tag, false)?;
-    state::validate_saved_plan(repo, &saved["plan"])?;
+    state::validate_saved_plan(repo, &saved["plan"], state::Layout::AsRecorded)?;
     report
         .data
         .insert("release".into(), state::release_view(&saved, &path, true));

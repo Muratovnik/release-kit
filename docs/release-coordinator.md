@@ -671,7 +671,9 @@ publication test is authorized by running the isolated test suite.
 
 `release status vX.Y.Z` reads the saved receipt without changing files or checking
 GitHub. Its exit `0` means the read succeeded, not that the published release is
-currently valid. `release abandon` exits `0` once the outcome is recorded and `2`
+currently valid. The saved notes must still be the entry of the changelog at the
+released commit, but a layout rule the profile gained since does not refuse them.
+`release abandon` exits `0` once the outcome is recorded and `2`
 when it is refused. `release notes` exits `0` for a plan or a completed republish,
 `2` when it is refused or the read-back differs, and `3` when a hosting call timed
 out; run it again to reconcile. All commands accept the opt-in [structured CLI contract](cli-json.md);

@@ -19,7 +19,7 @@ use super::versions::{read_receipt, same_root};
 use super::{Result, feedback, refused, saved};
 use crate::canonical;
 use crate::config::release::{filename, fill_template};
-use crate::config::{CONFIG_NAME, Publisher};
+use crate::config::{CONFIG_NAME, ChangelogProfile, Publisher};
 use crate::output::VERSION;
 use crate::storage;
 
@@ -157,15 +157,31 @@ fn check_revisions(revisions: &Value) -> Result<()> {
     }
 }
 
+/// How a saved plan's notes are held to the changelog profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Layout {
+    /// By the layout rules of this relkit, for a plan an action may still publish.
+    Judged,
+    /// As recorded, for a receipt that is only read: the layout was judged by the relkit
+    /// that made the plan, and a rule added since does not make its receipt unreadable.
+    AsRecorded,
+}
+
 /// Refuse a saved plan that its pinned committed inputs do not give again: the
 /// relkit.toml at its commit (its settings and its digest), the canonical refspecs, the
-/// asset names and the notes the changelog at that commit carries. A receipt's digest
-/// detects corruption; it is no authority to invent commands or refspecs.
-pub fn validate_saved_plan(repo: &Repo, plan: &Value) -> Result<()> {
+/// asset names and the notes the changelog at that commit carries, whose layout is held
+/// to the profile as `layout` says. A receipt's digest detects corruption; it is no
+/// authority to invent commands or refspecs.
+pub fn validate_saved_plan(repo: &Repo, plan: &Value, layout: Layout) -> Result<()> {
     let text = |key: &str| plan.get(key).and_then(Value::as_str).unwrap_or_default();
     let (sha, version, tag) = (text("sha"), text("version"), text("tag"));
     let raw = repo.source(sha, CONFIG_NAME)?;
-    let (pinned, changelog) = saved::from_pinned(&raw)?;
+    let (pinned, mut changelog) = saved::from_pinned(&raw)?;
+    if layout == Layout::AsRecorded {
+        // `strict` selects the entry and refuses a duplicate or an empty one, and has no
+        // layout of its own.
+        changelog.profile = ChangelogProfile::Strict;
+    }
     let digest: String = Sha256::digest(raw.as_bytes())
         .iter()
         .map(|byte| format!("{byte:02x}"))
