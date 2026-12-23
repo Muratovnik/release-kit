@@ -10,7 +10,7 @@
 
 use std::io::Write;
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use serde_json::{Map, Value, json};
 
@@ -22,7 +22,7 @@ use crate::fault::Fault;
 use crate::inventory::{Inventory, Scope};
 use crate::output::{Report, StageLog, timing_data, timing_line};
 use crate::process::{Cancel, Sink};
-use crate::storage::Workspace;
+use crate::storage::{self, Leftovers, Workspace};
 
 /// What the policy scan found, as the audit reports it.
 #[derive(Debug, Clone, PartialEq)]
@@ -164,6 +164,13 @@ pub fn run(audit: &Worktree, scan: &dyn PolicyScan, report: &mut Report) -> Verd
     let log = StageLog::default();
     let started = Instant::now();
     let verdict = run_logged(audit, scan, report, &log);
+    // A hook audits the index on every commit; the audits a person or a release asks for
+    // name what earlier runs left.
+    if audit.scope == Scope::Worktree
+        && let Some(leftovers) = storage::leftovers(audit.root, SystemTime::now())
+    {
+        report_leftovers(&leftovers, report, audit.console);
+    }
     let timings = log.timings();
     if !timings.is_empty() {
         let elapsed = started.elapsed().as_secs_f64();
@@ -173,6 +180,26 @@ pub fn run(audit: &Worktree, scan: &dyn PolicyScan, report: &mut Report) -> Verd
         audit.console.say(&timing_line(elapsed, &timings));
     }
     verdict
+}
+
+/// Name the workspaces earlier runs left, as a warning that changes no verdict. relkit
+/// does not remove them: age alone does not say whether recovery still needs one.
+fn report_leftovers(leftovers: &Leftovers, report: &mut Report, console: Console) {
+    let oldest = jiff::Timestamp::try_from(leftovers.oldest)
+        .map(|oldest| oldest.strftime("%Y-%m-%d").to_string())
+        .unwrap_or_else(|_| "an unknown date".to_owned());
+    let message = format!(
+        "earlier runs left {} temporary directories in {}, the oldest from {oldest}; relkit \
+         never removes them: review what they hold, then delete them",
+        leftovers.count,
+        leftovers.directory.display()
+    );
+    report.warnings.push(json!({
+        "code": "leftover_workspaces",
+        "message": message,
+        "path": leftovers.directory.to_string_lossy(),
+    }));
+    console.say(&format!("relkit audit: {message}"));
 }
 
 /// The engines' exit codes, and what they mean for the verdict.
@@ -607,6 +634,48 @@ mod tests {
         let tmp = fixture.root.join(".git").join("relkit").join("tmp");
         assert!(tmp.is_dir(), "the audit made its workspace");
         assert_eq!(temporary_entries(&fixture.root), 0);
+    }
+
+    /// Date the directory `path` two days back.
+    fn backdate(path: &Path) {
+        let mut options = std::fs::File::options();
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            // FILE_FLAG_BACKUP_SEMANTICS, without which Windows opens no directory.
+            options.write(true).custom_flags(0x0200_0000);
+        }
+        #[cfg(not(windows))]
+        options.read(true);
+        let then = SystemTime::now() - std::time::Duration::from_secs(2 * 24 * 60 * 60);
+        options
+            .open(path)
+            .and_then(|directory| directory.set_modified(then))
+            .expect("an older directory");
+    }
+
+    #[test]
+    fn a_worktree_audit_names_old_workspaces_and_keeps_them() {
+        let fixture = fixture(0, 0);
+        let tmp = fixture.root.join(".git").join("relkit").join("tmp");
+        let left = tmp.join("candidate-abandoned");
+        std::fs::create_dir_all(&left).expect("a leftover");
+        std::fs::write(left.join("evidence.txt"), "why").expect("evidence");
+        // One made just now may be another run's.
+        let (verdict, report) = audit(&fixture, &NoRules);
+        assert_eq!(verdict, Verdict::Exit(0));
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+
+        backdate(&left);
+        let (verdict, report) = audit(&fixture, &NoRules);
+        assert_eq!(verdict, Verdict::Exit(0));
+        assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+        assert_eq!(report.warnings[0]["code"], "leftover_workspaces");
+        assert_eq!(report.warnings[0]["path"], *tmp.to_string_lossy());
+        assert!(left.join("evidence.txt").is_file());
+        // A commit hook audits the index each time and stays quiet about them.
+        let (_, report) = audit_scope(&fixture, &NoRules, Scope::Index, false);
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
     }
 
     struct History(Vec<String>);

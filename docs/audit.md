@@ -167,6 +167,12 @@ remove that file. Elsewhere the status-change time, which a process cannot set,
 reveals such a rewrite. The effect stays inside the run's own temporary directory:
 the only file that can be removed is one relkit itself wrote there.
 
+A run that was killed, or kept files as above, leaves its directory in `.git/relkit/tmp/`
+(`.cache/release-kit/tmp/` in a linked worktree). Audits of the worktree and of history
+name such directories older than a day: how many, where and the oldest date, with the
+warning `leftover_workspaces` under `--json`. The verdict does not depend on them, and
+relkit never removes them: review what they hold, then delete them.
+
 History scope requires a clean **tracked** tree and complete local history. It
 checks current `HEAD`, local/remote branches, tags, Git notes and fetched GitHub
 pull, GitLab merge-request and Gerrit change refs. Ref names, annotated tag messages

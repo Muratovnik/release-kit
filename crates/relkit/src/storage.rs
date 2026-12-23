@@ -14,7 +14,7 @@ use std::hash::{BuildHasher, Hasher};
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use crate::fault::Fault;
 use crate::git::{self, Unfinished};
@@ -391,6 +391,49 @@ fn require_ignored(
             output.message("no message")
         ))),
     }
+}
+
+/// How old a workspace is before it counts as left by an earlier run: a younger one may
+/// belong to a run still going on.
+const LEFTOVER_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// The workspaces earlier runs left below a repository's service root.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Leftovers {
+    /// The directory that holds them.
+    pub directory: PathBuf,
+    pub count: usize,
+    /// When the oldest was last changed.
+    pub oldest: SystemTime,
+}
+
+/// What earlier runs left in the `tmp` of the service root of the repository at `root`,
+/// at `now`, or None. Only read, and only that directory's own entries: what cannot be
+/// read is no reason to fail the command that asks.
+pub fn leftovers(root: &Path, now: SystemTime) -> Option<Leftovers> {
+    let metadata = root.join(".git");
+    let service = if metadata.is_dir() {
+        metadata.join("relkit")
+    } else {
+        root.join(".cache").join("release-kit")
+    };
+    let directory = service.join("tmp");
+    let old: Vec<SystemTime> = std::fs::read_dir(&directory)
+        .ok()?
+        .flatten()
+        .filter_map(|child| child.metadata().ok())
+        .filter(std::fs::Metadata::is_dir)
+        .filter_map(|metadata| metadata.modified().ok())
+        .filter(|modified| {
+            now.duration_since(*modified)
+                .is_ok_and(|age| age > LEFTOVER_AGE)
+        })
+        .collect();
+    Some(Leftovers {
+        directory,
+        count: old.len(),
+        oldest: old.into_iter().min()?,
+    })
 }
 
 /// The variables that point every scratch and cache location a child may honour at

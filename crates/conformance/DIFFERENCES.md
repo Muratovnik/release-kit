@@ -878,3 +878,16 @@ with a file anywhere else in the workspace that relkit did not write. The cases
 Dependencies and build output kept from every release grew to gigabytes in `.git`.
 
 Made on the maintainer's task of 2026-12-23.
+
+## <a id="dx-audit-2"></a>dx-audit-2. The warning about workspaces of earlier runs
+
+**What differs.** `relkit audit` and `relkit audit --history` name the directories older
+than a day that earlier runs left in relkit's `tmp`, with the warning
+`leftover_workspaces`; the verdict does not change and nothing is removed. The reference
+says nothing about them. `--staged`, `--push` and `--commit`, which hooks run, do not
+either. The unit test `a_worktree_audit_names_old_workspaces_and_keeps_them` in
+`crates/relkit/src/audit.rs` holds it.
+
+**Why.** Nothing else told a project that they accumulate.
+
+Made on the maintainer's task of 2026-12-23.

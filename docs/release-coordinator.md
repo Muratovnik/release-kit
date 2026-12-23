@@ -661,7 +661,8 @@ retroactively.
 Later runs preserve retained workspaces regardless of age. A timestamp cannot
 establish ownership or whether recovery data is still needed. Inspect the reported
 directory and reconcile its owned processes before explicitly removing reviewed
-residue. Receipts and logs are retained separately from `tmp/`.
+residue. `relkit audit` and `relkit audit --history` name what is older than a day, with
+the count and the oldest date, as the warning `leftover_workspaces`. Receipts and logs are retained separately from `tmp/`.
 
 Exit codes: `0` published and verified (cleanup can separately report retained
 files); `1` a recorded run failed a check; `2` invalid request/preconditions;
