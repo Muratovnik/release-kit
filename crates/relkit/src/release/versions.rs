@@ -416,15 +416,8 @@ pub fn check_carried_changes(
     let floor = previous_tag
         .map(|tag| parse(tag.strip_prefix('v').unwrap_or(tag)))
         .transpose()?;
-    let commit = |label: &str| repo.git(&["rev-parse", &format!("{label}^{{commit}}")]);
-    let mut included = HashSet::new();
-    for (label, _) in
-        crate::changelog::commit_links(&crate::changelog::visible_lines(notes).join("\n"))
-    {
-        included.insert(commit(label)?);
-    }
-    let previous_sha = previous.and_then(|previous| previous["sha"].as_str());
     let mut skipped = false;
+    let mut earlier_lines = Vec::new();
     for line in crate::changelog::visible_lines(text) {
         if let Some(label) = crate::changelog::heading_label(&line) {
             skipped = match Version::parse(crate::changelog::normalize(label)) {
@@ -437,21 +430,38 @@ pub fn check_carried_changes(
                 Err(_) => false,
             };
         }
-        if !skipped {
+        if skipped {
+            earlier_lines.push(line);
+        }
+    }
+    let labels = |text: &str| -> Vec<String> {
+        crate::changelog::commit_links(text)
+            .into_iter()
+            .map(|(label, _)| label.to_owned())
+            .collect()
+    };
+    let carried = labels(&crate::changelog::visible_lines(notes).join("\n"));
+    let skipped = labels(&earlier_lines.join("\n"));
+    let commits = repo.commits(carried.iter().chain(&skipped).map(String::as_str))?;
+    let included = carried
+        .iter()
+        .map(|label| commits.get(label))
+        .collect::<Result<HashSet<String>>>()?;
+    let previous_sha = previous.and_then(|previous| previous["sha"].as_str());
+    for label in &skipped {
+        let linked = commits.get(label)?;
+        if included.contains(&linked) {
             continue;
         }
-        for (label, _) in crate::changelog::commit_links(&line) {
-            let linked = commit(label)?;
-            let earlier = match previous_sha {
-                Some(previous) => repo.ancestor(&linked, previous)?,
-                None => false,
-            };
-            if !included.contains(&linked) && !earlier {
-                return Err(refused(format!(
-                    "changelog omits change {label} from an earlier candidate; carry it into \
-                     {version}"
-                )));
-            }
+        let earlier = match previous_sha {
+            Some(previous) => repo.ancestor(&linked, previous)?,
+            None => false,
+        };
+        if !earlier {
+            return Err(refused(format!(
+                "changelog omits change {label} from an earlier candidate; carry it into \
+                 {version}"
+            )));
         }
     }
     Ok(())

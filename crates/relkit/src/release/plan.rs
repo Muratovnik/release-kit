@@ -729,7 +729,9 @@ pub fn notes_at(
         ));
     }
     let mut section = String::new();
-    let mut included: Option<HashSet<String>> = None;
+    // Each change's link: its label and the commit name its URL carries, if it is one of
+    // the repository's.
+    let mut links = Vec::new();
     for line in lines.iter().skip(1) {
         if let Some(title) = line.strip_prefix("### ") {
             section = pystr::strip(title).to_owned();
@@ -738,39 +740,47 @@ pub fn notes_at(
             continue;
         }
         for (label, url) in commit_links(line) {
-            let target = linked_commit(url, release, portable).ok_or_else(|| {
-                refused("changelog commit link must belong to the configured repository")
-            })?;
-            let commit = repo.git(&["rev-parse", "--verify", &format!("{target}^{{commit}}")])?;
-            if !commit.starts_with(&label.to_ascii_lowercase()) {
+            let target = linked_commit(url, release, portable);
+            links.push((label.to_ascii_lowercase(), target));
+        }
+    }
+    let commits = repo.commits(links.iter().filter_map(|(_, target)| target.as_deref()))?;
+    let mut included: Option<HashSet<String>> = None;
+    for (label, target) in &links {
+        let target = target.as_deref().ok_or_else(|| {
+            refused("changelog commit link must belong to the configured repository")
+        })?;
+        let commit = commits.get(target)?;
+        if !commit.starts_with(label) {
+            return Err(refused("changelog references a commit outside the release"));
+        }
+        if included.is_none() {
+            // One walk decides every link in the entry.
+            let mut walk = vec!["rev-list", sha];
+            if let Some(previous) = previous_sha {
+                walk.extend(["--not", previous]);
+            }
+            let listed = repo.git(&walk)?;
+            included = Some(
+                pystr::split_whitespace(&listed)
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
+            );
+        }
+        if !included
+            .as_ref()
+            .is_some_and(|included| included.contains(&commit))
+        {
+            if !repo.ancestor(&commit, sha)? {
                 return Err(refused("changelog references a commit outside the release"));
             }
-            if included.is_none()
-                && let Some(previous) = previous_sha
+            if let Some(previous) = previous_sha
+                && repo.ancestor(&commit, previous)?
             {
-                // One walk decides every link in the entry.
-                let listed = repo.git(&["rev-list", sha, "--not", previous])?;
-                included = Some(
-                    pystr::split_whitespace(&listed)
-                        .into_iter()
-                        .map(str::to_owned)
-                        .collect(),
-                );
-            }
-            if !included
-                .as_ref()
-                .is_some_and(|included| included.contains(&commit))
-            {
-                if !repo.ancestor(&commit, sha)? {
-                    return Err(refused("changelog references a commit outside the release"));
-                }
-                if let Some(previous) = previous_sha
-                    && repo.ancestor(&commit, previous)?
-                {
-                    return Err(refused(
-                        "changelog change was already included in the previous release",
-                    ));
-                }
+                return Err(refused(
+                    "changelog change was already included in the previous release",
+                ));
             }
         }
     }
@@ -847,6 +857,75 @@ mod tests {
             ["http://x"]
         );
         assert!(heading_urls("## [1.0.0] - 2026-01-01").is_empty());
+    }
+
+    /// An entry of one release linked 444 commits, each looked up by a process of its own,
+    /// and showing its receipt took a minute.
+    #[test]
+    fn an_entry_costs_as_many_processes_however_many_commits_it_links() {
+        let directory = tempfile::tempdir().expect("directory");
+        let cancel = crate::process::Cancel::new();
+        let repo = Repo::new(
+            dunce::canonicalize(directory.path()).expect("canonical"),
+            &cancel,
+        );
+        let commit = |subject: &str| {
+            repo.git(&["add", "-A"]).expect("add");
+            repo.git(&[
+                "-c",
+                "user.name=Example",
+                "-c",
+                "user.email=dev@example.invalid",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                subject,
+            ])
+            .expect("commit");
+            repo.git(&["rev-parse", "HEAD"]).expect("commit")
+        };
+        repo.git(&["init", "-q"]).expect("init");
+        let changes = ["one", "two", "three"].map(commit);
+        let release = super::super::saved::from_plan(&json!({
+            "publisher": "github",
+            "repository": "example/project",
+            "version_file": "VERSION",
+            "version_pattern": "^([0-9]+[.][0-9]+[.][0-9]+)$",
+            "assets": [],
+            "checks": [["check"]],
+            "smoke": [["smoke"]],
+            "smoke_platforms": ["linux"],
+        }))
+        .expect("settings")
+        .release;
+        let policy = Changelog {
+            profile: crate::config::ChangelogProfile::Strict,
+            first_version: None,
+        };
+        let log = repo.root.join(".git").join("run.log");
+        let processes = |linked: &[String]| {
+            let entry: String = linked
+                .iter()
+                .map(|commit| {
+                    format!(
+                        "- Change ([{}](https://github.com/example/project/commit/{commit})).\n",
+                        &commit[..8]
+                    )
+                })
+                .collect();
+            let text = format!("## [1.0.0]\n\n### Fixes\n\n{entry}");
+            std::fs::write(repo.root.join("CHANGELOG.md"), &text).expect("changelog");
+            let sha = commit("docs: describe the release");
+            repo.set_log(Some(log.clone()));
+            let notes = notes_for(&repo, &policy, &release, "1.0.0", "v1.0.0", &sha, None);
+            repo.set_log(None);
+            assert_eq!(notes.expect("notes"), text.trim_end());
+            let logged = std::fs::read_to_string(&log).expect("log");
+            std::fs::remove_file(&log).expect("log");
+            logged.matches("[git exit=").count()
+        };
+        assert_eq!(processes(&changes[..1]), processes(&changes));
     }
 
     /// `pattern` as relkit.toml's `version_pattern` is compiled: multi-line.

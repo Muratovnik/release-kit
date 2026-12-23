@@ -9,7 +9,7 @@
 //! URL in the output replaced.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -50,6 +50,24 @@ pub struct Repo<'a> {
     log: RefCell<Option<PathBuf>>,
 }
 
+/// Object names already resolved to commits; see [`Repo::commits`].
+pub struct Commits<'r> {
+    repo: &'r Repo<'r>,
+    found: HashMap<String, String>,
+}
+
+impl Commits<'_> {
+    /// The commit `name` stands for; refused, by Git, when it stands for none.
+    pub fn get(&self, name: &str) -> Result<String> {
+        match self.found.get(name) {
+            Some(commit) => Ok(commit.clone()),
+            None => self
+                .repo
+                .git(&["rev-parse", "--verify", &format!("{name}^{{commit}}")]),
+        }
+    }
+}
+
 impl<'a> Repo<'a> {
     pub fn new(root: PathBuf, cancel: &'a Cancel) -> Repo<'a> {
         Repo {
@@ -82,11 +100,17 @@ impl<'a> Repo<'a> {
         timeout: Duration,
         logged: Logged,
     ) -> Result<Ran> {
+        let command = self.command(program, arguments);
+        self.run_command(command, program, timeout, logged)
+    }
+
+    /// `program` with `arguments` in the root, in the environment of a release's children.
+    fn command(&self, program: &str, arguments: &[&str]) -> Command {
         let mut command = Command::new(program);
         command.args(arguments).current_dir(&self.root);
         child_environment(&mut command, None);
         crate::git::apart_from_the_machine(&mut command);
-        self.run_command(command, program, timeout, logged)
+        command
     }
 
     /// Run `command`, named `program` in the log and in messages, to its end within
@@ -98,7 +122,19 @@ impl<'a> Repo<'a> {
         timeout: Duration,
         logged: Logged,
     ) -> Result<Ran> {
-        let finished = match process::run(command, Options::capture(timeout, self.cancel)) {
+        let options = Options::capture(timeout, self.cancel);
+        self.run_with(command, program, options, logged)
+    }
+
+    fn run_with(
+        &self,
+        command: Command,
+        program: &str,
+        options: Options,
+        logged: Logged,
+    ) -> Result<Ran> {
+        let timeout = options.timeout;
+        let finished = match process::run(command, options) {
             Ok(finished) => finished,
             Err(RunError::TimedOut) => {
                 return Err(Error::Pending(format!(
@@ -339,6 +375,35 @@ impl<'a> Repo<'a> {
             .into_iter()
             .map(str::to_owned)
             .collect())
+    }
+
+    /// The commits the object names `names`, full or abbreviated, stand for, looked up in
+    /// one process: an entry may link hundreds. [`Commits::get`] asks Git again about a
+    /// name that stands for none, whose refusal then says so.
+    pub fn commits<'n>(&self, names: impl IntoIterator<Item = &'n str>) -> Result<Commits<'_>> {
+        let names: Vec<&str> = names.into_iter().collect();
+        let mut found = HashMap::new();
+        if !names.is_empty() {
+            let input: String = names
+                .iter()
+                .map(|name| format!("{name}^{{commit}}\n"))
+                .collect();
+            let mut options = Options::capture(TIMEOUT, self.cancel);
+            options.stdin = Some(input.into_bytes());
+            let command = self.command(
+                "git",
+                &["cat-file", "--batch-check=%(objecttype) %(objectname)"],
+            );
+            let ran = self.run_with(command, "git", options, Logged::Output)?;
+            let answered = String::from_utf8_lossy(&ran.stdout);
+            // One line for each name, in order; another shape leaves a name to `get`.
+            for (name, line) in names.iter().zip(answered.lines()) {
+                if let Some(commit) = line.strip_prefix("commit ").filter(|id| is_object_id(id)) {
+                    found.insert((*name).to_owned(), commit.to_owned());
+                }
+            }
+        }
+        Ok(Commits { repo: self, found })
     }
 
     /// Whether `older` is an ancestor of `newer`, or the same commit.
@@ -669,6 +734,53 @@ mod tests {
         repo.set_log(None);
         repo.git(&["--version"]).expect("git");
         assert_eq!(std::fs::read_to_string(&log).expect("log"), logged);
+    }
+
+    #[test]
+    fn names_are_resolved_to_commits_in_one_process_and_what_is_none_is_refused() {
+        let directory = tempfile::tempdir().expect("scratch");
+        let root = dunce::canonicalize(directory.path()).expect("root");
+        let cancel = Cancel::new();
+        let repo = Repo::new(root.clone(), &cancel);
+        repo.git(&["init", "-q"]).expect("init");
+        let mut commits = Vec::new();
+        for subject in ["first", "second", "third"] {
+            repo.git(&[
+                "-c",
+                "user.name=Example",
+                "-c",
+                "user.email=dev@example.invalid",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                subject,
+            ])
+            .expect("commit");
+            commits.push(repo.git(&["rev-parse", "HEAD"]).expect("commit"));
+        }
+        let tree = repo.git(&["rev-parse", "HEAD^{tree}"]).expect("tree");
+        let missing = "1".repeat(40);
+        let upper = commits[2].to_ascii_uppercase();
+        let log = root.join("run.log");
+        repo.set_log(Some(log.clone()));
+
+        // The names between the commits answer for none and shift no other's answer.
+        let names = [&commits[0], &missing, &commits[1][..10], &tree, &upper];
+        let found = repo.commits(names).expect("resolved");
+
+        assert_eq!(found.get(&commits[0]).expect("full"), commits[0]);
+        assert_eq!(found.get(&commits[1][..10]).expect("short"), commits[1]);
+        assert_eq!(found.get(&upper).expect("upper case"), commits[2]);
+        let logged = std::fs::read_to_string(&log).expect("log");
+        assert_eq!(logged.matches("[git exit=").count(), 1, "{logged}");
+        for name in [&missing, &tree] {
+            let refusal = found.get(name).err().expect("no commit");
+            assert_eq!(
+                refusal.to_string(),
+                "git rev-parse exited 128; see the release log"
+            );
+        }
     }
 
     #[test]
