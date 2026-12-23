@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [1.1.2](https://github.com/Muratovnik/release-kit/compare/v1.1.1...v1.1.2) (2026-12-16)
+## [1.1.2](https://github.com/Muratovnik/release-kit/compare/v1.1.1...v1.1.2) (2026-12-23)
 
 ### Bug Fixes
 
