@@ -104,7 +104,7 @@ pub const CARGO_ABOUT: Pin = Pin {
 
 /// The verified cargo-about executable, downloading its archive when the cache lacks it.
 pub fn cargo_about(root: &Path, command: &'static str) -> Result<PathBuf, Fault> {
-    crate::engines::provisioned(&CARGO_ABOUT, root, command)
+    crate::engines::gate_tool(&CARGO_ABOUT, root, command)
 }
 
 pub fn run(root: &Path, action: Action) -> i32 {

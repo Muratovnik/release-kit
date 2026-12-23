@@ -12,6 +12,8 @@
 //! archive, refused unless it has the pinned digest, into the engine cache
 //! (`RELKIT_CACHE_DIR` when set, an external path needing
 //! `RELKIT_APPROVED_EXTERNAL_CACHE` naming it, else the ignored `.cache/release-kit/`).
+//! cargo-about, which only these gates run, goes into the project's cache when an external
+//! one is neither approved nor holds it.
 
 mod check;
 mod engines;

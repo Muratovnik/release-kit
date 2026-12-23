@@ -71,7 +71,8 @@ it took. The hosted release gates run the same command.
 
 Run `cargo xtask engines` once per checkout or cache before it: the conformance
 suite's engine cases need the official engine archives. It downloads and verifies
-them, and a verified cache is reused.
+them, and a verified cache is reused. The check looks for the archives before its first
+gate and names a missing one.
 
 On a machine with a heavy-process gate (`heavy-gate.json` on PATH, protocol 1),
 `cargo clippy`, `cargo build` and `cargo test` run through it as the kinds
@@ -183,7 +184,10 @@ cargo xtask notices generate
 ```
 
 It downloads the pinned cargo-about the first time, into the cache the engines use
-(`RELKIT_CACHE_DIR`, else `.cache/release-kit/`), and refuses an archive without its
-recorded digest. A dependency under a license that
+(`RELKIT_CACHE_DIR`, else `.cache/release-kit/`). When `RELKIT_CACHE_DIR` names a
+directory outside the project that lacks cargo-about and
+`RELKIT_APPROVED_EXTERNAL_CACHE` does not approve writing there, it goes into
+`.cache/release-kit/` instead. An archive without its recorded digest is refused. A
+dependency under a license that
 `about.toml` does not accept fails the generation: read what that license requires
 before adding it.

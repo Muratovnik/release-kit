@@ -238,7 +238,8 @@ fn an_unusable_entry_is_reported_and_the_gates_run_without_the_gate() {
 fn the_tests_run_the_built_relkit_and_nothing_else_names_it() {
     let scratch = Path::new("/scratch");
     let relkit = Path::new("/target/debug/relkit");
-    let test = assignments(&["test", "--workspace", JOBS], scratch, relkit);
+    let archives = Path::new("/archives");
+    let test = assignments(&["test", "--workspace", JOBS], scratch, relkit, archives);
     let lookup = |assigned: &[(&str, OsString)], name: &str| {
         assigned
             .iter()
@@ -246,10 +247,12 @@ fn the_tests_run_the_built_relkit_and_nothing_else_names_it() {
             .map(|(_, value)| value.clone())
     };
     assert_eq!(lookup(&test, UNDER_TEST), Some(relkit.into()));
-    // The temporary directory and the relkit under test, nothing that could relax the
-    // suite.
-    assert_eq!(test.len(), 4, "{test:?}");
-    let clippy = assignments(&["clippy", JOBS], scratch, relkit);
+    assert_eq!(lookup(&test, ENGINE_ARCHIVES), Some(archives.into()));
+    // The temporary directory, the relkit under test and the archives, nothing that could
+    // relax the suite.
+    assert_eq!(test.len(), 5, "{test:?}");
+    let clippy = assignments(&["clippy", JOBS], scratch, relkit, archives);
+    assert_eq!(lookup(&clippy, ENGINE_ARCHIVES), None);
     assert_eq!(lookup(&clippy, UNDER_TEST), None);
     assert_eq!(clippy.len(), 3, "{clippy:?}");
     for assigned in [&test, &clippy] {

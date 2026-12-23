@@ -4,7 +4,9 @@
 //! 2. the license notices: THIRD-PARTY-LICENSES.md regenerated with cargo-about and
 //!    compared with the committed file (see [`crate::notices`]). Before any gate runs,
 //!    cargo-about is provisioned into the engine cache when it is missing; a machine
-//!    where that fails fails the check, naming the cause, never skipping the gate;
+//!    where that fails fails the check, naming the cause, never skipping the gate. The
+//!    engine archives the conformance suite copies are looked for then too, so a missing
+//!    one is named at once;
 //! 3. `cargo clippy --all-targets -- -D warnings`;
 //! 4. the build of the Rust `relkit` (`cargo build -p relkit --bin relkit`);
 //! 5. `cargo test --workspace --no-fail-fast`, whose conformance suite runs that build
@@ -31,8 +33,9 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use relkit::process::{self, Options, RunError, Sink};
+use relkit::storage::CacheSettings;
 
-use crate::{notices, search};
+use crate::{engines, notices, search};
 
 /// A hosted Windows runner has taken about 30 minutes for `cargo test` alone, so one gate
 /// may take an hour.
@@ -58,6 +61,8 @@ const HEAVY_GATE_PROTOCOL: u64 = 1;
 pub const NO_ROOM: i32 = 75;
 /// The conformance suite's executable under test.
 const UNDER_TEST: &str = "RELKIT_UNDER_TEST";
+/// Where the conformance suite copies the official engine archives from.
+const ENGINE_ARCHIVES: &str = "RELKIT_CONFORMANCE_ENGINES";
 
 /// One gate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -208,17 +213,19 @@ pub fn built(root: &Path, target: Option<&OsStr>, name: &str) -> PathBuf {
 }
 
 /// What a gate's environment changes: the canonical temporary directory, and for the
-/// tests the built `relkit`.
+/// tests the built `relkit` and the engine archives.
 pub fn assignments(
     arguments: &[&str],
     scratch: &Path,
     relkit: &Path,
+    archives: &Path,
 ) -> Vec<(&'static str, OsString)> {
     let mut assigned: Vec<(&'static str, OsString)> = ["TMPDIR", "TEMP", "TMP"]
         .map(|name| (name, scratch.as_os_str().to_owned()))
         .into();
     if arguments.first() == Some(&"test") {
         assigned.push((UNDER_TEST, relkit.as_os_str().to_owned()));
+        assigned.push((ENGINE_ARCHIVES, archives.as_os_str().to_owned()));
     }
     assigned
 }
@@ -275,6 +282,16 @@ pub fn run(root: &Path) -> i32 {
         );
         return 1;
     };
+    let named = std::env::var_os(ENGINE_ARCHIVES)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    let archives = match engines::archives(root, named, &CacheSettings::from_env()) {
+        Ok(archives) => archives,
+        Err(missing) => {
+            say(missing);
+            return 1;
+        }
+    };
     let cargo_about = match notices::cargo_about(root, "check") {
         Ok(executable) => executable,
         Err(fault) => {
@@ -317,7 +334,7 @@ pub fn run(root: &Path) -> i32 {
             for name in &removed {
                 command.env_remove(name);
             }
-            command.envs(assignments(arguments, &scratch, &relkit));
+            command.envs(assignments(arguments, &scratch, &relkit, &archives));
             let code = match process::run(command, passed_on(GATE_TIMEOUT)) {
                 Ok(finished) => finished.returncode() as i32,
                 Err(error) => {

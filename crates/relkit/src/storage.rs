@@ -295,6 +295,21 @@ impl CacheSettings {
             None => root.join(".cache").join("release-kit"),
         }
     }
+
+    /// Whether the cache lies outside the project at `root` and the operator did not
+    /// approve writing there by its exact absolute path.
+    pub fn unapproved_external(&self, root: &Path) -> Result<bool, Fault> {
+        let root = checked(root)?;
+        let cache = checked(&self.cache_root(&root))?;
+        if cache.starts_with(&root) {
+            return Ok(false);
+        }
+        let approved = match &self.approved_external {
+            Some(approved) if approved.is_absolute() => Some(checked(approved)?),
+            _ => None,
+        };
+        Ok(approved.as_ref() != Some(&cache))
+    }
 }
 
 /// `path`, when relkit may write it as part of the engine cache: inside the configured
@@ -333,11 +348,7 @@ pub fn cache_write_path(
         }
         return Ok(path);
     }
-    let approved = match &settings.approved_external {
-        Some(approved) if approved.is_absolute() => Some(checked(approved)?),
-        _ => None,
-    };
-    if approved.as_ref() != Some(&cache) {
+    if settings.unapproved_external(&root)? {
         return Err(Fault::failed(
             "external cache writes need explicit approval of its exact absolute path via \
              RELKIT_APPROVED_EXTERNAL_CACHE, or unset RELKIT_CACHE_DIR to use project storage",
