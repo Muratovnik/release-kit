@@ -379,7 +379,7 @@ fn hand_over(entry: &Path, command: Command) -> ExitCode {
 /// that ends with this process, and wait for it: its exit code as `ExitProcess` takes it.
 #[cfg(windows)]
 pub fn run_contained(command: Command) -> std::io::Result<i32> {
-    let mut child = process::start_sharing_console(command)?;
+    let mut child = process::start_taking_ctrl_c(command)?;
     // The leader alone is waited for; dropping the child then ends whatever it left
     // running in the job.
     let status = process::leader(&mut child).wait()?;

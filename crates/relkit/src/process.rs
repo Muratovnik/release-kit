@@ -3,10 +3,12 @@
 //!
 //! On Windows a child starts suspended, is put in a job object whose processes die when
 //! its last handle closes, and only then runs, so nothing it starts escapes the job. It
-//! has no console of its own, so a Ctrl-C at relkit's console reaches relkit rather than
-//! the child; only a child that stands in for relkit shares that console. Ending a run
-//! terminates the job and waits until each process that was in it is gone, which is also
-//! when its working directory is released.
+//! shares relkit's console, because a console of its own costs one more process, its
+//! console host, for every command. It leads its own process group, where Windows turns
+//! Ctrl-C off, so a Ctrl-C reaches relkit rather than the child; only a child that stands
+//! in for relkit takes it too. Where relkit has no console, a child gets a windowless one
+//! rather than a window. Ending a run terminates the job and waits until each process that
+//! was in it is gone, which is also when its working directory is released.
 //! On Unix a child leads its own process group. Ending a run sends the group SIGTERM,
 //! allows five seconds, then sends SIGKILL, and `killpg(group, 0)` confirms the group is
 //! gone. A run ends when its leader exits, when its time runs out or when it is cancelled;
@@ -140,16 +142,18 @@ fn start(command: Command) -> io::Result<Box<dyn ChildWrapper>> {
     started(command, platform::contain)
 }
 
-/// Start `command` contained as the module says, its program running, except that it
-/// shares relkit's console, so a Ctrl-C there reaches it: for a child that stands in for
-/// relkit itself, such as a pinned build. Without a console here it gets none, rather than
-/// a window of its own.
+/// Start `command` contained as the module says, its program running, except that a
+/// Ctrl-C at relkit's console reaches it: for a child that stands in for relkit itself,
+/// such as a pinned build.
 #[cfg(windows)]
-pub(crate) fn start_sharing_console(command: Command) -> io::Result<Box<dyn ChildWrapper>> {
-    started(command, platform::contain_sharing_console)
+pub(crate) fn start_taking_ctrl_c(command: Command) -> io::Result<Box<dyn ChildWrapper>> {
+    started(command, platform::contain_taking_ctrl_c)
 }
 
 fn started(command: Command, contain: fn(&mut CommandWrap)) -> io::Result<Box<dyn ChildWrapper>> {
+    // A Ctrl-C that ended relkit between a child's start and its containment would leave
+    // that child behind, on Windows suspended for good. Handled, it ends neither.
+    interrupts();
     let mut wrapped = CommandWrap::from(command);
     contain(&mut wrapped);
     let mut child = spawn(&mut wrapped)?;
@@ -390,7 +394,10 @@ fn watch(
     // leader's exit, it does.
     let mut pause = Duration::from_millis(1);
     loop {
-        if leader(child).try_wait()?.is_some() {
+        if let Some(status) = leader(child).try_wait()? {
+            if platform::ended_by_console_event(&status) && requested_soon(cancel) {
+                return Ok(Watched::Interrupted);
+            }
             return Ok(Watched::Exited);
         }
         if cancel.requested() {
@@ -403,6 +410,16 @@ fn watch(
         platform::pause(child, pause.min(deadline - now));
         pause = (pause * 2).min(Duration::from_millis(20));
     }
+}
+
+/// Whether a stop is requested within a second: a console event that ended a child was
+/// sent to relkit as well, and relkit may take it a moment later.
+fn requested_soon(cancel: &Cancel) -> bool {
+    let until = Instant::now() + Duration::from_secs(1);
+    while !cancel.requested() && Instant::now() < until {
+        thread::sleep(Duration::from_millis(5));
+    }
+    cancel.requested()
 }
 
 /// The native process at the root of the tree.
@@ -436,20 +453,24 @@ mod platform {
     use std::io;
     use std::os::windows::io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle};
     use std::os::windows::process::ChildExt;
+    use std::process::ExitStatus;
     use std::time::{Duration, Instant};
 
     use process_wrap::std::{
         ChildWrapper, CommandWrap, CreationFlags, JobObject, JobObjectChild, JobObjectHandle,
         KillOnDrop,
     };
-    use windows::Win32::Foundation::{ERROR_INVALID_PARAMETER, HANDLE, WAIT_OBJECT_0};
-    use windows::Win32::System::Console::GetConsoleWindow;
+    use windows::Win32::Foundation::{
+        ERROR_INVALID_PARAMETER, HANDLE, STATUS_CONTROL_C_EXIT, WAIT_OBJECT_0,
+    };
+    use windows::Win32::System::Console::GetConsoleCP;
     use windows::Win32::System::JobObjects::{
         IsProcessInJob, JobObjectBasicProcessIdList, QueryInformationJobObject,
     };
     use windows::Win32::System::Threading::{
-        CREATE_NO_WINDOW, CREATE_SUSPENDED, OpenProcess, PROCESS_CREATION_FLAGS,
-        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, ResumeThread, WaitForSingleObject,
+        CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, CREATE_SUSPENDED, OpenProcess,
+        PROCESS_CREATION_FLAGS, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+        ResumeThread, WaitForSingleObject,
     };
     use windows::core::BOOL;
 
@@ -460,22 +481,35 @@ mod platform {
     /// walking every thread on the machine, which takes tens of milliseconds. [`resume`]
     /// resumes its one thread by the handle its start returned.
     pub fn contain(command: &mut CommandWrap) {
-        contain_with(command, CREATE_NO_WINDOW);
+        contain_with(command, CREATE_NEW_PROCESS_GROUP);
     }
 
-    /// As [`contain`], with this process's console shared when it has one.
-    pub fn contain_sharing_console(command: &mut CommandWrap) {
-        // SAFETY: plain call; it only reads this process's console.
-        let console = if unsafe { GetConsoleWindow() }.is_invalid() {
-            CREATE_NO_WINDOW
-        } else {
+    /// As [`contain`], in this process's group, so that a Ctrl-C reaches the child.
+    pub fn contain_taking_ctrl_c(command: &mut CommandWrap) {
+        contain_with(command, PROCESS_CREATION_FLAGS(0));
+    }
+
+    /// Whether this process has a console, one without a window included: what an editor
+    /// or an agent starts usually has such a one, and a child sharing it opens no window.
+    fn has_console() -> bool {
+        // SAFETY: plain call; it answers 0 only without a console.
+        unsafe { GetConsoleCP() != 0 }
+    }
+
+    /// Whether `status` is how a console event, such as Ctrl-Break or the closing of the
+    /// console, ends a process that does not handle it. Those reach every process at the
+    /// console, whatever its group.
+    pub fn ended_by_console_event(status: &ExitStatus) -> bool {
+        status.code() == Some(STATUS_CONTROL_C_EXIT.0)
+    }
+
+    fn contain_with(command: &mut CommandWrap, group: PROCESS_CREATION_FLAGS) {
+        let console = if has_console() {
             PROCESS_CREATION_FLAGS(0)
+        } else {
+            CREATE_NO_WINDOW
         };
-        contain_with(command, console);
-    }
-
-    fn contain_with(command: &mut CommandWrap, console: PROCESS_CREATION_FLAGS) {
-        command.wrap(CreationFlags((console | CREATE_SUSPENDED).0));
+        command.wrap(CreationFlags((console | group | CREATE_SUSPENDED).0));
         command.wrap(JobObject);
         command.wrap(KillOnDrop);
     }
@@ -613,6 +647,7 @@ mod platform {
 
 #[cfg(unix)]
 mod platform {
+    use std::process::ExitStatus;
     use std::time::{Duration, Instant};
 
     use process_wrap::std::{ChildWrapper, CommandWrap, ProcessGroup};
@@ -630,6 +665,11 @@ mod platform {
 
     pub fn pause(_: &mut Box<dyn ChildWrapper>, pause: Duration) {
         std::thread::sleep(pause);
+    }
+
+    /// A Unix child leads its own group, which no terminal signal reaches.
+    pub fn ended_by_console_event(_: &ExitStatus) -> bool {
+        false
     }
 
     fn signal(group: libc::pid_t, signal: libc::c_int) -> bool {
@@ -783,6 +823,58 @@ mod tests {
                 let _grandchild = helper("sleep").spawn().expect("grandchild");
                 std::process::exit(0);
             }
+            #[cfg(windows)]
+            "report-console" => {
+                let mut attached = [0; 64];
+                // SAFETY: plain calls that read this process's console; the first fills
+                // the list it is given.
+                let (count, window) = unsafe {
+                    use windows::Win32::System::Console::{
+                        GetConsoleProcessList, GetConsoleWindow,
+                    };
+                    (GetConsoleProcessList(&mut attached), GetConsoleWindow())
+                };
+                println!("attached={count} window={}", !window.is_invalid());
+                std::process::exit(0);
+            }
+            #[cfg(windows)]
+            "run-a-reporter" => {
+                let finished = run(
+                    helper("report-console"),
+                    Options::capture(Duration::from_secs(60), &Cancel::new()),
+                )
+                .expect("finished");
+                print!("{}", String::from_utf8_lossy(&finished.stdout));
+                std::process::exit(0);
+            }
+            #[cfg(windows)]
+            "sleep-a-moment" => {
+                thread::sleep(Duration::from_secs(2));
+                std::process::exit(0);
+            }
+            #[cfg(windows)]
+            "run-under-ctrl-c" => {
+                send(windows::Win32::System::Console::CTRL_C_EVENT);
+                // Not the request the event sets, so the child runs on if it may.
+                let finished = run(
+                    helper("sleep-a-moment"),
+                    Options::capture(Duration::from_secs(60), &Cancel::new()),
+                )
+                .expect("finished");
+                assert!(INTERRUPTS.requested(), "no Ctrl-C came");
+                println!("child ended {:#x}", finished.returncode());
+                std::process::exit(0);
+            }
+            #[cfg(windows)]
+            "run-under-ctrl-break" => {
+                send(windows::Win32::System::Console::CTRL_BREAK_EVENT);
+                let outcome = run(
+                    helper("sleep"),
+                    Options::capture(Duration::from_secs(60), interrupts()),
+                );
+                println!("outcome {outcome:?}");
+                std::process::exit(0);
+            }
             #[cfg(unix)]
             "ignore-term" => {
                 // SAFETY: setting a signal disposition before any thread of ours runs.
@@ -793,6 +885,64 @@ mod tests {
             }
             other => panic!("unknown role {other}"),
         }
+    }
+
+    /// Send `event` to every process at this one's console shortly. What started this
+    /// process may have turned Ctrl-C off for it.
+    #[cfg(windows)]
+    fn send(event: u32) {
+        use windows::Win32::System::Console::{GenerateConsoleCtrlEvent, SetConsoleCtrlHandler};
+        // SAFETY: plain call on this process's own console.
+        unsafe { SetConsoleCtrlHandler(None, false) }.expect("Ctrl-C on");
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(700));
+            // SAFETY: as above.
+            unsafe { GenerateConsoleCtrlEvent(event, 0) }.expect("sent");
+        });
+    }
+
+    /// What `role` prints when it is started with `flags`, as relkit is by a hook, an
+    /// editor or a service.
+    #[cfg(windows)]
+    fn printed_by(role: &str, flags: u32) -> String {
+        use std::os::windows::process::CommandExt;
+        let output = helper(role).creation_flags(flags).output().expect("ran");
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    #[cfg(windows)]
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    #[cfg(windows)]
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+
+    /// A command joins the console relkit has, though that one has no window, instead of
+    /// starting a console host of its own; without a console it still opens no window.
+    #[cfg(windows)]
+    #[test]
+    fn a_command_shares_the_console_and_never_opens_a_window() {
+        let shared = printed_by("run-a-reporter", CREATE_NO_WINDOW);
+        assert!(shared.contains("attached=2 window=false"), "{shared}");
+        let own = printed_by("run-a-reporter", DETACHED_PROCESS);
+        assert!(own.contains("attached=1 window=false"), "{own}");
+    }
+
+    /// Ctrl-C at the shared console is relkit's to answer, from its first command on: the
+    /// command runs on, and relkit is there to end it.
+    #[cfg(windows)]
+    #[test]
+    fn a_ctrl_c_reaches_relkit_and_not_its_command() {
+        let printed = printed_by("run-under-ctrl-c", CREATE_NO_WINDOW);
+        assert!(printed.contains("child ended 0x0"), "{printed}");
+    }
+
+    /// Ctrl-Break ends the command itself, possibly before relkit takes the event: the
+    /// run is interrupted all the same, not a command that failed.
+    #[cfg(windows)]
+    #[test]
+    fn a_ctrl_break_that_ends_the_command_interrupts_the_run() {
+        let printed = printed_by("run-under-ctrl-break", CREATE_NO_WINDOW);
+        assert!(printed.contains("outcome Err(Interrupted)"), "{printed}");
     }
 
     #[test]
@@ -887,7 +1037,7 @@ mod tests {
     #[cfg(windows)]
     const STARTS: [(&str, Start); 2] = [
         ("a command", start),
-        ("a build sharing the console", start_sharing_console),
+        ("a build taking Ctrl-C", start_taking_ctrl_c),
     ];
 
     /// Start `role` contained by `start`, with its standard output piped back, and a
