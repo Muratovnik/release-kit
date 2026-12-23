@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 use super::plan::notes_for;
 use super::repo::{Repo, is_object_id};
 use super::semver::Version;
-use super::versions::{read_receipt, same_root};
+use super::versions::{check_root, read_receipt};
 use super::{Result, feedback, refused, saved};
 use crate::canonical;
 use crate::config::release::{filename, fill_template};
@@ -61,11 +61,9 @@ pub fn read_state(repo: &Repo, path: &Path, tag: &str, same_version: bool) -> Re
         .filter(|plan| plan.is_object())
         .ok_or_else(|| refused("malformed saved release state"))?;
     let text = |key: &str| plan.get(key).and_then(Value::as_str);
+    check_root(plan.get("root"), &repo.root, path)?;
     let identity_holds = saved.get("plan_sha256").and_then(Value::as_str)
         == Some(canonical::fingerprint(plan).as_str())
-        && plan
-            .get("root")
-            .is_some_and(|root| same_root(root, &repo.root))
         && text("tag") == Some(tag)
         && plan.get("schema") == Some(&json!(1))
         && text("tool_version").is_some_and(|version| !same_version || version == VERSION);

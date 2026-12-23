@@ -65,7 +65,7 @@ fn records(repo: &Repo, publisher: &Publisher) -> Result<Vec<(Version, Published
     if receipts.exists() {
         for path in receipt_paths(&receipts)? {
             let state = read_receipt(&repo.root, &path)?;
-            check_recorded(&state, &repo.root, &current, &releases)?;
+            check_recorded(&state, &repo.root, &path, &current, &releases)?;
         }
     }
     let mut records = Vec::new();
@@ -127,11 +127,31 @@ pub fn same_root(stored: &Value, root: &Path) -> bool {
         .is_some_and(|stored| stored == root)
 }
 
+/// Refuse the receipt at `path` when the root it records is not the checkout at `root`,
+/// naming both: a moved or renamed checkout leaves its receipts intact, and only the
+/// two roots say so.
+pub fn check_root(stored: Option<&Value>, root: &Path, path: &Path) -> Result<()> {
+    if stored.is_some_and(|stored| same_root(stored, root)) {
+        return Ok(());
+    }
+    let recorded = match stored {
+        Some(Value::String(stored)) => format!("the checkout {stored}"),
+        _ => "no checkout".to_owned(),
+    };
+    Err(refused(format!(
+        "invalid local publication receipt {}: it records {recorded}, and this checkout is {}; \
+         reconcile it explicitly",
+        path.display(),
+        root.display()
+    )))
+}
+
 /// Refuse a receipt that is not this checkout's, and one whose recorded publication the
 /// publisher no longer shows as it was.
 fn check_recorded(
     state: &Value,
     root: &Path,
+    path: &Path,
     current: &Value,
     releases: &[Published],
 ) -> Result<()> {
@@ -141,19 +161,20 @@ fn check_recorded(
         .and_then(Value::as_object)
         .unwrap_or(&empty);
     let fingerprint = canonical::fingerprint(&Value::Object(plan.clone()));
-    if !plan
-        .get("root")
-        .is_some_and(|stored| same_root(stored, root))
-        || state.get("plan_sha256").and_then(Value::as_str) != Some(fingerprint.as_str())
-    {
-        return Err(refused(
-            "invalid local publication receipt; reconcile it explicitly",
-        ));
+    check_root(plan.get("root"), root, path)?;
+    let invalid = |problem: &str| {
+        refused(format!(
+            "invalid local publication receipt {}: {problem}; reconcile it explicitly",
+            path.display()
+        ))
+    };
+    if state.get("plan_sha256").and_then(Value::as_str) != Some(fingerprint.as_str()) {
+        return Err(invalid("its plan differs from its recorded fingerprint"));
     }
     if plan.get("repository_id").is_some_and(|id| id != current) {
         return Ok(());
     }
-    let malformed = || refused("invalid local publication receipt; reconcile it explicitly");
+    let malformed = || invalid("it does not name its published release");
     let mut known = Vec::new();
     if state.get("publication").and_then(Value::as_str) == Some("published") {
         let tag = plan
@@ -477,6 +498,9 @@ mod tests {
         })
     }
 
+    /// Where the receipts of these tests are said to be.
+    const PATH: &str = "releases/v1.0.0/state.json";
+
     fn root() -> std::path::PathBuf {
         storage::root_spelling(Path::new("project")).expect("absolute")
     }
@@ -487,7 +511,7 @@ mod tests {
         let state = receipt(&root, "here", "v1.0.0", json!("a"));
         let shown = [release("v1.0.0", json!("a"), false)];
         assert_eq!(
-            check_recorded(&state, &root, &json!("here"), &shown),
+            check_recorded(&state, &root, Path::new(PATH), &json!("here"), &shown),
             Ok(())
         );
     }
@@ -496,7 +520,10 @@ mod tests {
     fn a_receipt_of_another_destination_is_ignored() {
         let root = root();
         let state = receipt(&root, "elsewhere", "v1.0.0", json!("a"));
-        assert_eq!(check_recorded(&state, &root, &json!("here"), &[]), Ok(()));
+        assert_eq!(
+            check_recorded(&state, &root, Path::new(PATH), &json!("here"), &[]),
+            Ok(())
+        );
     }
 
     #[test]
@@ -505,7 +532,8 @@ mod tests {
         let state = receipt(&root, "here", "v1.0.0", json!("a"));
         let changed = [release("v1.0.0", json!("b"), false)];
         for shown in [&[][..], &changed] {
-            let error = check_recorded(&state, &root, &json!("here"), shown).expect_err("gone");
+            let error = check_recorded(&state, &root, Path::new(PATH), &json!("here"), shown)
+                .expect_err("gone");
             assert!(
                 error
                     .to_string()
@@ -514,7 +542,8 @@ mod tests {
             );
         }
         let preview = [release("v1.0.0", json!("a"), true)];
-        let error = check_recorded(&state, &root, &json!("here"), &preview).expect_err("preview");
+        let error = check_recorded(&state, &root, Path::new(PATH), &json!("here"), &preview)
+            .expect_err("preview");
         assert!(
             error.to_string().contains("changed prerelease status"),
             "{error}"
@@ -522,17 +551,45 @@ mod tests {
     }
 
     #[test]
-    fn a_receipt_of_another_checkout_or_with_a_changed_plan_is_refused() {
+    fn a_receipt_of_another_checkout_or_with_a_changed_plan_is_refused_by_name() {
         let root = root();
         let other = storage::root_spelling(Path::new("other")).expect("absolute");
         let foreign = receipt(&other, "here", "v1.0.0", json!("a"));
+        let mut rootless = foreign.clone();
+        rootless["plan"]["root"] = Value::Null;
         let mut edited = receipt(&root, "here", "v1.0.0", json!("a"));
         edited["plan"]["tag"] = "v1.0.1".into();
-        for state in [foreign, edited] {
-            let error = check_recorded(&state, &root, &json!("here"), &[]).expect_err("refused");
+        let mut nameless = receipt(&root, "here", "v1.0.0", json!("a"));
+        nameless
+            .as_object_mut()
+            .expect("a receipt")
+            .remove("release_id");
+        let (here, elsewhere) = (root.display(), other.display());
+        for (state, problem) in [
+            (
+                foreign,
+                format!("it records the checkout {elsewhere}, and this checkout is {here}"),
+            ),
+            (
+                rootless,
+                format!("it records no checkout, and this checkout is {here}"),
+            ),
+            (
+                edited,
+                "its plan differs from its recorded fingerprint".to_owned(),
+            ),
+            (
+                nameless,
+                "it does not name its published release".to_owned(),
+            ),
+        ] {
+            let error = check_recorded(&state, &root, Path::new(PATH), &json!("here"), &[])
+                .expect_err("refused");
             assert_eq!(
                 error.to_string(),
-                "invalid local publication receipt; reconcile it explicitly"
+                format!(
+                    "invalid local publication receipt {PATH}: {problem}; reconcile it explicitly"
+                )
             );
         }
     }
