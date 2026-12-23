@@ -22,7 +22,7 @@ use crate::rules::{
     Findings, PROVIDER_SURFACE, PathOptions, TextOptions, is_owner_policy_path, kinds_in_path,
     provider_surface_finding, text_findings,
 };
-use crate::text::decode::decode_text;
+use crate::text::decode::{Decoded, decode};
 use crate::text::paths::{PurePosixPath, archive_symlink_escapes, normpath, unsafe_archive_path};
 use crate::text::unicode::lower;
 
@@ -174,7 +174,7 @@ impl Walk<'_> {
         for (kind, detail) in &bytes {
             found.set_default(kind, &format!("{entry}; {detail}"));
         }
-        let text = decode_text(&content);
+        let Decoded { text, lines } = decode(&content);
         if is_symlink(member.external_attr) && archive_symlink_escapes(&name, &text) {
             found.set_default(ARCHIVE_PATH, &format!("unsafe archive symlink {name}"));
         }
@@ -187,6 +187,7 @@ impl Walk<'_> {
         let member_text = TextOptions {
             relative_path: &name,
             providers: &[],
+            lines,
             ..self.checks.text
         };
         for (kind, detail) in text_findings(&text, &member_text).iter() {

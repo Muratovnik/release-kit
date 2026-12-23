@@ -129,7 +129,10 @@ still needs reconciliation.
 `--version` returns `data.engines`, mapping engine names to version strings.
 
 `audit` returns `data.exposure`: `new` and `baselined` findings with `path`,
-`kind`, `detail`, plus `stale`, `unreadable` and `excluded` string arrays. It adds
+`kind`, `detail`, plus `stale`, `unreadable` and `excluded` string arrays. The
+`detail` of a `home-directory` finding names the line and the column of each path, up
+to five, without the path; it stays empty for content without lines of its own, such as
+binary. It adds
 `scope` (`worktree`, `staged`, `history`, `push`, `commit`) and `engines`, mapping
 engine names to native exit codes or `null` when not completed. Release-kit sets
 Betterleaks' findings exit code to `10`; Lychee uses `2` for link findings.

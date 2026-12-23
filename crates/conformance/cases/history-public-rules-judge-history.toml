@@ -39,7 +39,7 @@ json = """
   "data": {"scope": "history"},
   "errors": [
     "<any order>",
-    {"code": "check_failed", "message": "history blob ${short:HEAD~1:setup.md}:setup.md: home-directory"},
+    {"code": "check_failed", "message": "history blob ${short:HEAD~1:setup.md}:setup.md: home-directory (line 1, column 5)"},
     {"code": "check_failed", "message": "history ${short:HEAD~1}:setup.md:1: home-directory"},
     {"code": "check_failed", "message": "history .someclient/settings.json: private-path"},
     {

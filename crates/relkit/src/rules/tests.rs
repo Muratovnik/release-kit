@@ -226,6 +226,7 @@ impl Policy {
             forbid_internal_planning: self.forbid_internal_planning,
             forbid_machine_observations: self.forbid_machine_observations,
             providers: &self.providers,
+            lines: 0,
         }
     }
 
@@ -354,4 +355,66 @@ fn path_and_identity_rules_are_the_references() {
         );
     }
     mismatches.assert_none("path and identity rules", 68 + 10 + 6 + 24 + 32);
+}
+
+/// The detail of the home-directory finding in `text`, all of whose lines are the file's.
+fn home_places(text: &str) -> Option<String> {
+    let options = TextOptions {
+        lines: usize::MAX,
+        ..TextOptions::default()
+    };
+    text_findings(text, &options)
+        .detail(super::HOME_DIRECTORY)
+        .map(str::to_owned)
+}
+
+// The paths of the two tests below are joined from pieces, so that this source is no
+// machine path to the repository's own audit.
+#[test]
+fn a_home_directory_finding_names_each_line_and_column_without_the_path() {
+    let home = concat!("/ho", "me/someone/src");
+    let root = concat!("/ro", "ot");
+    let windows = concat!("C:", "\\Users\\someone\\x");
+    let places = |text: String| home_places(&text);
+    assert_eq!(
+        places(format!(
+            "first\r\ncwd={home} {home}\r\n\n\"{root}\"\n{windows}"
+        ))
+        .as_deref(),
+        Some("line 2, column 5; line 4, column 2; line 5, column 1")
+    );
+    // An escaped slash is two characters of the line, a letter outside ASCII is one.
+    let escaped = home.replace('/', "\\/");
+    assert_eq!(
+        places(format!("a\\/b\né\\/\\/c {escaped}")).as_deref(),
+        Some("line 2, column 8")
+    );
+    // A line that normalization changes is named without a column.
+    assert_eq!(
+        places(format!("\u{FB01}x\n\u{FB01}: {home}")).as_deref(),
+        Some("line 2")
+    );
+    // A placeholder account has no place, and is no finding on its own.
+    let placeholder = concat!("/ho", "me/example/x");
+    assert_eq!(
+        places(format!("{placeholder}\n{home}")).as_deref(),
+        Some("line 2, column 1")
+    );
+    assert_eq!(places(placeholder.to_owned()), None);
+}
+
+#[test]
+fn a_home_directory_finding_names_a_few_lines_and_counts_the_rest() {
+    let home = concat!("/ho", "me/someone/src");
+    let text = [home; 7].join("\n");
+    assert_eq!(
+        home_places(&text).as_deref(),
+        Some(
+            "line 1, column 1; line 2, column 1; line 3, column 1; line 4, column 1; \
+             line 5, column 1; 2 more line(s)"
+        )
+    );
+    // Text whose lines are not the file's is still a finding, without a place.
+    let finding = text_findings(&text, &TextOptions::default());
+    assert_eq!(finding.detail(super::HOME_DIRECTORY), Some(""));
 }

@@ -106,6 +106,7 @@ impl Options {
                 forbid_internal_planning: self.forbid_internal_planning,
                 forbid_machine_observations: self.forbid_machine_observations,
                 providers: &self.providers,
+                lines: 0,
             },
             forbid_png_metadata: self.forbid_png_metadata,
         }
@@ -119,6 +120,18 @@ fn sorted(findings: &Findings) -> Vec<(String, String)> {
         .collect();
     found.sort();
     found
+}
+
+/// The findings as the reference details them: it names no place of a home directory.
+fn without_places(mut findings: Vec<(String, String)>) -> Vec<(String, String)> {
+    for (kind, detail) in &mut findings {
+        if kind == "home-directory"
+            && let Some(place) = detail.find("; line ")
+        {
+            detail.truncate(place);
+        }
+    }
+    findings
 }
 
 #[test]
@@ -144,7 +157,10 @@ fn archives_are_judged_as_the_reference_judges_them() {
         };
         mismatches.compare(
             (&relative, case[2].as_u64()),
-            (sorted(&inspection.findings), inspection.owner_policy_member),
+            (
+                without_places(sorted(&inspection.findings)),
+                inspection.owner_policy_member,
+            ),
             (expected, flag(&case[4])),
         );
     }

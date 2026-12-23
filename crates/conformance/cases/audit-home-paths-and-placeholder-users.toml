@@ -2,7 +2,8 @@ description = """
 Home paths in POSIX, WSL and file-URL spellings and an account under a real-looking
 domain are home-directory findings. Built-in placeholder accounts (runneradmin,
 example), accounts under reserved example domains and an https route that only looks
-like a user directory are not."""
+like a user directory are not. A finding names the line and the column of the path, and
+never the path itself."""
 
 [[fixture.commits]]
 message = "docs: add notes"
@@ -11,7 +12,7 @@ message = "docs: add notes"
 "relkit.toml" = """
 [exposure]
 """
-"posix.txt" = "cwd=\"/home/someone/src\"\n"
+"posix.txt" = "one\ncwd=\"/home/someone/src\"\n"
 "wsl.txt" = "/mnt/c/Users/someone/private.txt\n"
 "url.txt" = "file:///home/someone/private.txt\n"
 "domain.txt" = "/home/dev@acme.com/x\n"
@@ -35,16 +36,18 @@ STAND_IN_LYCHEE_VERSION = "0.24.2"
 
 [expect]
 exit = 1
+stderr = ["posix.txt: home-directory (line 2, column 6)"]
+stderr_absent = ["someone"]
 json = """
 {
   "data": {
     "exposure": {
       "new": [
         "<any order>",
-        {"path": "domain.txt", "kind": "home-directory"},
-        {"path": "posix.txt", "kind": "home-directory"},
-        {"path": "url.txt", "kind": "home-directory"},
-        {"path": "wsl.txt", "kind": "home-directory"}
+        {"path": "domain.txt", "kind": "home-directory", "detail": "line 1, column 1"},
+        {"path": "posix.txt", "kind": "home-directory", "detail": "line 2, column 6"},
+        {"path": "url.txt", "kind": "home-directory", "detail": "line 1, column 1"},
+        {"path": "wsl.txt", "kind": "home-directory", "detail": "line 1, column 1"}
       ]
     }
   }

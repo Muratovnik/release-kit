@@ -220,6 +220,7 @@ impl<'p> ExposureScan<'p> {
             forbid_internal_planning: self.exposure.forbid_internal_planning,
             forbid_machine_observations: self.exposure.forbid_machine_observations,
             providers: &self.providers,
+            lines: 0,
         }
     }
 

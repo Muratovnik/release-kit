@@ -78,6 +78,9 @@ pub const DEFAULT_FORBIDDEN_SUFFIXES: [&str; 12] = [
 pub const DEFAULT_PRIVATE_FILES: [&str; 2] =
     [".publication-owner.toml", ".publication-private-values"];
 
+/// How many places in a file one finding names.
+const MAX_PLACES: usize = 5;
+
 /// The configuration file declares the provider contract and the overlay layout; it is
 /// not a surface that consumes them.
 const CONFIG_FILE: &str = "relkit.toml";
@@ -145,6 +148,7 @@ const MACHINE_OBSERVATION_GATES: [Gate; 2] = [
 /// One file's text in the forms the rules compare against (`_Prepared`), built once
 /// and shared by every rule, declared name and provider.
 pub struct PreparedText<'t> {
+    original: &'t str,
     normalized: Cow<'t, str>,
     folded: String,
     scan: OnceCell<String>,
@@ -156,6 +160,7 @@ impl<'t> PreparedText<'t> {
         let normalized = normalized(text);
         let folded = casefold(&normalized).into_owned();
         PreparedText {
+            original: text,
             normalized,
             folded,
             scan: OnceCell::new(),
@@ -205,6 +210,46 @@ impl<'t> PreparedText<'t> {
             || self.contains_wrapped_declared_name(names)
     }
 
+    /// Where matches starting at `starts` in `path_text`, the normalized text with `\\/`
+    /// read as `/`, stand in the file: one place per line, without what matched. Only
+    /// the first `lines` lines are the file's own; a match past them has no place.
+    fn places(&self, path_text: &str, mut starts: Vec<usize>, lines: usize) -> String {
+        starts.sort_unstable();
+        let mut original = self.original.split('\n');
+        let mut plain = self.normalized.split('\n');
+        let mut places: Vec<String> = Vec::new();
+        let mut starts = starts.into_iter().peekable();
+        let mut line_start = 0;
+        for (index, line) in path_text.split('\n').enumerate().take(lines) {
+            let line_end = line_start + line.len();
+            let (written, read) = (original.next(), plain.next().unwrap_or_default());
+            let first = starts.next_if(|start| *start <= line_end);
+            while starts.next_if(|start| *start <= line_end).is_some() {}
+            if let Some(start) = first {
+                let mut place = format!("line {}", index + 1);
+                // A line normalization changed has no column a reader would count.
+                if written == Some(read) {
+                    let offset = start - line_start;
+                    let unescaped = read
+                        .match_indices("\\/")
+                        .enumerate()
+                        .take_while(|(earlier, (at, _))| at - earlier < offset)
+                        .count();
+                    let column = read[..offset + unescaped].chars().count() + 1;
+                    place.push_str(&format!(", column {column}"));
+                }
+                places.push(place);
+            }
+            line_start = line_end + 1;
+        }
+        let more = places.len().saturating_sub(MAX_PLACES);
+        places.truncate(MAX_PLACES);
+        if more > 0 {
+            places.push(format!("{more} more line(s)"));
+        }
+        places.join("; ")
+    }
+
     fn provider_surface(&self, relative_path: &str, providers: &[(String, Vec<String>)]) -> String {
         // The public configuration is the declaration of the provider contract, not a
         // product surface; requiring adopters to allow it would make every valid
@@ -247,25 +292,36 @@ impl<'t> PreparedText<'t> {
             (&builtins.posix_user_root, POSIX_USER_ROOT_GATE),
             (&builtins.file_uri_user_root, FILE_URI_USER_ROOT_GATE),
         ];
+        let start = |captures: &regex::Captures<'_>| captures.get(0).expect("group 0").start();
+        let mut homes: Vec<usize> = Vec::new();
         for (pattern, gate) in user_roots {
-            if gate.admits(&path_scan)
-                && pattern
-                    .captures_iter(&path_text)
-                    .any(|captures| !is_placeholder(&captures[1], &allowed))
-            {
-                found.set(HOME_DIRECTORY, "");
-                break;
+            if gate.admits(&path_scan) {
+                homes.extend(
+                    pattern
+                        .captures_iter(&path_text)
+                        .filter(|captures| !is_placeholder(&captures[1], &allowed))
+                        .map(|captures| start(&captures)),
+                );
             }
         }
         let root_homes = [
             (&builtins.root_home, ROOT_HOME_GATE),
             (&builtins.file_uri_root_home, FILE_URI_ROOT_HOME_GATE),
         ];
-        if root_homes
-            .iter()
-            .any(|(pattern, gate)| gate.admits(&path_scan) && pattern.search(&path_text))
-        {
-            found.set(HOME_DIRECTORY, "");
+        for (pattern, gate) in root_homes {
+            if gate.admits(&path_scan) {
+                homes.extend(
+                    pattern
+                        .captures_iter(&path_text)
+                        .map(|captures| start(&captures)),
+                );
+            }
+        }
+        if !homes.is_empty() {
+            found.set(
+                HOME_DIRECTORY,
+                &self.places(&path_text, homes, options.lines),
+            );
         }
 
         let relative_path = options.relative_path;
@@ -377,6 +433,9 @@ pub struct TextOptions<'a> {
     pub forbid_machine_observations: bool,
     /// Each provider with the globs of the paths that may name it, in declared order.
     pub providers: &'a [(String, Vec<String>)],
+    /// How many lines of the text, from its start, are the file's own lines
+    /// (`text::decode::Decoded::lines`): only there does a finding name its place.
+    pub lines: usize,
 }
 
 /// Finding kinds with their details, in the order they were first found.

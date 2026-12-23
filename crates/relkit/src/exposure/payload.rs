@@ -13,7 +13,7 @@ use super::{EXTERNAL_CONTENT, EXTERNAL_REPOSITORY, PNG_METADATA, UNSUPPRESSIBLE_
 use crate::inventory::GitPath;
 use crate::rules::{PRIVATE_PATH, PathOptions, PreparedText, TextOptions};
 use crate::storage::{self, Entry};
-use crate::text::decode::decode_text;
+use crate::text::decode::{Decoded, decode};
 use crate::text::paths::PurePosixPath;
 use crate::text::pystr::splitlines;
 use crate::text::unicode::casefold;
@@ -107,9 +107,13 @@ pub struct Content {
 pub fn details(payload: &[u8], checks: &Checks<'_>) -> Content {
     let relative = checks.text.relative_path;
     let mut found = byte_details(relative, payload, checks.forbid_png_metadata);
-    let text = decode_text(payload);
+    let Decoded { text, lines } = decode(payload);
     if !text.is_empty() {
-        let content = PreparedText::new(&text).findings(&checks.text);
+        let options = TextOptions {
+            lines,
+            ..checks.text
+        };
+        let content = PreparedText::new(&text).findings(&options);
         for (kind, detail) in content.iter() {
             found.insert(kind.to_owned(), detail.to_owned());
         }

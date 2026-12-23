@@ -65,7 +65,7 @@ fn a_file_is_judged_by_its_path_and_its_content_with_its_kinds_sorted() {
         outcome.exposure,
         json!({
             "new": [
-                {"path": path, "kind": "home-directory", "detail": ""},
+                {"path": path, "kind": "home-directory", "detail": "line 1, column 17"},
                 {"path": path, "kind": "owner-workflow",
                  "detail": "declared by the private owner policy"},
                 {"path": path, "kind": "private-value", "detail": ""},
@@ -79,7 +79,7 @@ fn a_file_is_judged_by_its_path_and_its_content_with_its_kinds_sorted() {
     assert_eq!(
         outcome.failures,
         [
-            "internalservice/AGENTS.md: home-directory",
+            "internalservice/AGENTS.md: home-directory (line 1, column 17)",
             "internalservice/AGENTS.md: owner-workflow (declared by the private owner policy)",
             "internalservice/AGENTS.md: private-value",
         ]
@@ -139,7 +139,7 @@ fn the_report_keeps_the_inventory_order_whatever_the_sizes_and_the_budget() {
 
     let outcome = scan(&rules, directory.path(), &inventory);
 
-    let kind = "home-directory";
+    let kind = "home-directory (line 1, column 5)";
     assert_eq!(
         outcome.failures,
         ["a.txt", "b.txt", "c.txt", "e.txt"].map(|path| format!("{path}: {kind}"))
@@ -160,7 +160,7 @@ fn an_unreadable_payload_fails_and_keeps_the_kinds_of_its_path() {
     assert_eq!(
         outcome.failures,
         [
-            "notes.md: home-directory",
+            "notes.md: home-directory (line 1, column 5)",
             "store.key: forbidden-kind",
             "could not read store.key",
         ]
@@ -248,7 +248,7 @@ fn an_excluded_path_is_listed_and_meets_only_the_owners_checks() {
         outcome.failures,
         [
             "tests/someservice.key: private-value",
-            "docs/home.txt: home-directory",
+            "docs/home.txt: home-directory (line 1, column 5)",
         ]
     );
 }
@@ -266,7 +266,10 @@ fn the_baseline_accepts_its_findings_and_a_record_without_one_is_stale() {
 
     let outcome = scan(&ExposureScan::new(&policy), directory.path(), &inventory);
 
-    assert_eq!(outcome.baselined, ["config.toml: home-directory"]);
+    assert_eq!(
+        outcome.baselined,
+        ["config.toml: home-directory (line 1, column 5)"]
+    );
     // No private value is declared, so that record cannot be judged.
     assert_eq!(
         outcome.failures,
@@ -338,8 +341,8 @@ fn a_file_whose_name_is_not_utf8_meets_no_record_and_no_exclusion_by_its_lossy_n
     assert_eq!(
         outcome.failures,
         [
-            "a\u{FFFD}.txt: home-directory",
-            "b\u{FFFD}.txt: home-directory",
+            "a\u{FFFD}.txt: home-directory (line 1, column 5)",
+            "b\u{FFFD}.txt: home-directory (line 1, column 5)",
             "a\u{FFFD}.txt: no longer carries 'home-directory'; remove it from the baseline",
         ]
     );
@@ -412,6 +415,9 @@ fn skip_worktree_paths_are_judged_by_their_indexed_bytes_piece_by_piece() {
 
     assert_eq!(
         outcome.failures,
-        ["a.md: home-directory", "b.md: home-directory"]
+        [
+            "a.md: home-directory (line 1, column 5)",
+            "b.md: home-directory (line 1, column 5)"
+        ]
     );
 }

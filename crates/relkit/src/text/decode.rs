@@ -110,17 +110,46 @@ fn marked(payload: &[u8]) -> Option<String> {
     None
 }
 
-/// A file's text as the rules read it (`audit._decode_text`). A byte order mark whose
-/// encoding then fails to decode is read as if it were absent: an input that cannot be
-/// read as declared is never read as empty.
+/// A file's text as the rules read it, and how much of it reads as the file does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Decoded {
+    pub text: String,
+    /// How many lines of `text`, from its start, are the file's own lines, by number:
+    /// every line of text decoded whole, none of the runs taken out of binary.
+    pub lines: usize,
+}
+
+impl Decoded {
+    fn whole(text: String) -> Decoded {
+        Decoded {
+            lines: line_count(&text),
+            text,
+        }
+    }
+}
+
+fn line_count(text: &str) -> usize {
+    text.split('\n').count()
+}
+
+/// A file's text as the rules read it (`audit._decode_text`).
 pub fn decode_text(payload: &[u8]) -> String {
+    decode(payload).text
+}
+
+/// [`decode_text`] with the lines it has in common with the file. A byte order mark
+/// whose encoding then fails to decode is read as if it were absent: an input that
+/// cannot be read as declared is never read as empty.
+pub fn decode(payload: &[u8]) -> Decoded {
     if let Some(text) = marked(payload) {
-        return text;
+        return Decoded::whole(text);
     }
     // Binary is read as its runs of printable ASCII; text with a few invalid bytes is
     // also read with them replaced, so its non-ASCII words are not lost.
     let texts = match std::str::from_utf8(payload) {
-        Ok(utf8) if !utf8.chars().any(suspicious_control) => return utf8.to_owned(),
+        Ok(utf8) if !utf8.chars().any(suspicious_control) => {
+            return Decoded::whole(utf8.to_owned());
+        }
         Ok(utf8) => vec![utf8.to_owned()],
         Err(_) => vec![nearly_utf8(payload), ascii_runs(payload)],
     };
@@ -137,7 +166,14 @@ pub fn decode_text(payload: &[u8]) -> String {
             candidates.extend(utf16(payload, true));
         }
     }
+    let lines = match (candidates.is_empty(), texts.first()) {
+        (true, Some(text)) if !text.is_empty() => line_count(text),
+        _ => 0,
+    };
     candidates.extend(texts);
     candidates.retain(|text| !text.is_empty());
-    candidates.join("\n")
+    Decoded {
+        text: candidates.join("\n"),
+        lines,
+    }
 }

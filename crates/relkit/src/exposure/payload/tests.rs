@@ -311,3 +311,40 @@ fn an_owner_policy_file_inside_an_archive_is_reported() {
     let plain = owner_details(&zip(&[("conf/owner.toml", b"clean\n")]), text);
     assert!(!plain.owner_policy_member);
 }
+
+#[test]
+fn a_home_directory_is_placed_only_by_the_lines_of_the_file() {
+    let home = concat!("/ho", "me/someone/src");
+    let place = |payload: &[u8]| {
+        let checks = Checks {
+            text: TextOptions {
+                relative_path: "notes.dat",
+                ..TextOptions::default()
+            },
+            path: PathOptions::default(),
+            forbid_png_metadata: false,
+        };
+        details(payload, &checks).details.remove("home-directory")
+    };
+    let text = format!("one\ntwo {home}\n");
+    let placed = Some("line 2, column 5".to_owned());
+    assert_eq!(place(text.as_bytes()), placed);
+    let utf16: Vec<u8> = std::iter::once(0xFEFF)
+        .chain(text.encode_utf16())
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    assert_eq!(place(&utf16), placed);
+    // The invalid byte is replaced and the line stands; the ASCII runs repeat it.
+    let invalid = [b"one \xff\n".as_slice(), text[4..].as_bytes()].concat();
+    assert_eq!(place(&invalid), placed);
+    // Binary, and UTF-16 without its mark, are read as text put together from them.
+    let binary = [[0xff, 0x00].repeat(40), text.clone().into_bytes()].concat();
+    assert_eq!(place(&binary), Some(String::new()));
+    assert_eq!(place(&utf16[2..]), Some(String::new()));
+    // A member of an archive is placed in the member.
+    let archive = zip(&[("inner.txt", text.as_bytes())]);
+    assert_eq!(
+        place(&archive).as_deref(),
+        Some("archive entry inner.txt; line 2, column 5")
+    );
+}
