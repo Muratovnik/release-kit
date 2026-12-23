@@ -282,3 +282,28 @@ fn the_history_grep_probes_unique_blobs_and_preserves_every_matching_tree_locati
         full
     );
 }
+
+#[test]
+fn a_history_git_cannot_walk_is_refused_in_gits_words() {
+    let directory = tempfile::tempdir().expect("directory");
+    let root = dunce::canonicalize(directory.path()).expect("canonical");
+    git_in(&root, &["init", "-q", "-b", "main"]);
+    git_in(&root, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    let policy = Policy {
+        config: crate::config::parse(&root, "[exposure]\n").expect("relkit.toml"),
+        owner: None,
+        rules: crate::owner::OwnerRules::default(),
+    };
+    let failures = || {
+        History::new(&policy)
+            .failures(&root, None, None, &Cancel::new())
+            .expect("a verdict")
+    };
+    assert_eq!(failures(), Vec::<String>::new());
+    // A branch at an object the repository does not have, as after a lost pack.
+    let branch = root.join(".git").join("refs").join("heads").join("broken");
+    std::fs::write(branch, format!("{}\n", "1".repeat(40))).expect("branch");
+    let refused = failures();
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert!(refused[0].starts_with("fatal: "), "{refused:?}");
+}

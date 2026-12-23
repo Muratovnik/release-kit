@@ -4,6 +4,7 @@ use std::sync::{Arc, Barrier};
 
 use super::*;
 use crate::pin::Archive;
+use crate::storage::link_directory;
 
 const EXECUTABLE_BYTES: &[u8] = b"#!/bin/sh\necho relkit pinned build\n";
 
@@ -450,24 +451,6 @@ fn an_entry_reached_through_a_link_or_junction_is_still_recognised() {
     assert!(through_link.is_file());
     assert!(is_entry(&through_link, &cache.root));
     assert!(is_entry(&entry, &link), "a root reached through a link");
-}
-
-#[cfg(unix)]
-fn link_directory(target: &Path, link: &Path) {
-    std::os::unix::fs::symlink(target, link).expect("symlink");
-}
-
-#[cfg(windows)]
-fn link_directory(target: &Path, link: &Path) {
-    // A junction needs no privilege, where a directory symlink does.
-    let status = std::process::Command::new("cmd")
-        .args(["/d", "/c", "mklink", "/J"])
-        .arg(link)
-        .arg(target)
-        .stdout(std::process::Stdio::null())
-        .status()
-        .expect("cmd");
-    assert!(status.success(), "mklink /J failed");
 }
 
 #[test]

@@ -85,6 +85,7 @@ impl<'a> Repo<'a> {
         let mut command = Command::new(program);
         command.args(arguments).current_dir(&self.root);
         child_environment(&mut command, None);
+        crate::git::apart_from_the_machine(&mut command);
         self.run_command(command, program, timeout, logged)
     }
 

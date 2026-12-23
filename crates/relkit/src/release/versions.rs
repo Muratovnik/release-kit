@@ -550,6 +550,61 @@ mod tests {
         storage::root_spelling(Path::new("project")).expect("absolute")
     }
 
+    /// Commit an empty change named `subject` in `repo` and return the commit.
+    fn commit(repo: &Repo, subject: &str) -> String {
+        repo.git(&[
+            "-c",
+            "user.name=Example",
+            "-c",
+            "user.email=dev@example.invalid",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            subject,
+        ])
+        .expect("commit");
+        repo.git(&["rev-parse", "HEAD"]).expect("commit")
+    }
+
+    #[test]
+    fn a_change_of_a_skipped_candidate_must_be_in_the_current_entry() {
+        let directory = tempfile::tempdir().expect("directory");
+        let cancel = crate::process::Cancel::new();
+        let repo = Repo::new(
+            dunce::canonicalize(directory.path()).expect("canonical"),
+            &cancel,
+        );
+        repo.git(&["init", "-q"]).expect("init");
+        let released = commit(&repo, "feat: already released");
+        let change = commit(&repo, "fix: change of the skipped candidate");
+        let previous = json!({"tag": "v0.9.0", "sha": released});
+        let entry = |version: &str, commit: &str| {
+            format!(
+                "## [{version}]\n\n- Change ([{0}](https://github.com/example/project/commit/{commit})).\n",
+                &commit[..8]
+            )
+        };
+        let check = |changelog: &str, notes: &str| {
+            check_carried_changes(&repo, changelog, notes, "1.0.0", Some(&previous))
+        };
+
+        let skipped = entry("0.9.1", &change);
+        let refusal = check(&skipped, "## [1.0.0]\n").expect_err("a dropped change");
+        assert_eq!(
+            refusal.to_string(),
+            format!(
+                "changelog omits change {} from an earlier candidate; carry it into 1.0.0",
+                &change[..8]
+            )
+        );
+        check(&skipped, &entry("1.0.0", &change)).expect("carried");
+        // What the previous publication already holds is not asked for again: by its
+        // commit under a skipped version, or by standing under a published one.
+        check(&entry("0.9.1", &released), "## [1.0.0]\n").expect("already released");
+        check(&entry("0.9.0", &change), "## [1.0.0]\n").expect("a published entry");
+    }
+
     #[test]
     fn a_receipt_whose_publication_is_still_shown_is_accepted() {
         let root = root();

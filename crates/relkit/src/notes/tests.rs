@@ -154,3 +154,19 @@ fn the_payload_and_its_errors_are_the_reference_s() {
         b"## [1.2.0]\r\nOne.\n"
     );
 }
+
+#[test]
+fn a_draft_whose_process_may_be_left_has_its_own_error_code() {
+    for (fault, code) in [
+        (
+            Fault::CleanupUnconfirmed("a process is left".into()),
+            "generation_cleanup_unconfirmed",
+        ),
+        (Fault::failed("it timed out"), "generation_error"),
+    ] {
+        let message = fault.to_string();
+        let failure = Failure::draft(fault, true);
+        assert_eq!((failure.exit, failure.code), (2, code));
+        assert_eq!(failure.message, message);
+    }
+}

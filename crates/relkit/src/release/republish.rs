@@ -382,6 +382,93 @@ mod tests {
     }
 
     #[test]
+    fn an_edit_that_timed_out_names_this_command_again_and_records_no_revision() {
+        use crate::process::{RunError, stand_in};
+        let directory = tempfile::tempdir().expect("directory");
+        let cancel = crate::process::Cancel::new();
+        let repo = Repo::new(
+            dunce::canonicalize(directory.path()).expect("canonical"),
+            &cancel,
+        );
+        repo.git(&["init", "-q"]).expect("init");
+        repo.git(&[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/example/project.git",
+        ])
+        .expect("remote");
+        let write = |name: &str, text: &str| {
+            std::fs::write(repo.root.join(name), text).expect("write");
+        };
+        write("relkit.toml", "[changelog]\nprofile = \"strict\"\n");
+        write("CHANGELOG.md", "## [1.0.0]\n\n- Rewritten.\n");
+        repo.git(&["add", "-A"]).expect("add");
+        repo.git(&[
+            "-c",
+            "user.name=Example",
+            "-c",
+            "user.email=dev@example.invalid",
+            "commit",
+            "-qm",
+            "docs: rewrite",
+        ])
+        .expect("commit");
+        let mut state = json!({
+            "publication": "published",
+            "release_id": 1,
+            "plan": {
+                "tag": "v1.0.0",
+                "version": "1.0.0",
+                "sha": repo.git(&["rev-parse", "HEAD"]).expect("commit"),
+                "previous": null,
+                "repository_id": 4242,
+                "notes": "## [1.0.0]\n\n- First.",
+                "settings": {
+                    "publisher": "github",
+                    "repository": "example/project",
+                    "version_file": "VERSION",
+                    "version_pattern": "^([0-9]+[.][0-9]+[.][0-9]+)$",
+                    "assets": [],
+                    "checks": [["check"]],
+                    "smoke": [["smoke"]],
+                    "smoke_platforms": ["linux"],
+                },
+            },
+        });
+        let settings = saved::from_plan(&state["plan"]["settings"]).expect("settings");
+        let store = Publisher::new(&repo, &settings.release).expect("publisher");
+        let before = state.clone();
+        let receipt = repo.root.join("state.json");
+        // The repository and the release answer; the edit is the third call.
+        let _ends = stand_in::ends(
+            "gh",
+            "api",
+            [
+                stand_in::succeeds(r#"{"id": 4242, "full_name": "example/project"}"#),
+                stand_in::succeeds(
+                    r#"{"id": 1, "tag_name": "v1.0.0", "draft": false, "prerelease": false,
+                        "body": "First."}"#,
+                ),
+                Err(RunError::TimedOut),
+            ],
+        );
+
+        let outcome = notes(&repo, &store, &mut state, &receipt, true);
+
+        let Err(Error::Pending(message)) = outcome else {
+            panic!("expected pending work, got {outcome:?}");
+        };
+        assert!(
+            message.contains("run `relkit release notes v1.0.0 --publish` again"),
+            "{message}"
+        );
+        assert!(!message.contains("release resume"), "{message}");
+        assert_eq!(state, before);
+        assert!(!receipt.exists());
+    }
+
+    #[test]
     fn without_a_revision_verify_expects_the_plans_own_entry() {
         let cancel = crate::process::Cancel::new();
         // No Git is asked: the plan's notes are the answer.

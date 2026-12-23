@@ -180,6 +180,10 @@ fn spawn(wrapped: &mut CommandWrap) -> io::Result<Box<dyn ChildWrapper>> {
 /// Run `command` to its end as `options` say. Standard input, output and error are
 /// relkit's to set: whatever `command` set for them is replaced.
 pub fn run(mut command: Command, options: Options) -> Result<Finished, RunError> {
+    #[cfg(test)]
+    if let Some(end) = stand_in::next(&command) {
+        return end;
+    }
     command
         .stdin(if options.stdin.is_some() {
             Stdio::piped()
@@ -256,6 +260,80 @@ pub fn run(mut command: Command, options: Options) -> Result<Finished, RunError>
                 })
             }
         },
+    }
+}
+
+/// Ends a unit test gives to commands instead of running them, for what no portable
+/// command does on demand: outlast a timeout of minutes, or leave a process that cannot
+/// be confirmed gone. They hold for commands started on the test's own thread.
+#[cfg(test)]
+pub mod stand_in {
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+    use std::path::Path;
+    use std::process::{Command, ExitStatus};
+
+    use super::{Finished, RunError};
+
+    type End = Result<Finished, RunError>;
+
+    struct Expected {
+        program: String,
+        argument: String,
+        ends: VecDeque<End>,
+    }
+
+    thread_local! {
+        static EXPECTED: RefCell<Option<Expected>> = const { RefCell::new(None) };
+    }
+
+    /// The ends given to a test's commands; dropped, it fails the test when a command that
+    /// should have taken one never ran.
+    #[must_use]
+    pub struct Ends(());
+
+    /// End the next commands that run `program`, named without its extension, with
+    /// `argument` among their arguments as `ends` say, in that order.
+    pub fn ends(program: &str, argument: &str, ends: impl IntoIterator<Item = End>) -> Ends {
+        EXPECTED.set(Some(Expected {
+            program: program.to_owned(),
+            argument: argument.to_owned(),
+            ends: ends.into_iter().collect(),
+        }));
+        Ends(())
+    }
+
+    /// A command that exits 0 having written `stdout`.
+    pub fn succeeds(stdout: &str) -> End {
+        Ok(Finished {
+            status: ExitStatus::default(),
+            stdout: stdout.as_bytes().to_vec(),
+            stderr: Vec::new(),
+        })
+    }
+
+    pub(super) fn next(command: &Command) -> Option<End> {
+        EXPECTED.with_borrow_mut(|expected| {
+            let expected = expected.as_mut()?;
+            let named = Path::new(command.get_program()).file_stem()? == expected.program.as_str();
+            let given = command
+                .get_args()
+                .any(|argument| argument == expected.argument.as_str());
+            if named && given {
+                expected.ends.pop_front()
+            } else {
+                None
+            }
+        })
+    }
+
+    impl Drop for Ends {
+        fn drop(&mut self) {
+            let left = EXPECTED.take().map_or(0, |expected| expected.ends.len());
+            if !std::thread::panicking() {
+                assert_eq!(left, 0, "commands with a given end that never ran");
+            }
+        }
     }
 }
 

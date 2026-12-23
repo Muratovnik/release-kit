@@ -566,6 +566,72 @@ mod tests {
         assert!(worktree.contains(&"real".to_owned()), "{worktree:?}");
     }
 
+    /// A repository whose tracked directory `docs` became a link to a directory outside
+    /// it that holds a file of the same name: a junction on Windows, a symlink elsewhere.
+    fn a_directory_replaced_by_a_link() -> (tempfile::TempDir, std::path::PathBuf) {
+        let directory = tempfile::tempdir().expect("directory");
+        let base = dunce::canonicalize(directory.path()).expect("canonical");
+        let root = base.join("repository");
+        write(&root, "docs/example.md", "public\n");
+        write(&root, "README.md", "# Example\n");
+        write(&base, "elsewhere/example.md", "private\n");
+        git(&root, &["init", "-q"]);
+        git(&root, &["add", "-A"]);
+        std::fs::remove_dir_all(root.join("docs")).expect("delete");
+        storage::link_directory(&base.join("elsewhere"), &root.join("docs"));
+        assert_eq!(
+            std::fs::read(root.join("docs").join("example.md")).expect("through the link"),
+            b"private\n"
+        );
+        (directory, root)
+    }
+
+    #[test]
+    fn a_directory_replaced_by_a_link_does_not_change_the_index_scope() {
+        let (_directory, root) = a_directory_replaced_by_a_link();
+        let inventory = Inventory::take_index(&root, &Cancel::new()).expect("inventory");
+        assert_eq!(names(&inventory.worktree), ["README.md", "docs/example.md"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_tracked_path_below_a_junction_refuses_the_worktree_and_names_the_junction() {
+        let (_directory, root) = a_directory_replaced_by_a_link();
+        let expected = format!(
+            "publication path docs/example.md traverses a junction or directory reparse point \
+             at {}; remove the junction or replace it with a real directory",
+            root.join("docs").display()
+        );
+        let taken = Inventory::take(&root, &Cancel::new()).expect_err("refused");
+        assert_eq!(taken.to_string(), expected);
+        // The snapshot asks about each sparse path by itself.
+        let asked = below_symlink(&root, &path(b"docs/example.md")).expect_err("refused");
+        assert_eq!(asked.to_string(), expected);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_untracked_junction_is_refused_rather_than_read_as_the_repositorys() {
+        let directory = tempfile::tempdir().expect("directory");
+        let base = dunce::canonicalize(directory.path()).expect("canonical");
+        let root = base.join("repository");
+        write(&root, "README.md", "# Example\n");
+        write(&base, "elsewhere/example.md", "private\n");
+        git(&root, &["init", "-q"]);
+        storage::link_directory(&base.join("elsewhere"), &root.join("linked"));
+
+        // Git lists what a junction leads to as files of the repository.
+        let refusal = Inventory::take(&root, &Cancel::new()).expect_err("refused");
+        assert!(
+            refusal.to_string().starts_with(&format!(
+                "publication path linked/example.md traverses a junction or directory reparse \
+                 point at {}; ",
+                root.join("linked").display()
+            )),
+            "{refusal}"
+        );
+    }
+
     #[test]
     fn a_listing_that_fails_names_gits_message() {
         // A `.git` file naming no repository stops Git here, so that no repository

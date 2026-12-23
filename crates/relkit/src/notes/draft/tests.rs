@@ -225,3 +225,21 @@ fn a_review_hint_names_each_merge_and_what_it_hides() {
     assert_eq!(lines[3], "  1b10a69 feat(io): new storage");
     assert_eq!(lines[4], "    56f0f26 feat(io)!: drop the old file format");
 }
+
+#[test]
+fn a_run_that_did_not_finish_is_no_draft_and_names_a_process_that_may_be_left() {
+    use crate::process::stand_in;
+    let cancel = Cancel::new();
+    let drafted = |end| {
+        let _ends = stand_in::ends("git-cliff", "--offline", [Err(end)]);
+        cliff("", None, &cancel).draft().expect_err("no draft")
+    };
+    assert_eq!(
+        drafted(RunError::TimedOut),
+        Fault::failed("could not run git-cliff: timed out after 300 seconds")
+    );
+    assert_eq!(
+        drafted(RunError::CleanupUnconfirmed("a process is left".into())),
+        Fault::CleanupUnconfirmed("a process is left".into())
+    );
+}

@@ -449,6 +449,7 @@ fn run_engines(
 mod tests {
     use super::*;
     use crate::git;
+    use crate::process::{RunError, stand_in};
     use std::path::PathBuf;
 
     /// An engine stand-in that reports `version`, leaves a file in the temporary directory
@@ -691,12 +692,12 @@ mod tests {
         assert!(report.warnings.is_empty(), "{:?}", report.warnings);
     }
 
-    struct History(Vec<String>);
+    struct History(Result<Vec<String>, Fault>);
 
     impl HistoryScan for History {
         fn scan(&self, _: &Path, _: &Cancel) -> Result<HistoryOutcome, Fault> {
             Ok(HistoryOutcome {
-                failures: self.0.clone(),
+                failures: self.0.clone()?,
                 published: crate::exposure::published::Published {
                     listed: None,
                     basis: "no history counts as published: a stand-in".into(),
@@ -726,7 +727,7 @@ mod tests {
             let verdict = run(&worktree, &NoRules, &mut report);
             (verdict, report)
         };
-        let (verdict, report) = run_with(&History(vec!["history x: private-value".into()]));
+        let (verdict, report) = run_with(&History(Ok(vec!["history x: private-value".into()])));
         assert_eq!(verdict, Verdict::Exit(1));
         assert_eq!(errors(&report), ["check_failed: history x: private-value"]);
         assert_eq!(report.data["scope"], "history");
@@ -739,12 +740,16 @@ mod tests {
             .collect();
         assert_eq!(history.len(), 1);
         assert_eq!(history[0]["concurrent"], true);
-        let (verdict, report) = run_with(&History(Vec::new()));
+        let (verdict, report) = run_with(&History(Ok(Vec::new())));
         assert_eq!(verdict, Verdict::Exit(0), "{:?}", errors(&report));
         assert_eq!(
             report.data["engines"],
             json!({"betterleaks": 0, "lychee": 0})
         );
+        // History that could not be read is no verdict on it, whatever the engines say.
+        let (verdict, report) = run_with(&History(Err(Fault::failed("git log timed out"))));
+        assert_eq!(verdict, Verdict::Exit(2));
+        assert_eq!(errors(&report), ["check_error: git log timed out"]);
     }
 
     #[test]
@@ -783,6 +788,34 @@ mod tests {
         );
         // The engine's temporary directory stays as its diagnostic.
         assert_eq!(temporary_entries(&fixture.root), 1);
+    }
+
+    #[test]
+    fn an_engine_that_may_still_run_refuses_by_its_own_code_and_keeps_its_workspace() {
+        let fixture = fixture(0, 0);
+        let _ends = stand_in::ends(
+            "betterleaks",
+            "dir",
+            [Err(RunError::CleanupUnconfirmed(
+                "a process is left".into(),
+            ))],
+        );
+        let (verdict, report) = audit(&fixture, &NoRules);
+        assert_eq!(verdict, Verdict::Exit(2));
+        assert_eq!(
+            errors(&report),
+            ["engine_cleanup_unconfirmed: a process is left"]
+        );
+        // What the process may still read or write stays, the snapshot included.
+        let temporary = fixture.root.join(".git").join("relkit").join("tmp");
+        let workspace = std::fs::read_dir(temporary)
+            .expect("temporary directory")
+            .next()
+            .expect("the workspace")
+            .expect("entry")
+            .path();
+        assert!(workspace.join("source").join("notes.txt").is_file());
+        assert!(workspace.join("runtime-betterleaks").is_dir());
     }
 
     #[test]

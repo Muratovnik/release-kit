@@ -52,6 +52,25 @@ pub fn entry(path: &Path) -> io::Result<Entry> {
     })
 }
 
+/// In a unit test, make `link` lead to the directory `target` as a host lets any user do
+/// it: a symlink, or on Windows a junction, which needs no privilege where a symlink does.
+#[cfg(all(test, unix))]
+pub fn link_directory(target: &Path, link: &Path) {
+    std::os::unix::fs::symlink(target, link).expect("symlink");
+}
+
+#[cfg(all(test, windows))]
+pub fn link_directory(target: &Path, link: &Path) {
+    let status = std::process::Command::new("cmd")
+        .args(["/d", "/c", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .stdout(std::process::Stdio::null())
+        .status()
+        .expect("cmd");
+    assert!(status.success(), "mklink /J failed");
+}
+
 #[cfg(unix)]
 fn link_kind(_path: &Path) -> io::Result<Entry> {
     Ok(Entry::Symlink)
