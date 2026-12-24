@@ -19,6 +19,7 @@ mod check;
 mod engines;
 mod notices;
 mod search;
+mod temporary;
 
 use std::path::PathBuf;
 

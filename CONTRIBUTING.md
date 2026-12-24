@@ -65,9 +65,15 @@ It runs these gates in order and stops at the first that fails: `cargo fmt --che
 the [license notices](#third-party-license-notices) check,
 `cargo clippy --all-targets -- -D warnings`, the build of `relkit`
 (`cargo build -p relkit --bin relkit`), then `cargo test --workspace --no-fail-fast`,
-whose conformance cases run against that build. Each gate runs with a canonical
-temporary path, one with no link in it, which matters on macOS, and reports how long
-it took. The hosted release gates run the same command.
+whose conformance cases run against that build. Each gate reports how long it took. The
+hosted release gates run the same command.
+
+The gates get a temporary directory of their own, made in the system's one and removed
+afterwards. Before the first gate the check refuses a system directory that cannot be
+written to, does not keep a file's mode (a Windows drive mounted in WSL without
+metadata) or lies inside a Git repository; set `TMPDIR`, or `TEMP` and `TMP` on Windows,
+to another one. The gates' directory lies below a repository with a pin made for the
+check, so a test that depends on what is above its temporary files fails in every run.
 
 Run `cargo xtask engines` once per checkout or cache before it: the conformance
 suite's engine cases need the official engine archives. It downloads and verifies

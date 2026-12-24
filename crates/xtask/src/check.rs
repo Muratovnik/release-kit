@@ -12,9 +12,12 @@
 //! 5. `cargo test --workspace --no-fail-fast`, whose conformance suite runs that build
 //!    (`RELKIT_UNDER_TEST`), every case of it required to pass.
 //!
-//! Every gate runs in the repository root with the canonical temporary directory, one
-//! with no link in its path, as `TMPDIR`, `TEMP` and `TMP`, and without the variables
-//! Cargo sets for this program, so a gate sees the environment of an ordinary shell. A
+//! Every gate runs in the repository root with a temporary directory of its own as
+//! `TMPDIR`, `TEMP` and `TMP`, made below the system's canonical one, one with no link in
+//! its path, and removed after the check. A system directory the tests cannot use is
+//! refused before the first gate, and a test that depends on what lies above its
+//! temporary directory fails (see [`crate::temporary`]). A gate runs without the variables
+//! Cargo sets for this program, so it sees the environment of an ordinary shell. A
 //! machine without `cargo` fails the check. Each gate reports how long it took. The
 //! check exits with the first failing gate's exit code, else 0.
 //!
@@ -35,6 +38,7 @@ use std::time::{Duration, Instant};
 use relkit::process::{self, Options, RunError, Sink};
 use relkit::storage::CacheSettings;
 
+use crate::temporary::Temporary;
 use crate::{engines, notices, search};
 
 /// A hosted Windows runner has taken about 30 minutes for `cargo test` alone, so one gate
@@ -264,13 +268,30 @@ pub fn described(error: &RunError, timeout: Duration) -> String {
 pub fn run(root: &Path) -> i32 {
     let say = |line: String| println!("check: {line}");
     let system = std::env::temp_dir();
-    let scratch = dunce::canonicalize(&system).unwrap_or_else(|_| system.clone());
-    if scratch != system {
+    let canonical = dunce::canonicalize(&system).unwrap_or_else(|_| system.clone());
+    if canonical != system {
         say(format!(
             "temp directory canonicalized to {}",
-            scratch.display()
+            canonical.display()
         ));
     }
+    let temporary = match Temporary::create(&canonical) {
+        Ok(temporary) => temporary,
+        Err(refusal) => {
+            say(refusal);
+            return 1;
+        }
+    };
+    let code = gates(root, temporary.path());
+    if let Err(kept) = temporary.remove() {
+        say(kept);
+    }
+    code
+}
+
+/// Every gate in order, with the temporary directory `scratch`.
+fn gates(root: &Path, scratch: &Path) -> i32 {
+    let say = |line: String| println!("check: {line}");
     let path = std::env::var_os("PATH");
     let Some(cargo) = search::on_path(CARGO, path.as_deref())
         .or_else(|| std::env::var_os("CARGO").map(PathBuf::from))
@@ -314,7 +335,7 @@ pub fn run(root: &Path) -> i32 {
         Gate::Notices => {
             let label = "xtask notices check".to_owned();
             say(label.clone());
-            let code = notices::check(&cargo_about, root, &scratch);
+            let code = notices::check(&cargo_about, root, scratch);
             Ran {
                 label,
                 code,
@@ -334,7 +355,7 @@ pub fn run(root: &Path) -> i32 {
             for name in &removed {
                 command.env_remove(name);
             }
-            command.envs(assignments(arguments, &scratch, &relkit, &archives));
+            command.envs(assignments(arguments, scratch, &relkit, &archives));
             let code = match process::run(command, passed_on(GATE_TIMEOUT)) {
                 Ok(finished) => finished.returncode() as i32,
                 Err(error) => {
