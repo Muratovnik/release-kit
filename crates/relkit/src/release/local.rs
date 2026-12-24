@@ -7,7 +7,9 @@
 //! receipt `<attempt>.json`, its log `<attempt>.log`, its files `<attempt>/assets/`,
 //! and `ready.json`, a copy of the receipt of the attempt that passed. A plan made
 //! afterwards carries the proof of that attempt; the run that publishes it loads the
-//! files again and refuses any that changed.
+//! files again and refuses any that changed. Once the published files are verified the
+//! prepared ones are of no further use, and [`discard`] removes them, not the receipts
+//! and the logs.
 //!
 //! `release rehearse` runs the build and smoke of a preparation alone, in a workspace of
 //! its own below `.git/relkit/tmp/`, and records nothing: a project finds out whether
@@ -138,6 +140,14 @@ pub fn load(repo: &super::repo::Repo, plan: &Value) -> Result<PathBuf> {
     }
     let directory =
         storage::inside(&repo.root, &parent.join(attempt).join("assets")).map_err(Error::from)?;
+    if !directory.exists() {
+        return Err(refused(format!(
+            "the prepared files of {tag} are no longer in {}; relkit removes them once `relkit \
+             release verify {tag}` finds the published files identical. If {tag} is published, \
+             run that command; otherwise release a new version",
+            directory.display()
+        )));
+    }
     if Some(&Value::from(inventory(plan, &directory)?)) != proof.get("files") {
         return Err(refused(format!(
             "local candidate files changed under {}; run `relkit release prepare {tag}` and \
@@ -152,6 +162,141 @@ pub fn load(repo: &super::repo::Repo, plan: &Value) -> Result<PathBuf> {
 fn attempts(repo: &super::repo::Repo, tag: &str) -> Result<PathBuf> {
     let ready = receipt_path(repo, tag)?;
     Ok(ready.parent().map(Path::to_path_buf).unwrap_or(ready))
+}
+
+/// What [`discard`] did with the prepared files of one version.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Discarded {
+    /// How many attempts' files were removed, and their size.
+    pub attempts: usize,
+    pub bytes: u64,
+    /// Why the files of an attempt stayed, a line for each.
+    pub kept: Vec<String>,
+}
+
+/// Remove the prepared files of every attempt at `plan`'s version, whose published files
+/// were just verified against the plan's candidate. The receipts and logs stay, and so
+/// does whatever an attempt's receipt does not account for: a folder without a receipt, a
+/// link, a file beside the prepared ones, and the files of an attempt whose processes may
+/// still run. It never fails: what stayed is told.
+pub fn discard(repo: &super::repo::Repo, plan: &Value) -> Discarded {
+    let mut done = Discarded::default();
+    // Without a local candidate in the plan nothing compared the published files to one.
+    if plan["candidate"]["kind"] != "local" {
+        return done;
+    }
+    let listed = attempts(repo, text(&plan["tag"]))
+        .and_then(|parent| storage::inside(&repo.root, &parent).map_err(Error::from))
+        .and_then(|parent| {
+            // `inside` trusts a directory it has seen before, and the project's commands
+            // ran since: what is about to lose files is looked at again.
+            for directory in parent.ancestors().take_while(|path| *path != repo.root) {
+                let found = storage::entry(directory)
+                    .map_err(|error| refused(format!("{}: {error}", directory.display())))?;
+                if found == storage::Entry::Missing {
+                    return Ok(Vec::new());
+                }
+                if found != storage::Entry::Directory {
+                    return Err(refused(format!(
+                        "{}: {} is not a folder relkit made",
+                        parent.display(),
+                        directory.display()
+                    )));
+                }
+            }
+            let mut folders = Vec::new();
+            for entry in std::fs::read_dir(&parent)
+                .map_err(|error| refused(format!("{}: {error}", parent.display())))?
+            {
+                let path = entry
+                    .map_err(|error| refused(format!("{}: {error}", parent.display())))?
+                    .path();
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                if is_attempt(&name) {
+                    folders.push(path);
+                }
+            }
+            folders.sort();
+            Ok(folders)
+        });
+    let folders = match listed {
+        Ok(folders) => folders,
+        Err(error) => {
+            done.kept.push(error.to_string());
+            return done;
+        }
+    };
+    for folder in folders {
+        let removed = disposable(&folder, plan).and_then(|bytes| {
+            std::fs::remove_dir_all(&folder)
+                .map(|()| bytes)
+                .map_err(|error| error.to_string())
+        });
+        match removed {
+            Ok(bytes) => {
+                done.attempts += 1;
+                done.bytes += bytes;
+            }
+            Err(why) => done.kept.push(format!("{}: {why}", folder.display())),
+        }
+    }
+    done
+}
+
+/// The size of what the attempt folder `folder` holds, when all of it is the prepared
+/// files its receipt beside it accounts for; otherwise why not.
+fn disposable(folder: &Path, plan: &Value) -> std::result::Result<u64, String> {
+    let kind = |path: &Path| storage::entry(path).map_err(|error| error.to_string());
+    if kind(folder)? != storage::Entry::Directory {
+        return Err("not a folder relkit made".into());
+    }
+    let attempt = folder.file_name().unwrap_or_default().to_string_lossy();
+    let receipt = read(&folder.with_extension("json"))
+        .map_err(|error| format!("its receipt cannot be read: {error}"))?;
+    if receipt["attempt"] != *attempt || receipt["plan"]["tag"] != plan["tag"] {
+        return Err("its receipt names another attempt".into());
+    }
+    let prepared: Option<Vec<&str>> = match text(&receipt["status"]) {
+        "passed" => Some(
+            receipt["candidate"]["files"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|file| text(&file["name"]))
+                .collect(),
+        ),
+        // What a failed build left is its own; no list of it exists.
+        "failed" => None,
+        _ => return Err("its receipt does not say that the preparation ended".into()),
+    };
+    let assets = folder.join("assets");
+    let mut bytes = 0;
+    let mut pending = vec![folder.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        for entry in std::fs::read_dir(&directory).map_err(|error| error.to_string())? {
+            let path = entry.map_err(|error| error.to_string())?.path();
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let known = if directory == *folder {
+                path == assets
+            } else {
+                directory != assets
+                    || prepared
+                        .as_ref()
+                        .is_none_or(|files| files.contains(&&*name))
+            };
+            if !known {
+                return Err(format!("{name} is not a prepared file"));
+            }
+            match kind(&path)? {
+                storage::Entry::Directory => pending.push(path),
+                storage::Entry::File => {
+                    bytes += std::fs::metadata(&path).map_or(0, |metadata| metadata.len());
+                }
+                _ => return Err(format!("{name} is a link or no ordinary file")),
+            }
+        }
+    }
+    Ok(bytes)
 }
 
 /// A new attempt id: 32 random lowercase hexadecimal digits, as `uuid4().hex` spells one.
@@ -821,6 +966,129 @@ mod tests {
                 .contains("local candidate files changed"),
             "{refusal}"
         );
+    }
+
+    #[test]
+    fn a_verified_version_loses_its_prepared_files_and_keeps_its_receipts() {
+        let plan = json!({"tag": "v1.0.0", "assets": ["app.bin"], "checksum_file": ""});
+        let (_scratch, root, attempt) = prepared(&plan, &[("app.bin", "bytes")]);
+        let candidates = root.join(".git/relkit/candidates");
+        let folder = candidates.join("v1.0.0");
+        // An earlier attempt whose build failed, with a partial tree of its own.
+        let failed = "f".repeat(32);
+        let partial = folder.join(&failed).join("assets/nested");
+        std::fs::create_dir_all(&partial).expect("partial");
+        std::fs::write(partial.join("half.bin"), "ha").expect("half");
+        save(
+            &folder.join(format!("{failed}.json")),
+            &json!({"attempt": failed, "plan": plan, "status": "failed"}),
+        )
+        .expect("receipt");
+        std::fs::write(folder.join(format!("{attempt}.log")), "log").expect("log");
+        let other = candidates.join("v1.0.1").join(&attempt).join("assets");
+        std::fs::create_dir_all(&other).expect("another version");
+        let cancel = Cancel::new();
+        let repo = Repo::new(root, &cancel);
+        // A plan bound to no local candidate had nothing compared, so nothing goes.
+        assert_eq!(discard(&repo, &plan), Discarded::default());
+        let mut bound = plan.clone();
+        bound["candidate"] = ready(&repo, &plan).expect("ready").expect("a proof");
+        let done = discard(&repo, &bound);
+        assert_eq!((done.attempts, done.bytes), (2, 7));
+        assert_eq!(done.kept, Vec::<String>::new());
+        let mut left: Vec<String> = std::fs::read_dir(&folder)
+            .expect("listed")
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        let mut expected = vec![
+            format!("{attempt}.json"),
+            format!("{attempt}.log"),
+            format!("{failed}.json"),
+            "ready.json".to_owned(),
+        ];
+        expected.sort();
+        assert_eq!(left, expected);
+        assert!(other.is_dir(), "another version's files went too");
+        let mut cleared = bound.clone();
+        cleared["tag"] = "v0.9.0".into();
+        assert_eq!(discard(&repo, &cleared), Discarded::default());
+        assert_eq!(discard(&repo, &bound), Discarded::default());
+        let refusal = load(&repo, &bound).expect_err("no files").to_string();
+        assert!(refusal.contains("are no longer in"), "{refusal}");
+    }
+
+    #[test]
+    fn prepared_files_no_receipt_accounts_for_stay() {
+        let plan = json!({"tag": "v1.0.0", "assets": ["app.bin"], "checksum_file": ""});
+        // What is done to the prepared attempt, and what the reason must say.
+        type Change = fn(&Path, &Path, &Path);
+        let cases: [(&str, Change); 7] = [
+            ("notes.txt is not a prepared file", |folder, _, _| {
+                std::fs::write(folder.join("assets/notes.txt"), "mine").expect("notes");
+            }),
+            ("notes.txt is not a prepared file", |folder, _, _| {
+                std::fs::write(folder.join("notes.txt"), "mine").expect("notes");
+            }),
+            ("app.bin is a link", |folder, _, outside| {
+                std::fs::remove_file(folder.join("assets/app.bin")).expect("removed");
+                storage::link_directory(outside, &folder.join("assets/app.bin"));
+            }),
+            ("assets is a link", |folder, _, outside| {
+                std::fs::remove_dir_all(folder.join("assets")).expect("removed");
+                storage::link_directory(outside, &folder.join("assets"));
+            }),
+            ("not a folder relkit made", |folder, _, outside| {
+                std::fs::remove_dir_all(folder).expect("removed");
+                storage::link_directory(outside, folder);
+            }),
+            ("its receipt cannot be read", |_, receipt, _| {
+                std::fs::remove_file(receipt).expect("removed");
+            }),
+            (
+                "does not say that the preparation ended",
+                |_, receipt, _| {
+                    let mut state = crate::release::directory::read_json(receipt).expect("read");
+                    state["status"] = "cleanup-unconfirmed".into();
+                    save(receipt, &state).expect("edit");
+                },
+            ),
+        ];
+        for (reason, change) in cases {
+            let (_scratch, root, attempt) = prepared(&plan, &[("app.bin", "bytes")]);
+            let cancel = Cancel::new();
+            let repo = Repo::new(root.clone(), &cancel);
+            let mut bound = plan.clone();
+            bound["candidate"] = ready(&repo, &plan).expect("ready").expect("a proof");
+            let outside = root.join("outside");
+            std::fs::create_dir(&outside).expect("outside");
+            std::fs::write(outside.join("app.bin"), "not relkit's").expect("file");
+            let folder = root.join(".git/relkit/candidates/v1.0.0").join(&attempt);
+            change(&folder, &folder.with_extension("json"), &outside);
+            let done = discard(&repo, &bound);
+            assert_eq!(done.attempts, 0, "{reason}");
+            assert_eq!(done.kept.len(), 1, "{reason}");
+            assert!(done.kept[0].contains(reason), "{:?}", done.kept);
+            assert!(std::fs::symlink_metadata(&folder).is_ok(), "{reason}");
+            assert!(outside.join("app.bin").is_file(), "{reason}");
+        }
+    }
+
+    #[test]
+    fn a_version_folder_that_is_a_link_is_left_alone() {
+        let plan = json!({"tag": "v1.0.0", "assets": ["app.bin"], "checksum_file": ""});
+        let (_scratch, root, attempt) = prepared(&plan, &[("app.bin", "bytes")]);
+        let cancel = Cancel::new();
+        let repo = Repo::new(root.clone(), &cancel);
+        let mut bound = plan.clone();
+        bound["candidate"] = ready(&repo, &plan).expect("ready").expect("a proof");
+        let folder = root.join(".git/relkit/candidates/v1.0.0");
+        let moved = root.join("moved");
+        std::fs::rename(&folder, &moved).expect("moved");
+        storage::link_directory(&moved, &folder);
+        let done = discard(&repo, &bound);
+        assert_eq!((done.attempts, done.kept.len()), (0, 1));
+        assert!(moved.join(attempt).join("assets/app.bin").is_file());
     }
 
     #[test]

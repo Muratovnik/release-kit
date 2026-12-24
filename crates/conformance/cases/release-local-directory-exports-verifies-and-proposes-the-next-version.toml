@@ -3,7 +3,11 @@ With neither a publisher nor a workflow the release is exported to the portable
 directory, without a remote or GitHub (the gh stand-in is not configured, so any call
 would fail the case): the files and the manifest naming the commit, then release verify
 passes, release next proposes the patch after it, and a file added to the export later
-fails verification as unexpected."""
+fails verification as unexpected.
+
+Once verified the version's prepared files are gone and its receipts stay, so run and
+resume say so, and a later verify removes files an earlier relkit kept. A file relkit did
+not prepare stays with a warning, and a failed verification removes nothing."""
 
 [fixture]
 # The maintainer's identity, which the annotated tag is made with.
@@ -43,7 +47,8 @@ smoke_platforms = ["win32", "linux", "darwin"]
 
 
 [[steps]]
-args = ["release", "prepare", "v1.0.0"]
+args = ["release", "prepare", "v1.0.0", "--json"]
+capture = { attempt = "/data/candidate/attempt" }
 
 [steps.env]
 RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
@@ -65,14 +70,72 @@ STAND_IN_LYCHEE_VERSION = "0.24.2"
 
 [steps.expect]
 exit = 0
-stdout = ["tag=local", "acceptance=accepted"]
+stdout = ["tag=local", "acceptance=accepted", "removed the prepared files of v1.0.0 (1 attempt(s)"]
+files_absent = [".git/relkit/candidates/v1.0.0/${captured:attempt}"]
 [steps.expect.files]
+".git/relkit/candidates/v1.0.0/${captured:attempt}.json" = { json = """{"status": "passed"}""" }
 ".cache/releases/v1.0.0/assets/application.bin" = "application"
 ".cache/releases/v1.0.0/relkit-release.json" = { json = """{"sha": "${rev:HEAD}"}""" }
 
 [[steps]]
+args = ["release", "run", "v1.0.0", "--publish"]
+
+[steps.expect]
+exit = 2
+stderr = ["v1.0.0 is already published and verified, and its prepared files were removed"]
+
+[[steps]]
+args = ["release", "resume", "v1.0.0", "--publish"]
+
+[steps.expect]
+exit = 0
+stdout = ["its prepared files were removed after that; checking the publication again", "acceptance=accepted"]
+
+[[steps]]
+program = "relkit-case-command"
+args = ["write", ".git/relkit/candidates/v1.0.0/${captured:attempt}/assets/application.bin", "application"]
+[steps.expect]
+exit = 0
+
+[[steps]]
 args = ["release", "verify", "v1.0.0"]
 
+[steps.expect]
+exit = 0
+stdout = ["removed the prepared files of v1.0.0 (1 attempt(s)"]
+files_absent = [".git/relkit/candidates/v1.0.0/${captured:attempt}"]
+
+[[steps]]
+args = ["release", "status", "v1.0.0", "--json"]
+
+[steps.expect]
+exit = 0
+json = """{"data": {"release": {"verification": "passed", "candidate_files": "removed"}}}"""
+
+[[steps]]
+program = "relkit-case-command"
+args = ["write", ".git/relkit/candidates/v1.0.0/${captured:attempt}/assets/notes.txt", "mine"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["release", "verify", "v1.0.0", "--json"]
+
+[steps.expect]
+exit = 0
+json = """{"warnings": [{"code": "candidate_files_retained"}]}"""
+[steps.expect.files]
+".git/relkit/candidates/v1.0.0/${captured:attempt}/assets/notes.txt" = "mine"
+
+[[steps]]
+program = "relkit-case-command"
+args = ["remove", ".git/relkit/candidates/v1.0.0/${captured:attempt}/assets/notes.txt"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "relkit-case-command"
+args = ["write", ".git/relkit/candidates/v1.0.0/${captured:attempt}/assets/application.bin", "application"]
 [steps.expect]
 exit = 0
 
@@ -95,3 +158,5 @@ args = ["release", "verify", "v1.0.0"]
 [steps.expect]
 exit = 1
 stderr = ["unexpected files"]
+[steps.expect.files]
+".git/relkit/candidates/v1.0.0/${captured:attempt}/assets/application.bin" = "application"

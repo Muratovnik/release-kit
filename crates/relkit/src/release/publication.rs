@@ -243,6 +243,15 @@ fn carry(
     if action == Action::Run {
         if path.exists() {
             let Some(archived) = archive_abandoned(repo, &path, &tag)? else {
+                if state::read_state(repo, &path, &tag, false)
+                    .is_ok_and(|saved| saved["candidate_files"] == "removed")
+                {
+                    return Err(refused(format!(
+                        "{tag} is already published and verified, and its prepared files were \
+                         removed after that; nothing is left to run. Use release verify {tag} \
+                         to check the publication again"
+                    )));
+                }
                 return Err(refused(format!(
                     "a run for {tag} is already recorded; use release resume, or release \
                      abandon --reason for an attempt that will never publish"
@@ -335,6 +344,12 @@ fn carry(
             ));
         }
         require_carried(action, &saved["plan"]["settings"])?;
+        if action == Action::Resume && saved["candidate_files"] == "removed" {
+            runner.say(&format!(
+                "relkit release: {tag} is already published and verified, and its prepared \
+                 files were removed after that; checking the publication again"
+            ));
+        }
         state = saved;
         recorded.path = Some(path.clone());
         recorded.state = Some(state.clone());
@@ -523,6 +538,7 @@ fn publish_and_verify(
     if let Value::Object(fields) = state {
         fields.shift_remove("error");
     }
+    discard_prepared(runner, state, report);
     let changes = repo.git(&["status", "--porcelain=v1", "--untracked-files=all"])?;
     state["local_changes"] = (!changes.is_empty()).into();
     save(path, state)?;
@@ -552,6 +568,33 @@ fn publish_and_verify(
         ));
     }
     Ok(())
+}
+
+/// Remove the files the version of `state` was prepared with, now that the published ones
+/// are verified, and say so. Files that stay are a warning: the release itself is done.
+fn discard_prepared(runner: &Runner, state: &mut Value, report: &mut Report) {
+    let discarded = local::discard(runner.repo, &state["plan"]);
+    if discarded.attempts > 0 {
+        let megabytes = discarded.bytes as f64 / 1e6;
+        runner.say(&format!(
+            "relkit release: removed the prepared files of {} ({} attempt(s), {megabytes:.1} \
+             MB); receipts and logs stay",
+            text(&state["plan"]["tag"]),
+            discarded.attempts
+        ));
+    }
+    if !discarded.kept.is_empty() {
+        state["candidate_files"] = "retained".into();
+    } else if discarded.attempts > 0 || !state["candidate_files"].is_null() {
+        state["candidate_files"] = "removed".into();
+    }
+    for why in discarded.kept {
+        let message = format!("prepared files stay in {why}");
+        runner.say(&format!("relkit release: {message}"));
+        report
+            .warnings
+            .push(json!({"code": "candidate_files_retained", "message": message}));
+    }
 }
 
 /// Create `log` if it is missing, readable by its owner only.

@@ -242,6 +242,7 @@ const RECORDED: &[&str] = &[
     "publication",
     "verification",
     "cleanup",
+    "candidate_files",
     "process_cleanup",
     "stage",
     "stages",

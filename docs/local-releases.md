@@ -174,10 +174,23 @@ Retain these manifests and Git tags together when moving the release history.
 Next derives its version from published manifests, not an uncompleted tag.
 Publication receipts from a different destination do not redefine this history.
 
-Candidate receipts and files are retained under
-`.git/relkit/candidates/VERSION/ATTEMPT/` for recovery. Successful publication does
-not erase the prepared source of a retry. Inspect a reported partial export stage
-before removing it; release-kit never overwrites unknown output to recover.
+Every attempt at a version keeps a receipt and a log, `ATTEMPT.json` and `ATTEMPT.log`,
+in `.git/relkit/candidates/TAG/`; its prepared files are in `ATTEMPT/` beside them until
+the publication is verified. Then `run`, `resume` or `verify`, whichever verified it,
+removes the files of all attempts at that version and keeps the receipts and logs. A
+publication that is not verified yet, or fails verification, keeps its files for a retry.
+
+- `status`, `verify` and `next` work without the files. `run` refuses such a version and
+  `resume` only verifies its publication again; both say that the files were removed.
+- `release verify TAG` also removes the files that an earlier release-kit kept for a
+  version it published.
+- Files that release-kit cannot account for stay: an attempt without a readable receipt
+  or whose preparation is not recorded as ended, a link, or a file beside the prepared
+  ones. The output names them, the JSON report has the warning
+  `candidate_files_retained`, and the release still passes.
+
+Inspect a reported partial export stage before removing it; release-kit never overwrites
+unknown output to recover.
 
 ## Optional GitHub delivery
 

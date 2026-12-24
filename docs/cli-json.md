@@ -112,8 +112,8 @@ Error codes include `invalid_arguments`, `configuration_error`, `io_error`,
 `release_pending`, `engine_cleanup_unconfirmed`, `generation_cleanup_unconfirmed`,
 `release_cleanup_unconfirmed`, `interrupted`, `not_implemented`,
 `internal_error` and fallback `command_failed`.
-`lock_retained`, `guards_not_checked`, `already_published`, `guarded_input_changed` and
-`history_stopped` are warnings.
+`lock_retained`, `guards_not_checked`, `already_published`, `guarded_input_changed`,
+`history_stopped` and `candidate_files_retained` are warnings.
 
 `release_cleanup_unconfirmed` retains the release lock and recovery evidence.
 `data.process_cleanup` and, when available, `data.release.process_cleanup` are
@@ -252,7 +252,8 @@ parses a particular tool.
 `observation: "current-run"`, receipt/log paths, tag, SHA, plan hash, recorded
 tool version, complete plan, CI identity, artifacts, stage/stages, publication,
 verification, cleanup, verification time/platform, local-change flag, retained
-scratch and, when `run --prepare` made the candidate, `preparation`. Unknown fields
+scratch, `candidate_files` (`removed` or `retained` once a verified version's locally
+prepared files were dealt with) and, when `run --prepare` made the candidate, `preparation`. Unknown fields
 are `null`. A publication may exist while verification
 fails; retained cleanup is independent of both.
 

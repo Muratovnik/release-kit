@@ -61,10 +61,12 @@ pub fn link_directory(target: &Path, link: &Path) {
 
 #[cfg(all(test, windows))]
 pub fn link_directory(target: &Path, link: &Path) {
+    // mklink reads a part of a path after a forward slash as an option.
+    let native = |path: &Path| path.to_string_lossy().replace('/', "\\");
     let status = std::process::Command::new("cmd")
         .args(["/d", "/c", "mklink", "/J"])
-        .arg(link)
-        .arg(target)
+        .arg(native(link))
+        .arg(native(target))
         .stdout(std::process::Stdio::null())
         .status()
         .expect("cmd");
