@@ -614,7 +614,7 @@ says when it passed and names its log.
 | `candidate-smoke` | Smoke commands before a tag exists |
 | `candidate-audit` | Secrets and personal traces in the files to publish, before a tag exists |
 | `annotated-tag` | Creating the tag and checking its metadata |
-| `push` | The atomic push, including any pre-push hook |
+| `push` | The atomic push, including any pre-push hook. Before it the output names [what GitHub Actions left on earlier pushes](audit.md#earlier-github-actions-runs) |
 | `publish` | Draft, upload and publication by the local GitHub or directory adapter |
 | `ci` | Waiting for the tag workflow to publish |
 | `publication-verification` | Published identity, notes, assets and checksums |

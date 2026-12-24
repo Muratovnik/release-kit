@@ -19,6 +19,7 @@
 //! | `verify-asset` | `gh release verify-asset TAG FILE --format json` |
 //! | `workflow` | `gh api repos/R/actions/workflows/FILE`, by the workflow's file name |
 //! | `workflow-runs` | `gh api repos/R/actions/workflows/ID/runs[?event=E&head_sha=SHA&per_page=N] [--paginate [--slurp]]` |
+//! | `recent-runs` | `gh api repos/R/actions/runs[?per_page=N]`: the runs of every workflow, the highest id first |
 //! | `run` | `gh api repos/R/actions/runs/ID` |
 //! | `jobs` | `gh api repos/R/actions/runs/ID/attempts/N/jobs[?per_page=N] [--paginate [--slurp]]`: the jobs of the run's latest attempt; another attempt has none modelled (404) |
 //! | `run-download` | `gh run download ID --repo R --name NAME --dir DIR`: the artifact's files into DIR |
@@ -111,6 +112,7 @@ enum Op {
         head_sha: Option<String>,
         slurp: bool,
     },
+    RecentRuns,
     Run {
         id: u64,
     },
@@ -154,6 +156,7 @@ impl Op {
             Op::VerifyAsset { .. } => "verify-asset",
             Op::Workflow { .. } => "workflow",
             Op::WorkflowRuns { .. } => "workflow-runs",
+            Op::RecentRuns => "recent-runs",
             Op::Run { .. } => "run",
             Op::Jobs { .. } => "jobs",
             Op::RunDownload { .. } => "run-download",
@@ -623,6 +626,7 @@ fn parse_api(arguments: &[String]) -> Result<(Op, Option<String>), String> {
             head_sha: filters.remove("head_sha"),
             slurp,
         },
+        ("GET", ["actions", "runs"], false) => Op::RecentRuns,
         ("GET", ["actions", "runs", run], false) => Op::Run { id: id(run)? },
         ("GET", ["actions", "runs", run, "attempts", attempt, "jobs"], false) => Op::Jobs {
             id: id(run)?,
@@ -823,6 +827,7 @@ impl World<'_> {
             "repository": {
                 "id": self.state.repository_id,
                 "full_name": self.state.repository,
+                "private": self.state.private,
             },
         })
     }
@@ -891,7 +896,7 @@ fn apply(op: &Op, world: &mut World, changes: &mut Vec<String>) -> Result<Vec<u8
                 "name": name,
                 "full_name": repository,
                 "owner": {"login": owner},
-                "private": false,
+                "private": world.state.private,
                 "html_url": format!("https://github.com/{repository}"),
             })))
         }
@@ -1136,6 +1141,14 @@ fn apply(op: &Op, world: &mut World, changes: &mut Vec<String>) -> Result<Vec<u8
             } else {
                 body(&page)
             })
+        }
+        Op::RecentRuns => {
+            let mut runs = world.runs();
+            runs.sort_by_key(|run| std::cmp::Reverse(run.id));
+            let runs: Vec<Value> = runs.iter().map(|run| world.run_json(run)).collect();
+            Ok(body(
+                &json!({"total_count": runs.len(), "workflow_runs": runs}),
+            ))
         }
         Op::Run { id } => match world.runs().iter().find(|run| run.id == *id) {
             Some(run) => Ok(body(&world.run_json(run))),
@@ -1458,7 +1471,7 @@ mod tests {
 
     #[test]
     fn the_references_actions_calls_parse_to_their_operations() {
-        let cases: [(&[&str], &str); 6] = [
+        let cases: [(&[&str], &str); 7] = [
             (
                 &[
                     "api",
@@ -1471,6 +1484,10 @@ mod tests {
                 "workflow",
             ),
             (&["api", "repos/example/project/actions/runs/35"], "run"),
+            (
+                &["api", "repos/example/project/actions/runs?per_page=100"],
+                "recent-runs",
+            ),
             (
                 &[
                     "api",

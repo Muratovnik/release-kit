@@ -953,3 +953,18 @@ the unit tests in `crates/relkit/src/exposure/release_files/tests.rs` the contai
 history see nothing a build adds.
 
 Approved by the maintainer on 2026-11-27.
+
+## <a id="dx-audit-4"></a>dx-audit-4. A push names the red runs of earlier pushes
+
+**What differs.** `audit --push`, once it passes, and the push of a release read the
+repository's GitHub Actions runs and name those that failed or reached no verdict on the
+pushed branch and on tags, each attempt once. They refuse nothing. The reference reads no
+run after a push. The cases
+`push-names-once-the-runs-of-earlier-pushes-that-failed-or-reached-no-verdict`,
+`push-says-nothing-about-the-runs-of-a-private-repository` and
+`push-passes-when-the-runs-of-earlier-pushes-cannot-be-read` hold it.
+
+**Why.** A workflow stayed red over eight releases, each of which passed its local gate,
+and nobody read it.
+
+Approved by the maintainer on 2026-12-21.

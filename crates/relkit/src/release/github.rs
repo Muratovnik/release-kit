@@ -32,6 +32,8 @@ pub struct GitHub<'a> {
     pub repo: &'a Repo<'a>,
     pub repository: String,
     pub(super) poll_deadline: Option<Instant>,
+    /// How long one read or write outside a poll may take.
+    pub(super) timeout: Duration,
 }
 
 impl<'a> GitHub<'a> {
@@ -40,6 +42,7 @@ impl<'a> GitHub<'a> {
             repo,
             repository,
             poll_deadline: None,
+            timeout: TIMEOUT,
         }
     }
 
@@ -80,7 +83,7 @@ impl<'a> GitHub<'a> {
             ("GET", Some(deadline)) => poll_ci(deadline, run, |delay| {
                 super::actions::pause(self.repo, delay)
             })?,
-            _ => run(TIMEOUT)?,
+            _ => run(self.timeout)?,
         };
         if ran.code != 0 {
             // gh writes the API's error body to standard output.
@@ -442,7 +445,14 @@ impl<'a> GitHub<'a> {
         Ok(listed(&pages, "workflow_runs"))
     }
 
-    /// The jobs of the attempt `attempt` of the run `run`.
+    /// The newest hundred runs of every workflow, newest first; none when the repository is
+    /// not there for this credential.
+    pub fn recent_runs(&self) -> Result<Vec<Value>> {
+        let page = self.api("/actions/runs?per_page=100", true, false)?;
+        Ok(listed(page.as_slice(), "workflow_runs"))
+    }
+
+    /// The jobs of the attempt `attempt` of the run whose id is `run`.
     pub fn jobs(&self, run: &Value, attempt: &Value) -> Result<Vec<Value>> {
         let suffix = format!(
             "/actions/runs/{}/attempts/{}/jobs?per_page=100",

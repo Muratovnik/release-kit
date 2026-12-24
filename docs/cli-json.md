@@ -112,7 +112,7 @@ Error codes include `invalid_arguments`, `configuration_error`, `io_error`,
 `release_pending`, `engine_cleanup_unconfirmed`, `generation_cleanup_unconfirmed`,
 `release_cleanup_unconfirmed`, `interrupted`, `not_implemented`,
 `internal_error` and fallback `command_failed`.
-`lock_retained`, `guards_not_checked`, `already_published`, `guarded_input_changed`,
+`lock_retained`, `guards_not_checked`, `already_published`, `ci_verdict`, `guarded_input_changed`,
 `history_stopped` and `candidate_files_retained` are warnings.
 
 `release_cleanup_unconfirmed` retains the release lock and recovery evidence.

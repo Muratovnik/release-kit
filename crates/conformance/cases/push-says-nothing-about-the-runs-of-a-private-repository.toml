@@ -1,0 +1,51 @@
+description = """
+A push to a private repository passes and says nothing about its GitHub Actions runs, a
+failed one among them: runs there may be blocked by billing, which is no defect."""
+
+[fixture]
+remote = true
+remote_url = "https://github.com/example/project.git"
+
+[[fixture.commits]]
+message = "feat: start the project"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = "[exposure]\n"
+
+[[fixture.commits]]
+message = "feat: change something"
+[fixture.commits.files]
+"other.txt" = "a change\n"
+
+[fixture.github]
+repository = "example/project"
+repository_id = 4242
+private = true
+
+[[fixture.github.workflows]]
+id = 7
+path = ".github/workflows/contract.yml"
+
+[[fixture.github.runs]]
+id = 33
+event = "push"
+head_sha = "${rev:refs/remotes/origin/main}"
+path = ".github/workflows/contract.yml"
+conclusion = "failure"
+jobs = [{ name = "windows", conclusion = "failure" }]
+
+[run]
+args = ["audit", "--push", "--remote", "origin", "--no-download"]
+stdin = "refs/heads/main ${rev:HEAD} refs/heads/main ${rev:refs/remotes/origin/main}\n"
+
+[run.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[expect]
+exit = 0
+stdout = ["relkit audit: passed (1 pushed commit(s) checked)"]
+stdout_absent = ["GitHub Actions"]

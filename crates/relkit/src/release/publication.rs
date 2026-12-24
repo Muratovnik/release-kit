@@ -1177,6 +1177,17 @@ fn push(
     ));
     stage(runner, path, state, "push", "running")?;
     let pushes = state["plan"]["pushes"].clone();
+    let branches: Vec<String> = pushes
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|refspec| text(refspec).split_once(":refs/heads/"))
+        .map(|(_, branch)| branch.to_owned())
+        .collect();
+    // The guard says the same into the log of this push, which nobody reads when it passes.
+    for line in super::ci_verdicts::unread(runner.repo, remote, &branches) {
+        runner.say(&format!("relkit release: {line}"));
+    }
     let mut arguments = vec!["push", "--atomic", remote];
     arguments.extend(pushes.as_array().into_iter().flatten().map(text));
     // The repository's pre-push hooks run inside this stage, so their time is its own.

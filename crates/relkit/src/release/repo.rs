@@ -594,7 +594,7 @@ fn resolved(path: &Path) -> PathBuf {
 
 /// The `OWNER/REPO` a GitHub remote URL names: `https://github.com/`, `git@github.com:`
 /// or `ssh://git@github.com/`, then one owner and one repository, `.git` dropped.
-fn github_repository(url: &str) -> Option<&str> {
+pub(super) fn github_repository(url: &str) -> Option<&str> {
     let rest = [
         "https://github.com/",
         "git@github.com:",

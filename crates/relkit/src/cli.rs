@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use clap::error::ErrorKind;
 use clap::{ArgGroup, Args, CommandFactory, Parser, Subcommand, ValueEnum};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::audit::{Console, Verdict};
 use crate::config::{self, Config};
@@ -30,6 +30,7 @@ use crate::owner;
 use crate::process;
 use crate::protect;
 use crate::release;
+use crate::storage;
 use crate::update;
 
 #[derive(Debug, Parser)]
@@ -805,6 +806,13 @@ fn push_scope(
         Ok(updates) => updates,
         Err(message) => return Some(Err(("invalid_arguments", message))),
     };
+    let branches: Vec<String> = updates
+        .iter()
+        .filter(|update| !update.deletes())
+        .filter_map(|update| update.remote_ref.strip_prefix("refs/heads/"))
+        .map(str::to_owned)
+        .collect();
+    let publishes = updates.iter().any(|update| !update.deletes());
     let run = PushAudit {
         root: &audit.root,
         remote: &audit.remote,
@@ -814,7 +822,31 @@ fn push_scope(
         console: Console { json },
         cancel: process::interrupts(),
     };
-    Some(Ok(exit_code(push::run(&run, report), json, report)))
+    let mut verdict = push::run(&run, report);
+    if publishes && matches!(verdict, Verdict::Exit(0)) {
+        verdict = earlier_verdicts(&run, &branches, report);
+    }
+    Some(Ok(exit_code(verdict, json, report)))
+}
+
+/// Say what GitHub Actions left on earlier pushes of `branches`: a push that passes is the
+/// moment somebody reads it. It never refuses the push.
+fn earlier_verdicts(audit: &PushAudit, branches: &[String], report: &mut Report) -> Verdict {
+    let Ok(root) = storage::root_spelling(audit.root) else {
+        return Verdict::Exit(0);
+    };
+    let repo = release::repo::Repo::new(root, audit.cancel);
+    let lines = release::ci_verdicts::unread(&repo, audit.remote, branches);
+    if audit.cancel.requested() {
+        return Verdict::Interrupted;
+    }
+    for line in lines {
+        audit.console.say(&format!("relkit audit: {line}"));
+        report
+            .warnings
+            .push(json!({"code": "ci_verdict", "message": line}));
+    }
+    Verdict::Exit(0)
 }
 
 /// The commit audit, when these arguments ask for it (`cli._audit_commit`): its exit

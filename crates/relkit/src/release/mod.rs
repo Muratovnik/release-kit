@@ -23,6 +23,7 @@
 pub mod actions;
 pub mod candidate;
 pub mod checks;
+pub mod ci_verdicts;
 pub mod directory;
 pub mod draft;
 pub mod feedback;

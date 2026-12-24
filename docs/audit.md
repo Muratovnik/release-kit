@@ -238,6 +238,30 @@ the whole history, so run that before publishing. An owner finding in a blob the
 destination already holds is [listed](#scopes), whether a pushed commit inherits that
 blob, a merge brings it in or a revert restores it: the push does not publish it again.
 
+### Earlier GitHub Actions runs
+
+A push that passes also says what GitHub Actions left on earlier pushes, because a run
+usually ends after everyone has stopped waiting for it. For a public repository on
+github.com relkit reads the newest hundred runs with `gh` and looks at those of the pushed
+branches and of tags, except the runs of pull requests:
+
+- `GitHub Actions is red`: a job failed, and no later run of that workflow on that ref
+  passed. The line names the jobs and the `gh run view` command that shows their log.
+- `GitHub Actions reached no verdict`: the newest run was cancelled, timed out or waits for
+  an approval, and no job of it failed.
+
+Each attempt of a run is said once, and `.git/relkit/ci-verdicts.json` keeps which. The
+lines never refuse the push; under `--json` they are `ci_verdict` warnings. A private
+repository gets no line. When the runs cannot be read within 15 seconds a call, the push
+passes and the output says so.
+
+The runs of the push itself have not ended yet, so the next push names them. Before you stop
+pushing for a while, read them yourself:
+
+```text
+gh run list --commit "$(git rev-parse HEAD)"
+```
+
 Commit scope is what the [commit guard](#repository-guard) runs on every commit. It
 judges only what the next commit adds against the [private owner
 policy](#private-owner-policy): the lines the staged diff adds, the names of paths it

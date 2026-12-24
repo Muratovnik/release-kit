@@ -33,6 +33,9 @@ pub struct Fixture {
     /// Whether the repository makes a release immutable when it is published.
     #[serde(default = "yes")]
     pub immutable_releases: bool,
+    /// Whether only its members see the repository.
+    #[serde(default)]
+    pub private: bool,
     /// What `gh --version` reports.
     #[serde(default = "gh_version")]
     pub gh_version: String,
@@ -247,6 +250,8 @@ pub struct State {
     pub repository: String,
     pub repository_id: u64,
     pub immutable_releases: bool,
+    #[serde(default)]
+    pub private: bool,
     pub gh_version: String,
     pub releases: Vec<Release>,
     pub faults: Vec<Fault>,
@@ -468,6 +473,7 @@ pub fn seed(
         repository: fixture.repository.clone(),
         repository_id: fixture.repository_id,
         immutable_releases: fixture.immutable_releases,
+        private: fixture.private,
         gh_version: fixture.gh_version.clone(),
         releases,
         faults: fixture
