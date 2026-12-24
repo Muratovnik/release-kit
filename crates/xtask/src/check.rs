@@ -15,7 +15,8 @@
 //! Every gate runs in the repository root with a temporary directory of its own as
 //! `TMPDIR`, `TEMP` and `TMP`, made below the system's canonical one, one with no link in
 //! its path, and removed after the check. A system directory the tests cannot use is
-//! refused before the first gate, and a test that depends on what lies above its
+//! refused before the first gate, as is a place where Git cannot start its shell (see
+//! [`crate::shell`]), and a test that depends on what lies above its
 //! temporary directory fails (see [`crate::temporary`]). A gate runs without the variables
 //! Cargo sets for this program, so it sees the environment of an ordinary shell. A
 //! machine without `cargo` fails the check. Each gate reports how long it took. The
@@ -39,7 +40,7 @@ use relkit::process::{self, Options, RunError, Sink};
 use relkit::storage::CacheSettings;
 
 use crate::temporary::Temporary;
-use crate::{engines, notices, search};
+use crate::{engines, notices, search, shell};
 
 /// A hosted Windows runner has taken about 30 minutes for `cargo test` alone, so one gate
 /// may take an hour.
@@ -282,7 +283,13 @@ pub fn run(root: &Path) -> i32 {
             return 1;
         }
     };
-    let code = gates(root, temporary.path());
+    let code = match shell::starts(temporary.path()) {
+        Ok(()) => gates(root, temporary.path()),
+        Err(refusal) => {
+            say(refusal);
+            1
+        }
+    };
     if let Err(kept) = temporary.remove() {
         say(kept);
     }

@@ -72,7 +72,9 @@ The gates get a temporary directory of their own, made in the system's one and r
 afterwards. Before the first gate the check refuses a system directory that cannot be
 written to, does not keep a file's mode (a Windows drive mounted in WSL without
 metadata) or lies inside a Git repository; set `TMPDIR`, or `TEMP` and `TMP` on Windows,
-to another one. The gates' directory lies below a repository with a pin made for the
+to another one. It also refuses to start where Git cannot run its shell, as in the Codex
+sandbox on Windows ([openai/codex#54449](https://github.com/openai/codex/issues/54449)):
+run it outside the sandbox. The gates' directory lies below a repository with a pin made for the
 check, so a test that depends on what is above its temporary files fails in every run.
 
 Run `cargo xtask engines` once per checkout or cache before it: the conformance
