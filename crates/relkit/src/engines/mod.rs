@@ -2,6 +2,7 @@
 
 pub mod download;
 pub mod provision;
+mod regex_cache;
 pub mod run;
 pub mod snapshot;
 pub(crate) mod unpack;
