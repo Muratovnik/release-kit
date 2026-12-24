@@ -77,6 +77,121 @@ fn tags_are_read_in_one_batch_and_an_unreadable_one_gets_gits_words() {
     );
 }
 
+/// What the reading of every blob in `inventory` reports to the content search for
+/// `value`: nothing when a blob cannot be read.
+fn holding(
+    root: &Path,
+    inventory: &BlobInventory,
+    value: &str,
+) -> mpsc::Receiver<BTreeSet<String>> {
+    let (found, matching) = mpsc::channel();
+    let objects: Vec<String> = inventory.paths.keys().cloned().collect();
+    let probe = line_probe(&[value]).expect("a probe");
+    if let Ok(blobs) = git::batch_objects(root, &objects, "blob", &Cancel::new()) {
+        let holding = blobs
+            .into_iter()
+            .filter(|(_, payload)| probe.is_match(payload))
+            .map(|(object, _)| object)
+            .collect();
+        found.send(holding).expect("the receiver");
+    }
+    matching
+}
+
+/// The probe stands in for Git's own search of every blob, so it may match more, never
+/// less: Git searches for the same names without case in text and in binary.
+#[test]
+fn the_probe_matches_every_blob_git_finds_a_line_in() {
+    let directory = tempfile::tempdir().expect("directory");
+    let root = dunce::canonicalize(directory.path()).expect("canonical");
+    let cancel = Cancel::new();
+    git_in(&root, &["init", "-q", "-b", "main"]);
+    let contents: [&[u8]; 9] = [
+        b"a SOME.service (X) line\n",
+        b"\x00\x01some.Service (x)\xff\xfe",
+        b"someXservice (x)\n",
+        "Проект Восток\n".as_bytes(),
+        "ПРОЕКТ ВОСТОК\n".as_bytes(),
+        b"d:\\\\USERS\\someone\n",
+        b"see /Home/someone\n",
+        b"C:/documents and settings/x\n",
+        b"nothing\n",
+    ];
+    let objects: Vec<String> = contents
+        .iter()
+        .map(|content| {
+            let arguments = ["hash-object", "-w", "--stdin"];
+            let written = git::run(&root, &arguments, Some(content.to_vec()), &cancel);
+            strip(&text(&written.expect("git").stdout)).to_owned()
+        })
+        .collect();
+    let literals = ["Some.service (x)", "проект восток"];
+    let probe = line_probe(&literals).expect("a probe");
+    let mut patterns = LINE_PATTERNS.map(str::to_owned).to_vec();
+    patterns.extend(literals.map(escape));
+    let expression = format!("({})\n", patterns.join("|"));
+    let names: Vec<&str> = objects.iter().map(String::as_str).collect();
+    let arguments = ["grep", "-a", "-i", "-l", "-E", "-f", "-"];
+    let found = search(
+        &root,
+        &names,
+        &arguments,
+        &[],
+        GREP_BLOBS,
+        &expression,
+        &cancel,
+    )
+    .expect("git grep");
+    let found = text(&found[0].stdout);
+    let found: HashSet<&str> = found.lines().collect();
+    // Whether Git folds the case of other letters than ASCII ones depends on its build.
+    assert!(found.len() >= 5, "{found:?}");
+    for (object, content) in objects.iter().zip(contents) {
+        let matches = probe.is_match(content);
+        assert!(
+            matches || !found.contains(object.as_str()),
+            "{}",
+            String::from_utf8_lossy(content)
+        );
+    }
+    assert!(!probe.is_match(contents[2]) && !probe.is_match(contents[8]));
+}
+
+/// A blob whose matching lines all pass is left out of the search of the trees; one this
+/// reading cannot settle as that search would stays in it.
+#[test]
+fn only_a_blob_with_a_refused_or_unsettled_line_is_searched_for_in_the_trees() {
+    let directory = tempfile::tempdir().expect("directory");
+    let root = dunce::canonicalize(directory.path()).expect("canonical");
+    let cancel = Cancel::new();
+    git_in(&root, &["init", "-q", "-b", "main"]);
+    let mut inventory = BlobInventory::default();
+    let mut objects = Vec::new();
+    for (content, paths) in [
+        (&b"proof allowed\nproof fine\n"[..], &["passes.txt"][..]),
+        (b"proof allowed\nproof refused\n", &["refused.txt"]),
+        (b"proof here\n", &["passes.md", "strict/here.md"]),
+        (b"\x00proof binary\n", &["binary.dat"]),
+        (b"proof one\rtwo\n", &["carriage-return.txt"]),
+        (b"proof colon\n", &["a:b.txt"]),
+        (b"proof quoted\n", &["\u{444}.txt"]),
+    ] {
+        let arguments = ["hash-object", "-w", "--stdin"];
+        let written = git::run(&root, &arguments, Some(content.to_vec()), &cancel).expect("git");
+        let object = strip(&text(&written.stdout)).to_owned();
+        for path in paths {
+            inventory.add(b"100644", object.clone(), (*path).to_owned());
+        }
+        objects.push(object);
+    }
+    let names: Vec<&str> = objects.iter().map(String::as_str).collect();
+    let breaks = |relative: &str, content: &str| {
+        content.ends_with("refused") || relative.starts_with("strict/")
+    };
+    let left = unsettled(&root, &names, &inventory, "proof\n", breaks, &cancel).expect("read");
+    assert_eq!(left, names[1..]);
+}
+
 #[test]
 fn the_history_grep_probes_unique_blobs_and_preserves_every_matching_tree_location() {
     let directory = tempfile::tempdir().expect("directory");
@@ -136,8 +251,18 @@ fn the_history_grep_probes_unique_blobs_and_preserves_every_matching_tree_locati
     let inventory = blob_inventory(&root, &["HEAD".into()], None, &cancel).expect("inventory");
     let revisions = git_in(&root, &["rev-list", "HEAD"]);
     let commits: Vec<&str> = revisions.lines().collect();
-    let candidates =
-        |expression| search_paths(&root, &commits, &inventory, expression, &cancel).expect("probe");
+    let candidates = |expression: &str| {
+        search_paths(
+            &root,
+            &commits,
+            &inventory,
+            &holding(&root, &inventory, expression.trim_end()),
+            expression,
+            |_, _| true,
+            &cancel,
+        )
+        .expect("probe")
+    };
     assert_eq!(
         candidates("owner-proof\n"),
         Some(vec![
@@ -181,9 +306,9 @@ fn the_history_grep_probes_unique_blobs_and_preserves_every_matching_tree_locati
             search_lines(
                 &root,
                 &commits,
-                &inventory,
-                None,
+                Files::Holding(&inventory, &holding(&root, &inventory, "owner-proof")),
                 expression,
+                |_, _| true,
                 |_| true,
                 &cancel
             )
@@ -199,9 +324,9 @@ fn the_history_grep_probes_unique_blobs_and_preserves_every_matching_tree_locati
         search_lines(
             &root,
             &commits,
-            &inventory,
-            Some(&pushed),
+            Files::Pushed(&pushed),
             expression,
+            |_, _| true,
             |_| true,
             &cancel,
         )
@@ -220,9 +345,9 @@ fn the_history_grep_probes_unique_blobs_and_preserves_every_matching_tree_locati
             search_lines(
                 &root,
                 &commits,
-                &inventory,
-                None,
+                Files::Holding(&inventory, &holding(&root, &inventory, "owner-proof")),
                 expression,
+                |_, _| true,
                 |_| false,
                 &cancel
             )
@@ -248,18 +373,26 @@ fn the_history_grep_probes_unique_blobs_and_preserves_every_matching_tree_locati
     let mut rewritten = commits.clone();
     rewritten[0] = &replacement;
     assert!(
-        search_paths(&root, &rewritten, &inventory, expression, &cancel)
-            .expect("check coverage")
-            .is_none()
+        search_paths(
+            &root,
+            &rewritten,
+            &inventory,
+            &holding(&root, &inventory, expression.trim_end()),
+            expression,
+            |_, _| true,
+            &cancel
+        )
+        .expect("check coverage")
+        .is_none()
     );
     assert_eq!(
         stdout(
             search_lines(
                 &root,
                 &rewritten,
-                &inventory,
-                None,
+                Files::Holding(&inventory, &holding(&root, &inventory, "owner-proof")),
                 expression,
+                |_, _| true,
                 |_| true,
                 &cancel
             )
@@ -274,18 +407,26 @@ fn the_history_grep_probes_unique_blobs_and_preserves_every_matching_tree_locati
         .paths
         .insert("2".repeat(40), ["fake.txt".into()].into());
     assert!(
-        search_paths(&root, &commits, &broken, expression, &cancel)
-            .expect("broken probe")
-            .is_none()
+        search_paths(
+            &root,
+            &commits,
+            &broken,
+            &holding(&root, &broken, expression.trim_end()),
+            expression,
+            |_, _| true,
+            &cancel
+        )
+        .expect("broken probe")
+        .is_none()
     );
     assert_eq!(
         stdout(
             search_lines(
                 &root,
                 &commits,
-                &broken,
-                None,
+                Files::Holding(&broken, &holding(&root, &broken, "owner-proof")),
                 expression,
+                |_, _| true,
                 |_| true,
                 &cancel
             )
@@ -311,9 +452,17 @@ fn the_history_grep_probes_unique_blobs_and_preserves_every_matching_tree_locati
         .chain(commits.iter().copied())
         .collect();
     assert!(
-        search_paths(&root, &commits_with_raw_path, &raw, expression, &cancel)
-            .expect("raw path probe")
-            .is_none()
+        search_paths(
+            &root,
+            &commits_with_raw_path,
+            &raw,
+            &holding(&root, &raw, expression.trim_end()),
+            expression,
+            |_, _| true,
+            &cancel
+        )
+        .expect("raw path probe")
+        .is_none()
     );
     let full = stdout(original(&commits_with_raw_path, expression));
     assert!(
@@ -326,9 +475,9 @@ fn the_history_grep_probes_unique_blobs_and_preserves_every_matching_tree_locati
             search_lines(
                 &root,
                 &commits_with_raw_path,
-                &raw,
-                None,
+                Files::Holding(&raw, &holding(&root, &raw, "owner-proof")),
                 expression,
+                |_, _| true,
                 |_| true,
                 &cancel
             )

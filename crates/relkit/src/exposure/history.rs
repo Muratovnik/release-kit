@@ -5,17 +5,19 @@
 //! Reading and judging every historical blob is the longest stage and needs nothing the
 //! others produce, while they mostly wait on Git, so it runs on its own thread and is
 //! collected last; its blobs are judged on the rayon pool, a bounded piece at a time.
-//! The content search over whole trees runs a few Git processes at once.
+//! The content search over whole trees runs a few Git processes at once, and only for the
+//! paths of a blob that holds a line the rules refuse, which that reading tells it.
 //!
 //! The owner policy's findings in history the remote already holds are taken by
 //! [`PublishedFindings`] where they are found, by object, instead of failing.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Mutex, mpsc};
 
 use rayon::prelude::*;
+use regex::bytes::{Regex, RegexBuilder};
 
 use super::payload::{self, Checks, Details};
 use super::published::{Published, PublishedFindings};
@@ -44,6 +46,14 @@ pub const HISTORY_REFS: [&str; 8] = [
     "--glob=refs/changes/*",
     "--glob=refs/notes/*",
 ];
+
+/// The revisions one push publishes, or the whole publishable history.
+fn selected(scope: Option<&PushScope>) -> Vec<String> {
+    match scope {
+        Some(scope) => scope.revisions.clone(),
+        None => HISTORY_REFS.map(str::to_owned).into(),
+    }
+}
 
 /// The refs whose names and objects a public remote can expose.
 const PUBLIC_REF_PREFIXES: [&str; 8] = [
@@ -504,10 +514,7 @@ impl<'p> History<'p> {
         listed: Option<&PublishedFindings>,
         cancel: &Cancel,
     ) -> Result<Vec<String>, Fault> {
-        let revisions: Vec<String> = match scope {
-            Some(scope) => scope.revisions.clone(),
-            None => HISTORY_REFS.iter().map(|item| (*item).to_owned()).collect(),
-        };
+        let revisions = selected(scope);
         let mut failures = precondition_failures(root, scope.is_none(), cancel)?;
         let mut inventory = match blob_inventory(
             root,
@@ -523,10 +530,22 @@ impl<'p> History<'p> {
             inventory.covered_commits = None;
         }
         let stop = AtomicBool::new(false);
+        let probe = line_probe(&self.line_literals());
         let (rest, blobs) = std::thread::scope(|threads| {
-            let blobs =
-                threads.spawn(|| self.blob_failures(root, &inventory, listed, &stop, cancel));
-            let rest = self.metadata_failures(root, &revisions, scope, &inventory, listed, cancel);
+            let (found, matching) = mpsc::channel();
+            let blobs = threads.spawn({
+                let (inventory, probe, stop) = (&inventory, probe.as_ref(), &stop);
+                move || {
+                    self.blob_failures(root, inventory, probe, stop, listed, cancel)
+                        .map(|(failures, matching)| {
+                            if let Some(matching) = matching {
+                                let _ = found.send(matching);
+                            }
+                            failures
+                        })
+                }
+            });
+            let rest = self.metadata_failures(root, scope, &inventory, &matching, listed, cancel);
             if !matches!(rest, Ok((_, true))) {
                 stop.store(true, Ordering::SeqCst);
             }
@@ -564,12 +583,13 @@ impl<'p> History<'p> {
     fn metadata_failures(
         &self,
         root: &Path,
-        revisions: &[String],
         scope: Option<&PushScope>,
         inventory: &BlobInventory,
+        matching: &mpsc::Receiver<BTreeSet<String>>,
         listed: Option<&PublishedFindings>,
         cancel: &Cancel,
     ) -> Result<(Vec<String>, bool), Fault> {
+        let revisions = &selected(scope);
         let history_paths = inventory.path_names();
         let mut failures = self.path_failures(&history_paths, listed);
         failures.extend(self.reference_failures(root, scope, cancel)?);
@@ -595,8 +615,11 @@ impl<'p> History<'p> {
         };
         let commits: Vec<&str> = reachable.iter().map(String::as_str).collect();
         failures.extend(self.header_failures(root, &commits, &exempt, listed, cancel)?);
-        let in_scope = scope.is_some().then_some(&history_paths);
-        failures.extend(self.line_failures(root, &commits, inventory, in_scope, listed, cancel)?);
+        let files = match scope {
+            Some(_) => Files::Pushed(&history_paths),
+            None => Files::Holding(inventory, matching),
+        };
+        failures.extend(self.line_failures(root, &commits, files, listed, cancel)?);
         Ok((failures, true))
     }
 
@@ -906,6 +929,37 @@ impl<'p> History<'p> {
         Ok(failures)
     }
 
+    /// The names the content search looks for beside [`LINE_PATTERNS`].
+    fn line_literals(&self) -> Vec<&str> {
+        let owner = &self.policy.rules;
+        let providers = &self.policy.config.exposure.providers;
+        owner
+            .private_values
+            .iter()
+            .chain(&owner.owner_workflows)
+            .chain(providers.iter().map(|provider| &provider.name))
+            .map(String::as_str)
+            .collect()
+    }
+
+    /// The rules of the file `relative` one line of it breaks.
+    fn line_kinds(&self, relative: &str, content: &str) -> BTreeSet<String> {
+        if self.scan.declarations.excluded(relative) {
+            return rules::kinds_in_text(content, &self.scan.owner_text_options(relative))
+                .into_iter()
+                .filter(|kind| OWNER_PRIVACY_KINDS.contains(&kind.as_str()))
+                .collect();
+        }
+        let options = TextOptions {
+            private_patterns: &[],
+            forbid_ai_attribution: false,
+            forbid_internal_planning: false,
+            forbid_machine_observations: false,
+            ..self.scan.text_options(relative)
+        };
+        rules::kinds_in_text(content, &options)
+    }
+
     /// The lines of every commit's tree a content search finds, judged by the rules of
     /// their file. A line the owner policy flags in a commit the remote does not hold
     /// still comes from content it holds when that commit inherits the file's blob
@@ -914,26 +968,12 @@ impl<'p> History<'p> {
         &self,
         root: &Path,
         commits: &[&str],
-        inventory: &BlobInventory,
-        in_scope: Option<&BTreeSet<&str>>,
+        files: Files,
         listed: Option<&PublishedFindings>,
         cancel: &Cancel,
     ) -> Result<Vec<String>, Fault> {
-        let owner = &self.policy.rules;
-        let mut patterns: Vec<String> = vec![
-            r"[A-Za-z]:[\\/]+(Users|Documents and Settings)[\\/]+".into(),
-            "/(Users|home)/".into(),
-        ];
-        patterns.extend(owner.private_values.iter().map(|name| escape(name)));
-        patterns.extend(owner.owner_workflows.iter().map(|name| escape(name)));
-        patterns.extend(
-            self.policy
-                .config
-                .exposure
-                .providers
-                .iter()
-                .map(|provider| escape(&provider.name)),
-        );
+        let mut patterns: Vec<String> = LINE_PATTERNS.map(str::to_owned).into();
+        patterns.extend(self.line_literals().into_iter().map(escape));
         // One line of standard input, never an argument: the expression carries the
         // owner's private values, and a command line shows in process lists and Git
         // trace logs. No value holds a line break (every source refuses one), so it
@@ -942,9 +982,9 @@ impl<'p> History<'p> {
         let searches = search_lines(
             root,
             commits,
-            inventory,
-            in_scope,
+            files,
             &expression,
+            |relative, content| !self.line_kinds(relative, content).is_empty(),
             |relative| {
                 rules::kinds_in_path(relative, &self.scan.path_options()).is_empty()
                     && rules::kinds_in_text(relative, &self.scan.text_options(relative)).is_empty()
@@ -972,26 +1012,12 @@ impl<'p> History<'p> {
                 let [commit, relative, number, content] = fields[..] else {
                     continue;
                 };
-                if in_scope.is_some_and(|paths| !paths.contains(relative)) {
+                if matches!(files, Files::Pushed(paths) if !paths.contains(relative)) {
                     // The tree of a pushed commit also holds files the remote already
                     // has, which this push neither adds nor changes.
                     continue;
                 }
-                let kinds: BTreeSet<String> = if self.scan.declarations.excluded(relative) {
-                    rules::kinds_in_text(content, &self.scan.owner_text_options(relative))
-                        .into_iter()
-                        .filter(|kind| OWNER_PRIVACY_KINDS.contains(&kind.as_str()))
-                        .collect()
-                } else {
-                    let options = TextOptions {
-                        private_patterns: &[],
-                        forbid_ai_attribution: false,
-                        forbid_internal_planning: false,
-                        forbid_machine_observations: false,
-                        ..self.scan.text_options(relative)
-                    };
-                    rules::kinds_in_text(content, &options)
-                };
+                let kinds = self.line_kinds(relative, content);
                 for kind in kinds {
                     if let Some(listed) = listed
                         && listed.lists(&kind)
@@ -1036,18 +1062,20 @@ impl<'p> History<'p> {
     }
 
     /// `audit._blob_history_failures`: the content of every blob in history, each read
-    /// once and judged under every path it appears under. `stop` ends the scan between
-    /// pieces, when its answer is no longer wanted.
+    /// once and judged under every path it appears under, and once all are read, those
+    /// `probe` matches. `stop` ends the scan between pieces, when its answer is no longer
+    /// wanted.
     fn blob_failures(
         &self,
         root: &Path,
         inventory: &BlobInventory,
-        listed: Option<&PublishedFindings>,
+        probe: Option<&Regex>,
         stop: &AtomicBool,
+        listed: Option<&PublishedFindings>,
         cancel: &Cancel,
-    ) -> Result<Vec<String>, Fault> {
+    ) -> Result<(Vec<String>, Option<BTreeSet<String>>), Fault> {
         if inventory.paths.is_empty() {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), None));
         }
         let normal: Vec<&String> = inventory
             .paths
@@ -1063,7 +1091,7 @@ impl<'p> History<'p> {
             .collect();
         let sized = match sizes(root, &normal, cancel) {
             Ok(sized) => sized,
-            Err(Fault::Failed(message)) => return Ok(vec![message]),
+            Err(Fault::Failed(message)) => return Ok((vec![message], None)),
             Err(fault) => return Err(fault),
         };
         let mut failures: Vec<String> = inventory
@@ -1077,32 +1105,42 @@ impl<'p> History<'p> {
             .iter()
             .map(|(object, size)| (object.as_str(), *size))
             .collect();
+        let mut matching = BTreeSet::new();
         for batch in git::batches(&sized) {
             if stop.load(Ordering::SeqCst) {
-                return Ok(failures);
+                return Ok((failures, None));
             }
             if cancel.requested() {
                 return Err(Fault::Interrupted);
             }
             let blobs = match git::batch_objects(root, &batch, "blob", cancel) {
                 Ok(blobs) => blobs,
-                Err(Fault::Failed(message)) => return Ok(vec![message]),
+                Err(Fault::Failed(message)) => return Ok((vec![message], None)),
                 Err(fault) => return Err(fault),
             };
             if blobs.iter().any(|(object, payload)| {
                 expected.get(object.as_str()) != Some(&(payload.len() as u64))
             }) {
-                return Ok(vec![
-                    "Git history object size inventory disagrees with blob data".into(),
-                ]);
+                let message = "Git history object size inventory disagrees with blob data";
+                return Ok((vec![message.into()], None));
             }
-            let judged: Vec<Vec<String>> = blobs
+            let judged: Vec<(Vec<String>, bool)> = blobs
                 .par_iter()
-                .map(|(object, payload)| self.judge_blob(object, payload, inventory, listed))
+                .map(|(object, payload)| {
+                    (
+                        self.judge_blob(object, payload, inventory, listed),
+                        probe.is_some_and(|probe| probe.is_match(payload)),
+                    )
+                })
                 .collect();
-            failures.extend(judged.into_iter().flatten());
+            for ((object, _), (found, matches)) in blobs.into_iter().zip(judged) {
+                failures.extend(found);
+                if matches {
+                    matching.insert(object);
+                }
+            }
         }
-        Ok(failures)
+        Ok((failures, probe.map(|_| matching)))
     }
 
     /// One blob's findings under each of its paths: an excluded path by the owner's
@@ -1297,16 +1335,53 @@ fn sizes(root: &Path, objects: &[&String], cancel: &Cancel) -> Result<Vec<(Strin
     Ok(sized)
 }
 
+/// What the content search looks for beside the names a policy declares, as an extended
+/// regular expression and as the `regex` crate reads it alike.
+const LINE_PATTERNS: [&str; 2] = [
+    r"[A-Za-z]:[\\/]+(Users|Documents and Settings)[\\/]+",
+    "/(Users|home)/",
+];
+
+/// Matches every blob that holds a line the content search for `literals` reports, and
+/// perhaps more: it folds the case of every letter, and Git may fold only ASCII ones.
+fn line_probe(literals: &[&str]) -> Option<Regex> {
+    let patterns: Vec<String> = LINE_PATTERNS
+        .map(str::to_owned)
+        .into_iter()
+        .chain(literals.iter().map(|literal| regex::escape(literal)))
+        .collect();
+    // An expression too large to build leaves the search as it is without a probe.
+    RegexBuilder::new(&patterns.join("|"))
+        .case_insensitive(true)
+        .build()
+        .ok()
+}
+
+/// The files the content search of the commits' trees is about.
+#[derive(Clone, Copy)]
+enum Files<'a> {
+    /// Those a push adds or changes; the lines of any other are not its own.
+    Pushed(&'a BTreeSet<&'a str>),
+    /// Every file. Of those in the inventory only the paths of the blobs that the reading
+    /// of history reports here, when it could read them all, can hold a matching line.
+    Holding(&'a BlobInventory, &'a mpsc::Receiver<BTreeSet<String>>),
+}
+
 /// A full diff walk records every blob/path pair when it first appears. With the
-/// same commits and no gitlinks, no other file can match the tree grep. Probe each
-/// distinct object as text with Git's own regex, so even binary classification
-/// overridden by path attributes cannot conceal a candidate. The original tree
-/// grep still supplies the locations, applies attributes and decides the verdict.
+/// same commits and no gitlinks, no other file can match the tree grep than those of
+/// the `matching` blobs. The bytes of each were probed, so even a binary classification
+/// or one overridden by path attributes cannot conceal a candidate. An object whose every
+/// matching line breaks no rule, as `breaks` tells for each of its paths, is no
+/// candidate either: its line would be judged alike in each of the trees that hold it.
+/// The original tree grep still supplies the locations, applies attributes and decides
+/// the verdict.
 fn search_paths<'a>(
     root: &Path,
     commits: &[&str],
     inventory: &'a BlobInventory,
+    matching: &mpsc::Receiver<BTreeSet<String>>,
     expression: &str,
+    breaks: impl Fn(&str, &str) -> bool,
     cancel: &Cancel,
 ) -> Result<Option<Vec<&'a str>>, Fault> {
     let Some(covered) = &inventory.covered_commits else {
@@ -1319,45 +1394,104 @@ fn search_paths<'a>(
     {
         return Ok(None);
     }
-    let objects: Vec<&str> = inventory.paths.keys().map(String::as_str).collect();
-    let results = match search(
+    let Ok(matching) = matching.recv() else {
+        return Ok(None);
+    };
+    let Some(hits) = matching
+        .iter()
+        .map(|object| inventory.paths.get_key_value(object))
+        .map(|known| known.map(|(object, _)| object.as_str()))
+        .collect::<Option<Vec<&str>>>()
+    else {
+        return Ok(None);
+    };
+    let candidates = match unsettled(root, &hits, inventory, expression, breaks, cancel) {
+        Ok(candidates) => candidates,
+        Err(Fault::Failed(_)) => hits,
+        Err(fault) => return Err(fault),
+    };
+    Ok(path_arguments(
+        candidates
+            .into_iter()
+            .flat_map(|object| &inventory.paths[object])
+            .map(String::as_str),
+    ))
+}
+
+/// The `objects` a search of the trees may still report: all but those whose matching
+/// lines, read here once for each object, break no rule under any of its paths. What
+/// this reading cannot settle as the tree search would read it stays: an object Git takes
+/// for binary, a line that holds a line break of its own, and a path Git quotes or whose
+/// colon hides where the line starts.
+fn unsettled<'a>(
+    root: &Path,
+    objects: &[&'a str],
+    inventory: &BlobInventory,
+    expression: &str,
+    breaks: impl Fn(&str, &str) -> bool,
+    cancel: &Cancel,
+) -> Result<Vec<&'a str>, Fault> {
+    let plain = |path: &String| {
+        path.bytes()
+            .all(|byte| matches!(byte, b' '..=b'~') && !b":\"\\".contains(&byte))
+    };
+    let readable: Vec<&str> = objects
+        .iter()
+        .copied()
+        .filter(|object| inventory.paths[*object].iter().all(plain))
+        .collect();
+    let results = search(
         root,
-        &objects,
-        &["grep", "-a", "-i", "-l", "-z", "-E", "-f", "-"],
+        &readable,
+        &["grep", "-I", "-i", "-n", "-E", "-f", "-"],
         &[],
         GREP_BLOBS,
         expression,
         cancel,
-    ) {
-        Ok(results) => results,
-        Err(Fault::Failed(_)) => return Ok(None),
-        Err(fault) => return Err(fault),
-    };
-    let mut paths = BTreeSet::new();
+    )?;
+    let readable: HashSet<&str> = readable.into_iter().collect();
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut kept: HashSet<&str> = HashSet::new();
+    // Versions of one file share most of their lines.
+    let mut judged: HashMap<(&str, String), bool> = HashMap::new();
     for result in &results {
-        let hits = match (
-            result.code,
-            result.stdout.as_slice(),
-            result.stderr.as_slice(),
-        ) {
-            (1, [], []) => continue,
-            (0, hits, []) if hits.len() > 1 => hits.strip_suffix(b"\0"),
-            _ => None,
-        };
-        let Some(hits) = hits else {
-            return Ok(None);
-        };
-        for object in hits.split(|byte| *byte == 0) {
-            let Some(relatives) = std::str::from_utf8(object)
-                .ok()
-                .and_then(|object| inventory.paths.get(object))
-            else {
-                return Ok(None);
+        if !grep_succeeded(result) {
+            return Ok(objects.to_vec());
+        }
+        let stdout = text(&result.stdout);
+        let mut current = None;
+        for line in splitlines(&stdout) {
+            let fields: Vec<&str> = line.splitn(3, ':').collect();
+            let named = match fields[..] {
+                [object, number, content] if number.bytes().all(|byte| byte.is_ascii_digit()) => {
+                    readable.get(object).map(|object| (*object, content))
+                }
+                _ => None,
             };
-            paths.extend(relatives.iter().map(String::as_str));
+            let Some((object, content)) = named else {
+                let Some(object) = current else {
+                    return Ok(objects.to_vec());
+                };
+                kept.insert(object);
+                continue;
+            };
+            current = Some(object);
+            seen.insert(object);
+            for relative in &inventory.paths[object] {
+                let broken = *judged
+                    .entry((relative.as_str(), content.to_owned()))
+                    .or_insert_with(|| breaks(relative, content));
+                if broken {
+                    kept.insert(object);
+                }
+            }
         }
     }
-    Ok(path_arguments(paths))
+    Ok(objects
+        .iter()
+        .copied()
+        .filter(|object| !seen.contains(object) || kept.contains(object))
+        .collect())
 }
 
 /// `paths`, each once and sorted, as literal arguments of a Git search, or `None` when
@@ -1392,18 +1526,20 @@ fn grep_succeeded(result: &git::Output) -> bool {
 fn search_lines(
     root: &Path,
     commits: &[&str],
-    inventory: &BlobInventory,
-    in_scope: Option<&BTreeSet<&str>>,
+    files: Files,
     expression: &str,
+    breaks: impl Fn(&str, &str) -> bool,
     can_name_path: impl Fn(&str) -> bool,
     cancel: &Cancel,
 ) -> Result<Vec<git::Output>, Fault> {
     let arguments = ["grep", "-I", "-i", "-n", "-E", "-f", "-"];
     // A push is judged by the lines of the files it adds or changes, so only those are
     // searched in its commits' trees.
-    let paths = match in_scope {
-        Some(paths) => path_arguments(paths.iter().copied()),
-        None => search_paths(root, commits, inventory, expression, cancel)?,
+    let paths = match files {
+        Files::Pushed(paths) => path_arguments(paths.iter().copied()),
+        Files::Holding(inventory, matching) => search_paths(
+            root, commits, inventory, matching, expression, breaks, cancel,
+        )?,
     };
     // A name flagged by the publication rules can itself carry a private value.
     if let Some(paths) = paths
