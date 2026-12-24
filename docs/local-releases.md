@@ -111,7 +111,8 @@ A passing rehearsal creates no candidate. Prepare still runs the whole gate.
 With `publisher = "github-actions"` the release workflow builds the candidate, and
 rehearse refuses.
 
-Prepare runs checks, publication audits, build and smoke before creating a release
+Prepare runs checks, publication audits, build, smoke and the
+[audit of the built files](#what-the-built-files-are-judged-for) before creating a release
 tag. Its receipt binds source SHA, settings, version and all file sizes/digests.
 Each failed preparation retains its attempt and can retry the same version.
 A failed check is reported with the command as written in `relkit.toml`, its exit code
@@ -143,6 +144,32 @@ explicitly as `notes --draft --from-tag TAG`; the newest Git tag may be an
 abandoned attempt. For example, after `0.9.0`,
 `relkit notes 1.0.0 --draft --from-tag v0.9.0` drafts the complete range. Review,
 update and commit the changelog before planning again.
+
+### What the built files are judged for
+
+The publication audits judge the source and its history. A build can add what no source
+file holds, such as a generated file with a token or a path of your machine compiled into
+a program. The stage `candidate-audit` therefore opens the prepared files before the tag
+exists, for every publisher, and refuses the release when it finds:
+
+| Found | By |
+|---|---|
+| a private value, workflow name or pattern of the owner policy, in content or a file name | the owner policy, when one applies |
+| a path in the home directory of the user who runs `relkit` | the account name; `runner`, other shared accounts and `[exposure] allowed_users` do not count |
+| a secret | Betterleaks with the project's own policy; in programs, only what it reports with high confidence |
+
+It reads files, ZIP, tar and gzip archives, archives nested in them, and the printable
+text in programs. A file identical to a committed one is passed over, because the source
+audits judged it under the project's exclusions. An archive that is damaged, nested more
+than four deep or too large to unpack refuses the release.
+
+It does not open xz, bzip2, zstd, 7z, RAR and Cabinet files or Inno Setup and NSIS
+installers. The output names each such file. Check what goes into an installer in the
+project's own `build` or `smoke`.
+
+The refusal names the file as `ASSET/MEMBER`. Fix the build rather than the archive, for
+example with a compiler option that removes source paths. A false secret is allowed in the
+Betterleaks policy, as in the source.
 
 ### One invocation
 
@@ -176,6 +203,7 @@ dependencies, tools, the environment and the owner policy can differ at the same
 | `local-checks` | also the interpreter `{python}` stands for and what `[release.reuse]` declares |
 | `worktree-audit` | also the engines and the `RELKIT_*`, `BETTERLEAKS_*`, `GITLEAKS_*`, `LYCHEE_*` and `GIT_CONFIG*` variables |
 | `history-audit` | the same as `worktree-audit`, and every ref |
+| `candidate-audit` | the same as `worktree-audit`, every prepared file and the account names |
 
 The audits need no configuration. `relkit` cannot know what your checks read, so they run
 every time until the project declares it, in full:

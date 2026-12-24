@@ -31,8 +31,8 @@ use super::scratch::Scratch;
 use super::semver::Version;
 use super::state::{self, Layout, release_view, save, validate_saved_plan};
 use super::{
-    Action, Error, Published, Publisher, Request, Result, feedback, local, refused, republish,
-    shown, utc_now, versions,
+    Action, Error, Published, Publisher, Request, Result, feedback, files_audit, local, refused,
+    republish, shown, utc_now, versions,
 };
 use crate::canonical;
 use crate::config::release::filename;
@@ -45,15 +45,24 @@ use crate::text::unicode::casefold;
 
 /// The stages a run performs, in order, as the receipt records them; `ci` only for the
 /// hosted publisher.
-const STAGE_ORDER: [&str; 8] = [
+const STAGE_ORDER: [&str; 9] = [
     "local-checks",
     "worktree-audit",
     "history-audit",
+    "candidate-audit",
     "annotated-tag",
     "push",
     "ci",
     "publication-verification",
     "application-smoke",
+];
+
+/// The stages before the tag, which a preparation in the same invocation went through.
+const GATE: [&str; 4] = [
+    "local-checks",
+    "worktree-audit",
+    "history-audit",
+    "candidate-audit",
 ];
 
 fn text(value: &Value) -> &str {
@@ -1016,7 +1025,7 @@ fn prepare(
                 if held.is_some() {
                     clean(repo, sha)?;
                     require_guard(repo, &release)?;
-                    for name in ["local-checks", "worktree-audit", "history-audit"] {
+                    for name in GATE {
                         stage(runner, path, state, name, "passed")?;
                     }
                     Ok(())
@@ -1039,7 +1048,7 @@ fn prepare(
             // it ends with are repeated before the tag.
             clean(repo, sha)?;
             require_guard(repo, &release)?;
-            for name in ["local-checks", "worktree-audit", "history-audit"] {
+            for name in GATE {
                 stage(runner, path, state, name, "passed")?;
             }
         } else {
@@ -1051,8 +1060,27 @@ fn prepare(
                 &mut |name, status| stage(runner, path, state, name, status),
             )?;
         }
-        local::load(repo, &plan)?;
         store.preflight(repo)?;
+    }
+    if !checked && held.is_none() {
+        // The plan names the files that were loaded or downloaded, by their digests.
+        let directory = match &candidate_assets {
+            Some(directory) => directory.clone(),
+            None => local::load(repo, &plan)?,
+        };
+        let files = plan["candidate"]["files"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        files_audit::audit(
+            runner,
+            &plan,
+            &directory,
+            &files,
+            no_download,
+            &mut |name, status| stage(runner, path, state, name, status),
+        )?;
+        clean(repo, sha)?;
     }
     runner.stage("preflight", || {
         let refs = publication_refs(repo, &release)?;
@@ -1174,7 +1202,7 @@ fn push(
 }
 
 /// The sizes of the blobs of the tree at `sha`, by object id.
-fn blob_sizes(repo: &Repo, sha: &str) -> Result<BTreeMap<String, u64>> {
+pub(super) fn blob_sizes(repo: &Repo, sha: &str) -> Result<BTreeMap<String, u64>> {
     let listed = repo.call(
         "git",
         &["ls-tree", "-r", "-z", "--long", "--full-tree", sha],
@@ -1754,6 +1782,7 @@ mod tests {
                 "local-checks",
                 "worktree-audit",
                 "history-audit",
+                "candidate-audit",
                 "annotated-tag",
                 "push",
                 "publication-verification",
@@ -1839,12 +1868,12 @@ mod tests {
     }
 
     #[test]
-    fn a_local_run_counts_seven_stages_and_a_hosted_one_eight() {
+    fn a_local_run_counts_eight_stages_and_a_hosted_one_nine() {
         let local = json!({"plan": {"settings": {"publisher": "directory"}}});
-        assert_eq!(stages_of(&local).len(), 7);
+        assert_eq!(stages_of(&local).len(), 8);
         assert!(!stages_of(&local).contains(&"ci"));
         let hosted = json!({"plan": {"settings": {"publisher": "github-actions"}}});
-        assert_eq!(stages_of(&hosted).len(), 8);
+        assert_eq!(stages_of(&hosted).len(), 9);
     }
 
     #[test]

@@ -78,6 +78,36 @@ pub fn betterleaks(
     )
 }
 
+/// Scan the files a release publishes, written below the snapshot, with Betterleaks under
+/// the worktree's policy `config` or the engine's default rules. `sure` keeps only what
+/// the engine reports with high confidence, for text taken out of binary content, where
+/// the words around a value are chance. Returns the engine's exit code and what it wrote,
+/// which goes nowhere else.
+pub fn betterleaks_files(
+    executable: &Path,
+    config: &str,
+    sure: bool,
+    context: &mut Context,
+) -> Result<(i64, Vec<u8>), Fault> {
+    let mut command = betterleaks_command(executable, config, Scope::Worktree, context)?;
+    if sure {
+        command.args(["--confidence", "high"]);
+    }
+    command
+        .arg("dir")
+        .arg(context.snapshot)
+        .current_dir(context.root);
+    context.stdout = Sink::Capture;
+    let deadline = Instant::now() + TIMEOUT;
+    run_kept(
+        context,
+        command,
+        (BETTERLEAKS, BETTERLEAKS_FINDINGS_EXIT),
+        "runtime-betterleaks",
+        deadline,
+    )
+}
+
 /// Scan the commits `log_opts` selects, as `git log` options, with Betterleaks in its
 /// Git mode, under the worktree's policy `config` or the engine's default rules.
 /// Returns the engine's exit code. The snapshot is not read.
@@ -297,11 +327,23 @@ pub fn lychee_inputs(paths: &[&GitPath]) -> (Vec<Vec<u8>>, Vec<Vec<Vec<u8>>>) {
 /// operational failure keeps as the diagnostic.
 fn run_owned(
     context: &mut Context,
+    command: Command,
+    engine: (&str, i64),
+    runtime_name: &str,
+    deadline: Instant,
+) -> Result<i64, Fault> {
+    run_kept(context, command, engine, runtime_name, deadline).map(|(code, _)| code)
+}
+
+/// [`run_owned`] with what the engine wrote on both streams when the context captures its
+/// standard output.
+fn run_kept(
+    context: &mut Context,
     mut command: Command,
     (engine, findings_exit): (&str, i64),
     runtime_name: &str,
     deadline: Instant,
-) -> Result<i64, Fault> {
+) -> Result<(i64, Vec<u8>), Fault> {
     let runtime = context.workspace.child(runtime_name)?;
     std::fs::create_dir(&runtime)
         .map_err(|error| Fault::Failed(format!("{}: {error}", runtime.display())))?;
@@ -326,12 +368,18 @@ fn run_owned(
         timeout,
         stdin: None,
         stdout: context.stdout,
-        stderr: Sink::Stderr,
+        stderr: match context.stdout {
+            Sink::Capture => Sink::Capture,
+            _ => Sink::Stderr,
+        },
         cancel: context.cancel,
     };
     let program = command.get_program().to_owned();
-    let code = match process::run(command, options) {
-        Ok(finished) => finished.returncode(),
+    let (code, output) = match process::run(command, options) {
+        Ok(finished) => (
+            finished.returncode(),
+            [finished.stdout, finished.stderr].concat(),
+        ),
         Err(RunError::TimedOut) => return Err(timed_out()),
         Err(RunError::Spawn(error) | RunError::Io(error)) => {
             return Err(Fault::Failed(format!(
@@ -349,7 +397,7 @@ fn run_owned(
     } else if let Some(regex_cache) = &regex_cache {
         regex_cache.publish(&runtime);
     }
-    Ok(code)
+    Ok((code, output))
 }
 
 #[cfg(test)]

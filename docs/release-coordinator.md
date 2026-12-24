@@ -221,7 +221,8 @@ relkit release run v1.0.0 --publish --plan-hash REVIEWED_SHA256
 Dispatch requires the workflow on the default branch. Publishing the source branch
 is a separate owner action; preparation never pushes it or dispatches CI implicitly.
 Preparation downloads the complete candidate, runs the existing local checks and
-audits plus smoke from pinned source, and saves an attempt receipt without making a
+audits plus smoke from pinned source, opens the files for
+[secrets and personal traces](local-releases.md#what-the-built-files-are-judged-for), and saves an attempt receipt without making a
 tag. Repeat the same version after failure, even with a new source commit. Successful
 preparation is reused only by an identical plan; changed source, policy, predecessor
 or host requires preparation again. Each attempt remains under the project's
@@ -611,6 +612,7 @@ says when it passed and names its log.
 | `build` | The project's `build` commands (local preparation) |
 | `candidate-download` | Downloading the CI candidate artifact |
 | `candidate-smoke` | Smoke commands before a tag exists |
+| `candidate-audit` | Secrets and personal traces in the files to publish, before a tag exists |
 | `annotated-tag` | Creating the tag and checking its metadata |
 | `push` | The atomic push, including any pre-push hook |
 | `publish` | Draft, upload and publication by the local GitHub or directory adapter |

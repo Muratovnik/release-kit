@@ -3,6 +3,8 @@
 //! the same on every platform and need no interpreter:
 //!
 //! - `write PATH TEXT`: write TEXT to PATH, creating its directories;
+//! - `zip PATH MEMBER TEXT...`: write a ZIP archive to PATH with one member, MEMBER, that
+//!   holds the TEXTs joined, so a fixture can make in a build what it must not commit;
 //! - `zeroes PATH BYTES`: write up to 32 MiB of zeroes to PATH;
 //! - `copy FROM TO`: copy a file, creating the directories of TO;
 //! - `executable PATH`: give a file mode 0755 where files have a mode, as `chmod 755`;
@@ -39,6 +41,10 @@ fn main() -> ExitCode {
     let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let outcome = match words.as_slice() {
         ["write", path, text] => write(Path::new(path), text.as_bytes()),
+        ["zip", path, member, texts @ ..] if !texts.is_empty() => {
+            archive(member, texts.concat().as_bytes())
+                .and_then(|bytes| write(Path::new(path), &bytes))
+        }
         ["zeroes", path, count] => match count.parse::<usize>() {
             Ok(size) if size <= 32 * 1024 * 1024 => write(Path::new(path), &vec![0; size]),
             _ => return refuse(NAME, "zeroes needs a byte count up to 32 MiB"),
@@ -83,8 +89,8 @@ fn main() -> ExitCode {
         _ => {
             return refuse(
                 NAME,
-                "not a modelled command: write, zeroes, copy, executable, rename, remove, fail, \
-                 fail-if, sleep, detach, expect-file or print-env",
+                "not a modelled command: write, zip, zeroes, copy, executable, rename, remove, \
+                 fail, fail-if, sleep, detach, expect-file or print-env",
             );
         }
     };
@@ -126,6 +132,21 @@ fn detach(seconds: &str) -> Result<(), String> {
         .spawn()
         .map(drop)
         .map_err(|error| format!("cannot start a detached sleep: {error}"))
+}
+
+/// A ZIP archive with the one member `name`.
+fn archive(name: &str, content: &[u8]) -> Result<Vec<u8>, String> {
+    use std::io::Write as _;
+    let failed = |error: &dyn std::fmt::Display| format!("cannot make an archive: {error}");
+    let mut archive = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    archive
+        .start_file(name, zip::write::SimpleFileOptions::default())
+        .map_err(|error| failed(&error))?;
+    archive.write_all(content).map_err(|error| failed(&error))?;
+    archive
+        .finish()
+        .map(std::io::Cursor::into_inner)
+        .map_err(|error| failed(&error))
 }
 
 fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {

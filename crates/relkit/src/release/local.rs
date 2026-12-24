@@ -28,7 +28,9 @@ use super::scratch::Scratch;
 use super::semver::Version;
 use super::state::save;
 use super::versions::truthy;
-use super::{Error, Published, Publisher, Result, draft, publication, refused, utc_now};
+use super::{
+    Error, Published, Publisher, Result, draft, files_audit, publication, refused, utc_now,
+};
 use crate::canonical;
 use crate::output::Report;
 use crate::storage;
@@ -456,6 +458,9 @@ fn build(
         .and_then(|()| std::fs::create_dir(attempt_folder))
         .map_err(|error| refused(format!("{}: {error}", attempt_folder.display())))?;
     let files = build_and_smoke(runner, plan, &snapshot, directory, &temporary)?;
+    files_audit::audit(runner, plan, directory, &files, no_download, &mut |_, _| {
+        Ok(())
+    })?;
     clean(runner.repo, plan["sha"].as_str())?;
     let version = text(&plan["version"]).to_owned();
     let replanned = runner.stage("preflight", || planning::plan(runner, &version, false))?;

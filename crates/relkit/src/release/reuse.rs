@@ -13,7 +13,9 @@
 //!   tool and dependency probes and the values of its variables, and the interpreter
 //!   `{python}` stands for. A project that declares nothing has its checks run each time;
 //! - the audits: the engines and the variables that steer them; the history audit also
-//!   every ref and what makes Git see another history.
+//!   every ref and what makes Git see another history;
+//! - `candidate-audit`: the engines, the digest of every file and the accounts whose home
+//!   directory it looks for.
 //!
 //! In any doubt the stage runs: an input that cannot be read, a probe that fails or says
 //! nothing, a receipt that cannot be read. A receipt is removed before its stage runs and
@@ -36,6 +38,7 @@ use super::{Error, Result, refused, state, utc_now};
 use crate::config::Release;
 use crate::engines::provision::Overrides;
 use crate::engines::unpack::file_sha256;
+use crate::exposure::release_files::accounts;
 use crate::output::VERSION;
 use crate::process::Cancel;
 use crate::storage;
@@ -49,6 +52,8 @@ pub enum Stage {
     LocalChecks,
     WorktreeAudit,
     HistoryAudit,
+    /// The audit of the files a release publishes, by their inventory.
+    CandidateAudit,
 }
 
 impl Stage {
@@ -57,6 +62,7 @@ impl Stage {
             Stage::LocalChecks => "local-checks",
             Stage::WorktreeAudit => "worktree-audit",
             Stage::HistoryAudit => "history-audit",
+            Stage::CandidateAudit => "candidate-audit",
         }
     }
 }
@@ -77,6 +83,8 @@ pub struct Receipts<'g> {
     pub release: &'g Release,
     /// Where the checks run and what their placeholders name.
     pub checks: &'g Phase<'g>,
+    /// The inventory of the candidate's files, for their audit.
+    pub files: &'g [Value],
 }
 
 impl Receipts<'_> {
@@ -177,6 +185,11 @@ impl Receipts<'_> {
         let own = match stage {
             Stage::LocalChecks => self.declared()?,
             Stage::WorktreeAudit => known(self.engines())?,
+            Stage::CandidateAudit => known(self.engines())?.map(|mut engines| {
+                engines["files"] = self.files.into();
+                engines["accounts"] = json!(accounts());
+                engines
+            }),
             Stage::HistoryAudit => {
                 let engines = known(self.engines())?;
                 let refs = known(self.refs())?;

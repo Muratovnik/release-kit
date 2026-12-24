@@ -148,7 +148,7 @@ json = """
 [steps.expect.files]
 ".git/relkit/releases/v1.0.0/run.log" = { stages = [
   "local-checks start", "local-checks done", "candidate-download start", "candidate-download done",
-], stages_absent = ["worktree-audit", "history-audit"] }
+], stages_absent = ["worktree-audit", "history-audit", "candidate-audit"] }
 ".git/relkit/releases/v1.0.0/state.json" = { json = """
-{"stages": {"local-checks": "passed"}, "reused_stages": ["worktree-audit", "history-audit"]}
+{"stages": {"local-checks": "passed"}, "reused_stages": ["worktree-audit", "history-audit", "candidate-audit"]}
 """ }

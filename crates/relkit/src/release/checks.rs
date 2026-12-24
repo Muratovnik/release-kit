@@ -631,6 +631,21 @@ pub fn audit(runner: &Runner, release: &Release, history: bool, no_download: boo
     Ok(())
 }
 
+/// Say, on the terminal and in the log, that `stage` counts from an earlier invocation.
+pub fn counted(runner: &Runner, stage: Stage, receipt: &Value) {
+    let line = format!(
+        "relkit release: {} not run: passed at {} in {}s on the same inputs; its log: {}",
+        stage.name(),
+        receipt["passed_at"].as_str().unwrap_or_default(),
+        receipt["seconds"],
+        receipt["log"].as_str().unwrap_or_default()
+    );
+    runner.say(&line);
+    if let Some(log) = runner.log() {
+        let _ = append_to(&log, format!("{line}\n").as_bytes(), true);
+    }
+}
+
 /// The gate before a tag: a clean checkout at the planned commit and the guard, the
 /// project's checks, then the worktree and history audits, the checkout and the guard
 /// checked again after each. `stage` records each stage's start and end. A stage an
@@ -660,6 +675,7 @@ pub fn local_checks(
         plan,
         release,
         checks: &phase,
+        files: &[],
     };
     unchanged()?;
     for gate in [
@@ -673,17 +689,7 @@ pub fn local_checks(
             Earlier::Passed(receipt) => {
                 // The probes that answered are the project's own programs.
                 unchanged()?;
-                let line = format!(
-                    "relkit release: {name} not run: passed at {} in {}s on the same inputs; \
-                     its log: {}",
-                    receipt["passed_at"].as_str().unwrap_or_default(),
-                    receipt["seconds"],
-                    receipt["log"].as_str().unwrap_or_default()
-                );
-                runner.say(&line);
-                if let Some(log) = runner.log() {
-                    let _ = append_to(&log, format!("{line}\n").as_bytes(), true);
-                }
+                counted(runner, gate, &receipt);
                 stage(name, "reused")?;
                 continue;
             }
@@ -695,7 +701,7 @@ pub fn local_checks(
         stage(name, "running")?;
         match gate {
             Stage::LocalChecks => commands(runner, plan, &phase)?,
-            Stage::WorktreeAudit | Stage::HistoryAudit => runner.stage(name, || {
+            _ => runner.stage(name, || {
                 audit(runner, release, gate == Stage::HistoryAudit, no_download)
             })?,
         }

@@ -107,8 +107,8 @@ STAND_IN_LYCHEE_VERSION = "0.24.2"
 
 [steps.expect]
 exit = 0
-json = """{"data": {"release": {"acceptance": "accepted", "reused_stages": ["local-checks", "worktree-audit", "history-audit"]}}}"""
+json = """{"data": {"release": {"acceptance": "accepted", "reused_stages": ["local-checks", "worktree-audit", "history-audit", "candidate-audit"]}}}"""
 [steps.expect.files]
-".git/relkit/releases/v1.0.0/run.log" = { stages = [], stages_absent = ["local-checks", "worktree-audit", "history-audit"] }
+".git/relkit/releases/v1.0.0/run.log" = { stages = [], stages_absent = ["local-checks", "worktree-audit", "history-audit", "candidate-audit"] }
 [steps.expect.github]
 mutations = ["create-draft v1.0.0", "upload v1.0.0 application.bin", "publish v1.0.0"]

@@ -26,6 +26,7 @@ pub mod checks;
 pub mod directory;
 pub mod draft;
 pub mod feedback;
+pub mod files_audit;
 pub mod github;
 pub mod local;
 pub mod lock;

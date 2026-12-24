@@ -30,7 +30,9 @@ use super::publication::{self, reconcile, stage};
 use super::repo::Repo;
 use super::scratch::Scratch;
 use super::state::{save, version_tag};
-use super::{Error, Published, Publisher, Request, Result, local, refused, shown, utc_now};
+use super::{
+    Error, Published, Publisher, Request, Result, files_audit, local, refused, shown, utc_now,
+};
 use crate::canonical;
 use crate::config::release::{filename, fill_template};
 use crate::config::{self, ChangelogProfile, Publisher as Kind, Release};
@@ -469,6 +471,15 @@ fn check(
     if Value::from(inventory_beside(expected, &directory, MANIFEST)?) != record["files"] {
         return Err(refused("candidate assets changed during smoke"));
     }
+    let files = record["files"].as_array().cloned().unwrap_or_default();
+    files_audit::audit(
+        runner,
+        plan,
+        &directory,
+        &files,
+        no_download,
+        &mut |_, _| Ok(()),
+    )?;
     clean(repo, plan["sha"].as_str())?;
     let version = text(&plan["version"]).to_owned();
     let replanned = runner.stage("preflight", || planning::plan(runner, &version, false))?;

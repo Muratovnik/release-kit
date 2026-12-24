@@ -12,6 +12,7 @@ pub mod index;
 pub mod payload;
 pub mod published;
 pub mod push;
+pub mod release_files;
 pub mod scan;
 
 /// A PNG that carries text or EXIF metadata chunks, or whose chunks are cut short.

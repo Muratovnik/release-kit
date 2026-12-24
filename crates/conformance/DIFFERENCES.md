@@ -938,3 +938,18 @@ invocation, as relkit does with `enabled = false`. The cases
 half an hour, at the same commit.
 
 Approved by the maintainer on 2026-11-27.
+
+## <a id="dx-release-7"></a>dx-release-7. The files a release publishes are judged before its tag
+
+**What differs.** A stage `candidate-audit` opens the prepared files of every publisher and
+refuses what the build put in them and the commit does not hold: a match of the owner
+policy, a path in the home directory of the user who runs relkit, a secret Betterleaks
+finds. The reference compared the files by name, size and digest alone. The cases
+`release-prepare-refuses-a-private-value-or-a-secret-the-build-put-in-an-archive` and
+`release-run-judges-the-candidate-files-again-when-the-owner-policy-changed` hold it, and
+the unit tests in `crates/relkit/src/exposure/release_files/tests.rs` the containers.
+
+**Why.** A published release cannot be taken back, and the audits of the source and the
+history see nothing a build adds.
+
+Approved by the maintainer on 2026-11-27.
