@@ -1,0 +1,46 @@
+description = """
+Links to headings that exist pass, whatever their alphabet, repeated ones and an HTML
+anchor included, and so do links to a line of a file, Markdown shown as source among
+them: GitHub numbers those lines and the file holds no such anchor."""
+
+[fixture.engines.lychee]
+version = "0.24.2"
+archives = "official"
+
+[[fixture.commits]]
+message = "docs: link the guide"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = """
+# Example
+
+## Проверка
+
+## Проверка
+
+<a id="tools"></a>
+
+[first](#проверка), [second](#проверка-1), [tools](#tools), [top](#),
+[guide](docs/guide.md#build-it--test-it),
+[line](src/main.rs#L1), [lines](docs/guide.md?plain=1#L1-L3), [row](docs/guide.md#L3)
+"""
+"docs/guide.md" = "# Guide\n\n## Build it & `test` it\n"
+"src/main.rs" = "fn main() {}\n"
+
+[run]
+args = ["audit", "--no-download", "--json"]
+
+[run.env]
+RELKIT_CACHE_DIR = "${engine_cache}"
+RELKIT_APPROVED_EXTERNAL_CACHE = "${engine_cache}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+
+[expect]
+exit = 0
+json = """
+{"data": {"engines": {"betterleaks": 0, "lychee": 0}}}
+"""

@@ -207,8 +207,14 @@ fn canonical(root: &Path) -> PathBuf {
     dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf())
 }
 
+/// Lychee's `--remap` rule for a link to a line of a file, `docs/a.md?plain=1#L10-L12`:
+/// GitHub numbers the lines, so no such anchor stands in the file, and the link is
+/// checked as one to the file alone.
+const LINE_LINK: &str = r"^(file:.*?)(?:\?plain=1)?#L\d+(?:C\d+)?(?:-L\d+(?:C\d+)?)?$ $1";
+
 /// Check the Markdown files of the snapshot for broken local links with Lychee,
-/// offline. Returns 0 without running Lychee when there are none.
+/// offline: a missing file, or a missing heading or anchor in a Markdown or HTML file.
+/// Returns 0 without running Lychee when there are none.
 pub fn lychee(
     executable: &Path,
     markdown: &[&GitPath],
@@ -229,6 +235,7 @@ pub fn lychee(
         let mut command = Command::new(executable);
         command
             .args(["--offline", "--no-progress", "--mode", "plain"])
+            .args(["--include-fragments=anchor-only", "--remap", LINE_LINK])
             .current_dir(context.snapshot);
         if index == 0 && !file_inputs.is_empty() {
             command.arg("--files-from").arg(&inputs);

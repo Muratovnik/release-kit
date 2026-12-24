@@ -144,7 +144,7 @@ case that exercises a real engine sets only the other engine's stand-in.
 | `hosted-ci` | port | `audit-hosted-ci-public-only`; the workflow reading: Rust unit tests held to the table the reference produced (`crates/relkit/tests/python/hosted_ci.json`) |
 | overlay kinds | withdrawn | — |
 | Betterleaks findings (engine exit `10`) | port | `engine-stand-in-finding`, `audit-project-secret-policy-is-used`, `engine-default-rules-find-a-credential` |
-| Lychee link findings (engine exit `2`) | port | `audit-broken-local-link` |
+| Lychee link findings (engine exit `2`) | port | `audit-broken-local-link`, `audit-broken-heading-link`, `audit-heading-and-line-links` |
 | engine operational failure (`engine_error`, exit `2`) | port | `audit-engine-operational-exit-refuses`, `engine-tampered-archive`, `audit-no-download-without-a-cached-engine-refuses` |
 
 ## Scope boundary of the worktree

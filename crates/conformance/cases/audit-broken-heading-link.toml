@@ -1,0 +1,32 @@
+description = """
+A link to a heading its file does not have is a link finding, as a link to a missing
+file is: a contributing guide passed the audit with such a link in it."""
+
+[fixture.engines.lychee]
+version = "0.24.2"
+archives = "official"
+
+[[fixture.commits]]
+message = "docs: link the guide"
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"relkit.toml" = """
+[exposure]
+"""
+"README.md" = "# Example\n\nRead how to [build](docs/guide.md#building).\n"
+"docs/guide.md" = "# Guide\n\n## Build\n"
+
+[run]
+args = ["audit", "--no-download", "--json"]
+
+[run.env]
+RELKIT_CACHE_DIR = "${engine_cache}"
+RELKIT_APPROVED_EXTERNAL_CACHE = "${engine_cache}"
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+
+[expect]
+exit = 1
+json = """
+{"data": {"engines": {"betterleaks": 0, "lychee": 2}}}
+"""

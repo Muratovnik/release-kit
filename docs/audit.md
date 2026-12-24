@@ -328,6 +328,13 @@ review/migrate LFS material explicitly. Those failures and private owner-policy
 findings cannot be accepted through a baseline or structural exclusion. Owner findings
 in history the remote already holds are [listed instead](#scopes), not accepted.
 
+### Links
+
+A local link in a Markdown file fails the audit when its file is missing or the file
+has no heading or HTML anchor of that name. A link to a line, such as
+`src/main.rs#L10` or `docs/guide.md?plain=1#L10-L12`, needs the file alone. Links to
+other sites are not opened.
+
 ### Engines and their platform
 
 Betterleaks and Lychee run at pinned releases. The first audit downloads their official
