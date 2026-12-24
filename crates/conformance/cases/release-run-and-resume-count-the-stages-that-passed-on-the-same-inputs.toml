@@ -1,0 +1,114 @@
+description = """
+The gate a preparation passed counts in the run that follows it, and in the resume after
+the network failed between the audits and the tag, while the commit, the owner policy, the
+refs, relkit, the host and what the project declares its checks read are unchanged: no
+check and no audit starts again, the receipt names the stages, and the log says when each
+passed. The checks here fail once .cache/broken exists, which the project did not declare,
+so a stage that did run would fail."""
+
+[fixture]
+remote = true
+remote_url = "git@github.com:example/project.git"
+# The maintainer's identity, which the annotated tag is made with.
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[[fixture.commits]]
+message = "feat: prepare example release"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"VERSION" = "1.0.0\n"
+"CHANGELOG.md" = """
+## [1.0.0] (2026-09-02)
+
+### Highlights
+
+- First useful release.
+"""
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[release]
+publisher = "github"
+repository = "example/project"
+version_file = "VERSION"
+version_pattern = "^(.+)$"
+assets = ["application.bin"]
+build = [["relkit-case-command", "write", "{assets}/application.bin", "application"]]
+checks = [["relkit-case-command", "fail-if", ".cache/broken", "1", "the checks ran"]]
+smoke = [["relkit-case-command", "expect-file", "{assets}/application.bin", "application"]]
+smoke_platforms = ["win32", "linux", "darwin"]
+
+[release.reuse]
+tools = [["relkit-case-command", "print-env", "CASE_TOOL"]]
+dependencies = "installed-by-checks"
+environment = ["CASE_SETTING"]
+"""
+
+[fixture.github]
+repository = "example/project"
+repository_id = 4242
+
+# The read of the setting after the gate, before the tag.
+[[fixture.github.faults]]
+call = "immutable-releases"
+nth = 4
+effect = "error"
+
+[[steps]]
+args = ["release", "prepare", "v1.0.0"]
+
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[steps.expect]
+exit = 0
+stdout = ["relkit release: local checks"]
+
+[[steps]]
+program = "relkit-case-command"
+args = ["write", ".cache/broken", "x"]
+
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["release", "run", "v1.0.0", "--publish"]
+
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[steps.expect]
+exit = 1
+stdout = ["local-checks not run: passed at", "worktree-audit not run: passed at", "history-audit not run: passed at"]
+files_absent = [".git/refs/tags/v1.0.0"]
+[steps.expect.files]
+".git/relkit/releases/v1.0.0/run.log" = { stages = [], stages_absent = ["local-checks", "worktree-audit", "history-audit"] }
+".git/relkit/releases/v1.0.0/state.json" = { json = """{"stages": {"local-checks": "passed", "worktree-audit": "passed", "history-audit": "passed"}, "reused_stages": ["local-checks", "worktree-audit", "history-audit"]}""" }
+[steps.expect.github]
+mutations = []
+
+[[steps]]
+args = ["release", "resume", "v1.0.0", "--publish", "--json"]
+
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[steps.expect]
+exit = 0
+json = """{"data": {"release": {"acceptance": "accepted", "reused_stages": ["local-checks", "worktree-audit", "history-audit"]}}}"""
+[steps.expect.files]
+".git/relkit/releases/v1.0.0/run.log" = { stages = [], stages_absent = ["local-checks", "worktree-audit", "history-audit"] }
+[steps.expect.github]
+mutations = ["create-draft v1.0.0", "upload v1.0.0 application.bin", "publish v1.0.0"]

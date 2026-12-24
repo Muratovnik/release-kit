@@ -1,8 +1,8 @@
 description = """
 A one-invocation run that fails after preparing, before its tag exists (here the tag
 cannot be signed), leaves a receipt that records the same invocation; release resume is
-a new invocation, so it runs the local checks again before it tags, then publishes
-once."""
+a new invocation, so it runs the checks, which declare no inputs, again before it tags,
+then publishes once."""
 
 [fixture]
 remote = true

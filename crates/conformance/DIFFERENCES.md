@@ -919,3 +919,22 @@ recorded folder is there. The cases
 gave up the check that the releases they record are still published.
 
 Made on the maintainer's decision of 2026-12-23.
+
+## <a id="dx-release-6"></a>dx-release-6. A stage that passed on the same inputs counts
+
+**What differs.** The gate before a tag counts a stage that an earlier invocation passed
+instead of running it, while the commit, relkit, the host, the owner policy, the Git
+configuration and the stage's own inputs are unchanged. The project's checks count only
+when `[release.reuse]` declares what they read. The reference runs the whole gate in every
+invocation, as relkit does with `enabled = false`. The cases
+`release-run-and-resume-count-the-stages-that-passed-on-the-same-inputs`,
+`release-a-stage-runs-again-when-one-of-its-inputs-changed`,
+`release-a-stage-that-changed-its-own-inputs-leaves-no-receipt`,
+`release-checks-whose-probe-cannot-answer-run-every-time`,
+`release-run-in-a-later-invocation-runs-the-gate-again` and
+`release-reuse-turned-off-runs-every-stage-again` hold it.
+
+**Why.** A connection lost between the gate and the tag cost the whole gate again, some
+half an hour, at the same commit.
+
+Approved by the maintainer on 2026-11-27.

@@ -1,0 +1,101 @@
+description = """
+A stage counts later only when what it read was the same before and after it. The check
+here sets a Git option, so its first pass leaves no receipt; the second, which changes
+nothing, does, and the third invocation counts it. A receipt that cannot be read is no
+pass."""
+
+[fixture]
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[[fixture.commits]]
+message = "feat: prepare example release"
+push = false
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"VERSION" = "1.0.0\n"
+"CHANGELOG.md" = """
+## [1.0.0] (2026-09-02)
+
+### Highlights
+
+- First useful release.
+"""
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[release]
+version_file = "VERSION"
+version_pattern = "^(.+)$"
+assets = ["application.bin"]
+build = [["relkit-case-command", "write", "{assets}/application.bin", "application"]]
+checks = [["git", "config", "--local", "example.checked", "yes"]]
+smoke = [["relkit-case-command", "expect-file", "{assets}/application.bin", "application"]]
+smoke_platforms = ["win32", "linux", "darwin"]
+
+[release.reuse]
+tools = [["git", "--version"]]
+dependencies = "installed-by-checks"
+environment = []
+"""
+
+[[steps]]
+args = ["release", "prepare", "v1.0.0"]
+
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[steps.expect]
+exit = 0
+stdout = ["relkit release: local checks"]
+files_absent = [".git/relkit/stages/local-checks.json"]
+
+[[steps]]
+args = ["release", "prepare", "v1.0.0"]
+
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[steps.expect]
+exit = 0
+stdout = ["relkit release: local checks"]
+
+[[steps]]
+args = ["release", "prepare", "v1.0.0"]
+
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[steps.expect]
+exit = 0
+stdout = ["local-checks not run"]
+
+[[steps]]
+program = "relkit-case-command"
+args = ["write", ".git/relkit/stages/local-checks.json", "{"]
+
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["release", "prepare", "v1.0.0"]
+
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[steps.expect]
+exit = 0
+stdout = ["relkit release: local checks", "worktree-audit not run"]

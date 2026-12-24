@@ -694,7 +694,8 @@ fn stages_of(state: &Value) -> Vec<&'static str> {
 }
 
 /// Record `name` as `status` in the receipt; a stage that starts is announced with its
-/// position among the run's stages.
+/// position among the run's stages. `reused` is a stage that passed in an earlier
+/// invocation and did not run.
 pub(super) fn stage(
     runner: &Runner,
     path: &Path,
@@ -722,7 +723,20 @@ pub(super) fn stage(
     if !stages.is_object() {
         *stages = Value::Object(Map::new());
     }
-    stages[name] = status.into();
+    // A stage counted from an earlier invocation passed; which ones did is kept apart.
+    let reused = status == "reused";
+    stages[name] = if reused { "passed" } else { status }.into();
+    let mut names: Vec<Value> = match fields.shift_remove("reused_stages") {
+        Some(Value::Array(names)) => names,
+        _ => Vec::new(),
+    };
+    names.retain(|known| known != name);
+    if reused {
+        names.push(name.into());
+    }
+    if !names.is_empty() {
+        fields.insert("reused_stages".into(), names.into());
+    }
     save(path, state)
 }
 

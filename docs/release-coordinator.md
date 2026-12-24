@@ -227,8 +227,9 @@ preparation is reused only by an identical plan; changed source, policy, predece
 or host requires preparation again. Each attempt remains under the project's
 service directory `candidates/TAG/`; `ready.json` selects the latest successful one.
 
-At publication in a separate invocation, local checks run again and the candidate is
-downloaded/revalidated before creating the release annotation. The annotation records
+At publication in a separate invocation, the gate's stages run again unless their inputs
+are [unchanged](local-releases.md#stages-a-later-invocation-does-not-repeat), and the
+candidate is downloaded/revalidated before creating the release annotation. The annotation records
 run, attempt and manifest fingerprint. The tag job runs `relkit release promote VERSION --assets
 DIRECTORY` to retrieve exactly those bytes into an empty directory, then creates
 the draft. `relkit release draft VERSION --assets DIRECTORY` checks the draft
@@ -330,7 +331,8 @@ relkit release plan v1.0.0
 relkit release run v1.0.0 --publish --prepare --ci-run RUN_ID --plan-hash REVIEWED_SHA256
 ```
 
-`prepare` followed by a separate `run` runs the local gate twice, once in each process.
+`prepare` followed by a separate `run` goes through the local gate twice, once in each
+process.
 `run --prepare --ci-run RUN_ID` does what `prepare` does and then publishes inside the
 same process, so the checks, both audits and the candidate smoke run once. The hash to
 review is the one `plan` prints before a candidate exists, as for a
@@ -338,9 +340,9 @@ review is the one `plan` prints before a candidate exists, as for a
 after preparation and its receipt is written as usual. The run receipt records
 `preparation.invocation = "same"`, the attempt and the CI run.
 
-The no-reuse rule below is unchanged. Nothing runs between that gate and the tag but the
-coordinator, so a check result is not carried across invocations; a later `resume`, or a
-`run` after a separate `prepare`, is a new invocation and runs the gate again. Before the
+Nothing runs between that gate and the tag but the coordinator. A later `resume`, or a
+`run` after a separate `prepare`, is a new invocation, which repeats the stages whose
+inputs changed or are not known. Before the
 tag, the candidate is revalidated from the bytes already on disk: the CI run, its jobs and
 attempt are read again, every file is hashed again and compared with the manifest.
 
@@ -402,7 +404,8 @@ JSON callers read the same facts from `data.plan.caveats`, `workflow_jobs` and
 `host`. A green local run is never evidence for the other platforms.
 
 `run` requires a clean repository including untracked candidates. It runs each
-declared check once, the worktree and history audits, and configured guard checks.
+declared check once, the worktree and history audits, and configured guard checks, less
+the checks and audits an earlier invocation passed on the same inputs.
 It creates an annotated tag, checks the newly introduced tag metadata and pushes
 only the planned exact refs with Git's atomic push. Existing pre-push hooks still
 run; their independent trust boundary is not bypassed to eliminate repeated scans.
@@ -459,9 +462,13 @@ then refuses that attempt; the next `run` for the same version archives the rece
 as `.git/relkit/releases/vX.Y.Z.abandoned-<timestamp>/` and starts a new one. An
 older receipt can be abandoned by a newer release-kit.
 
-Local checks are not cached across invocations: a commit SHA does not identify
-ignored dependencies, environment, tool binaries or hooks. `run --prepare` is one
-invocation, so it runs them once; `prepare` and a later `run` are two and run them twice. After a verified push,
+A later invocation counts a stage of the gate that passed on the same inputs instead of
+running it. A commit SHA does not identify ignored dependencies, environment, tool
+binaries or hooks, so more than the commit is compared, and the project's `checks` count
+only once `[release.reuse]` declares what they read; see
+[stages a later invocation does not repeat](local-releases.md#stages-a-later-invocation-does-not-repeat).
+After an interruption past the annotated tag the history audit runs again, because the
+tag is a new ref. After a verified push,
 new local edits are left alone and reported separately; they do not become release
 inputs. A repeated resume re-verifies publication without pushing or publishing
 again. It can therefore detect later edits to notes, which GitHub still allows on
@@ -592,7 +599,8 @@ attempt's log beside its receipt. `run --prepare` prepares in the same invocatio
 writes the preparation's stage lines to both, so `run.log` has no unexplained gap; it is
 opened before the candidate is prepared, so a preparation that fails still leaves its
 lines there. The audit's own engine stages appear inside `worktree-audit` and
-`history-audit`.
+`history-audit`. A stage counted from an earlier invocation has no such lines; one line
+says when it passed and names its log.
 
 | Stage | What it covers |
 | --- | --- |

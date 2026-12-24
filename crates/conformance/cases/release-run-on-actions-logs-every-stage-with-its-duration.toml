@@ -41,6 +41,10 @@ checksum_file = "SHA256SUMS"
 checks = [["relkit-case-command", "expect-file", "VERSION"]]
 smoke = [["relkit-case-command", "expect-file", "{assets}/application.bin", "application"]]
 smoke_platforms = ["linux", "darwin", "win32"]
+
+# Every stage runs again, so that each has its lines.
+[release.reuse]
+enabled = false
 """
 "CHANGELOG.md" = """
 # Changelog

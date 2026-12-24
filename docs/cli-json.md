@@ -252,7 +252,8 @@ parses a particular tool.
 `observation: "current-run"`, receipt/log paths, tag, SHA, plan hash, recorded
 tool version, complete plan, CI identity, artifacts, stage/stages, publication,
 verification, cleanup, verification time/platform, local-change flag, retained
-scratch, `candidate_files` (`removed` or `retained` once a verified version's locally
+scratch, `reused_stages` (the stages whose earlier pass on the same inputs counted, so
+they did not run; `stages` still says `passed`), `candidate_files` (`removed` or `retained` once a verified version's locally
 prepared files were dealt with) and, when `run --prepare` made the candidate, `preparation`. Unknown fields
 are `null`. A publication may exist while verification
 fails; retained cleanup is independent of both.

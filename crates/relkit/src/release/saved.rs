@@ -205,6 +205,11 @@ impl Settings {
         ] {
             fields.insert(key.to_owned(), value);
         }
+        // Only what departs from the default, so that a plan of a project without the
+        // table is the one an earlier relkit made.
+        if let Some(reuse) = release.reuse.to_json() {
+            fields.insert("reuse".to_owned(), reuse);
+        }
         Value::Object(fields)
     }
 }
@@ -297,6 +302,71 @@ smoke_platforms = ["linux"]
             from_plan(&renamed).expect("saved").to_json(),
             pinned.to_json()
         );
+    }
+
+    #[test]
+    fn a_declared_reuse_is_saved_as_the_pinned_relkit_toml_gives_it() {
+        for table in [
+            "enabled = false",
+            "tools = [[\"cc\", \"--version\"]]\ndependencies = \"installed-by-checks\"\nenvironment = []",
+            "tools = [[\"cc\", \"-v\"]]\ndependencies = [[\"deps\"]]\nenvironment = [\"CI\"]",
+        ] {
+            let text = format!("{PINNED}\n[release.reuse]\n{table}\n");
+            let (pinned, _) = from_pinned(&text).expect(table);
+            let settings = pinned.to_json();
+            assert!(settings["reuse"].is_object(), "{table}");
+            assert_eq!(
+                from_plan(&settings).expect(table).to_json(),
+                settings,
+                "{table}"
+            );
+        }
+        let text = format!("{PINNED}\n[release.reuse]\nenabled = true\n");
+        let (pinned, _) = from_pinned(&text).expect("the default, spelled out");
+        assert_eq!(pinned.to_json(), saved());
+    }
+
+    #[test]
+    fn a_partial_or_malformed_declaration_of_what_checks_read_is_refused() {
+        let whole = [
+            ("tools", "[[\"cc\", \"--version\"]]"),
+            ("dependencies", "\"installed-by-checks\""),
+            ("environment", "[\"CI\"]"),
+        ];
+        let read = |fields: &[(&str, &str)]| {
+            let table: String = fields
+                .iter()
+                .map(|(key, value)| format!("{key} = {value}\n"))
+                .collect();
+            from_pinned(&format!("{PINNED}\n[release.reuse]\n{table}"))
+                .map(|_| ())
+                .map_err(|error| error.to_string())
+        };
+        assert_eq!(read(&whole), Ok(()));
+        for (index, (key, _)) in whole.iter().enumerate() {
+            let mut partial = whole.to_vec();
+            partial.remove(index);
+            let refusal = read(&partial).expect_err(key);
+            assert!(refusal.ends_with(&format!("missing {key}")), "{refusal}");
+        }
+        for (key, value) in [
+            ("tools", "[]"),
+            ("dependencies", "\"yes\""),
+            ("dependencies", "[]"),
+            ("environment", "[\"A=B\"]"),
+            ("environment", "[\"A\", \"A\"]"),
+            ("enabled", "\"no\""),
+            ("inputs", "[]"),
+        ] {
+            let mut changed: Vec<_> = whole
+                .iter()
+                .copied()
+                .filter(|(known, _)| *known != key)
+                .collect();
+            changed.push((key, value));
+            let refusal = read(&changed).expect_err(value);
+            assert!(refusal.contains(key), "{refusal}");
+        }
     }
 
     #[test]

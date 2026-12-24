@@ -16,12 +16,13 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::LazyLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use regex::Regex;
 use serde_json::Value;
 
 use super::repo::{Logged, Ran, Repo, append_to, child_environment, without_url_credentials};
+use super::reuse::{Earlier, Receipts, Stage};
 use super::{Error, Result, refused, saved};
 use crate::config::release::fill_fields;
 use crate::config::{self, Release};
@@ -450,19 +451,24 @@ pub struct Phase<'p> {
     pub stage: &'p str,
 }
 
-/// Run each project command of `phase` in turn for the release `plan`; the first that
-/// fails ends the phase with what it printed.
-pub fn commands(runner: &Runner, plan: &Value, phase: &Phase) -> Result<()> {
+/// What the placeholders of the commands of `phase` stand for, `{python}` apart.
+pub fn phase_values(plan: &Value, phase: &Phase) -> [(&'static str, String); 6] {
     let text = |key: &str| plan[key].as_str().unwrap_or_default().to_owned();
     let path = |path: &Path| path.to_string_lossy().into_owned();
-    let values = [
+    [
         ("source", path(phase.source)),
         ("assets", path(phase.assets)),
         ("temp", path(phase.temporary)),
         ("version", text("version")),
         ("tag", text("tag")),
         ("commit", text("sha")),
-    ];
+    ]
+}
+
+/// Run each project command of `phase` in turn for the release `plan`; the first that
+/// fails ends the phase with what it printed.
+pub fn commands(runner: &Runner, plan: &Value, phase: &Phase) -> Result<()> {
+    let values = phase_values(plan, phase);
     let timeout = Duration::from_secs(plan["settings"]["command_timeout"].as_u64().unwrap_or(600));
     let total = phase.commands.len();
     let mut python = None;
@@ -626,9 +632,10 @@ pub fn audit(runner: &Runner, release: &Release, history: bool, no_download: boo
 }
 
 /// The gate before a tag: a clean checkout at the planned commit and the guard, the
-/// project's checks, then the worktree and history audits, the checkout checked again
-/// after each. `stage` records each stage's start and end; no reuse of an earlier
-/// success, since dependencies, tools and hooks may have changed even if HEAD did not.
+/// project's checks, then the worktree and history audits, the checkout and the guard
+/// checked again after each. `stage` records each stage's start and end. A stage an
+/// earlier invocation passed on the same inputs counts and does not run (`reuse`), and
+/// `stage` is told `reused`; the checkout and the guard are looked at every time.
 pub fn local_checks(
     runner: &Runner,
     plan: &Value,
@@ -640,28 +647,60 @@ pub fn local_checks(
     let release = &settings.release;
     let sha = plan["sha"].as_str();
     let repo = runner.repo;
-    clean(repo, sha)?;
-    require_guard(repo, release)?;
-    runner.say("relkit release: local checks");
-    stage("local-checks", "running")?;
-    commands(
+    let unchanged = || clean(repo, sha).and_then(|()| require_guard(repo, release));
+    let phase = Phase {
+        commands: &release.checks,
+        source: &repo.root,
+        assets: &workspace.join("assets"),
+        temporary: &workspace.join("project-temp"),
+        stage: Stage::LocalChecks.name(),
+    };
+    let receipts = Receipts {
         runner,
         plan,
-        &Phase {
-            commands: &release.checks,
-            source: &repo.root,
-            assets: &workspace.join("assets"),
-            temporary: &workspace.join("project-temp"),
-            stage: "local-checks",
-        },
-    )?;
-    clean(repo, sha)?;
-    require_guard(repo, release)?;
-    stage("local-checks", "passed")?;
-    for (name, history) in [("worktree-audit", false), ("history-audit", true)] {
+        release,
+        checks: &phase,
+    };
+    unchanged()?;
+    for gate in [
+        Stage::LocalChecks,
+        Stage::WorktreeAudit,
+        Stage::HistoryAudit,
+    ] {
+        let name = gate.name();
+        let started = Instant::now();
+        let inputs = match receipts.earlier(gate)? {
+            Earlier::Passed(receipt) => {
+                // The probes that answered are the project's own programs.
+                unchanged()?;
+                let line = format!(
+                    "relkit release: {name} not run: passed at {} in {}s on the same inputs; \
+                     its log: {}",
+                    receipt["passed_at"].as_str().unwrap_or_default(),
+                    receipt["seconds"],
+                    receipt["log"].as_str().unwrap_or_default()
+                );
+                runner.say(&line);
+                if let Some(log) = runner.log() {
+                    let _ = append_to(&log, format!("{line}\n").as_bytes(), true);
+                }
+                stage(name, "reused")?;
+                continue;
+            }
+            Earlier::Run(inputs) => inputs,
+        };
+        if gate == Stage::LocalChecks {
+            runner.say("relkit release: local checks");
+        }
         stage(name, "running")?;
-        runner.stage(name, || audit(runner, release, history, no_download))?;
-        clean(repo, sha)?;
+        match gate {
+            Stage::LocalChecks => commands(runner, plan, &phase)?,
+            Stage::WorktreeAudit | Stage::HistoryAudit => runner.stage(name, || {
+                audit(runner, release, gate == Stage::HistoryAudit, no_download)
+            })?,
+        }
+        unchanged()?;
+        receipts.record(gate, inputs, started)?;
         stage(name, "passed")?;
     }
     Ok(())

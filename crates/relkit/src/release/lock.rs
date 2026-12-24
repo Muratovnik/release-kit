@@ -405,7 +405,7 @@ fn shown_error(path: &Path, error: &io::Error) -> super::Error {
 
 /// This machine's name, as Python's `socket.gethostname` reads it.
 #[cfg(windows)]
-fn hostname() -> io::Result<String> {
+pub(super) fn hostname() -> io::Result<String> {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetComputerNameExW(kind: i32, buffer: *mut u16, size: *mut u32) -> i32;
@@ -427,7 +427,7 @@ fn hostname() -> io::Result<String> {
 
 /// This machine's name, as Python's `socket.gethostname` reads it.
 #[cfg(unix)]
-fn hostname() -> io::Result<String> {
+pub(super) fn hostname() -> io::Result<String> {
     let mut buffer = [0u8; 1024];
     // SAFETY: `buffer` is writable for its whole length.
     if unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) } != 0 {

@@ -41,6 +41,11 @@ checksum_file = "SHA256SUMS"
 checks = [["relkit-case-command", "expect-file", "VERSION"]]
 smoke = [["relkit-case-command", "expect-file", "{assets}/application.bin", "application"]]
 smoke_platforms = ["linux", "darwin", "win32"]
+
+# The stand-in engine finds what a variable says, which relkit cannot know: the audits
+# run in both invocations.
+[release.reuse]
+enabled = false
 """
 "CHANGELOG.md" = """
 # Changelog

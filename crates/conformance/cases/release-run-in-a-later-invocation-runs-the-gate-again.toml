@@ -1,11 +1,11 @@
 description = """
-A check result is not reused between invocations: release prepare --ci-run ID runs the
-local gate and downloads the candidate, and the release run --publish that follows in a
-later process runs the gate again and downloads the candidate again, since a commit does
-not identify the ignored dependencies, tools or hooks the later process runs under. It
-still publishes the bytes it verified itself, so GitHub is never asked for an asset
-(here it would refuse). Later work on stage receipts is to change this case: a recorded
-stage result may then be reused when its declared inputs are unchanged."""
+A project that does not declare what its checks read has them run in every invocation:
+release prepare --ci-run ID runs the local gate and downloads the candidate, and the
+release run --publish that follows in a later process runs the checks again, since a
+commit does not identify the ignored dependencies, tools or environment that process runs
+under. The audits read nothing relkit does not know, so theirs count. The candidate is
+downloaded again, and the run still publishes the bytes it verified itself, so GitHub is
+never asked for an asset (here it would refuse)."""
 
 [fixture]
 remote = true
@@ -148,7 +148,7 @@ json = """
 [steps.expect.files]
 ".git/relkit/releases/v1.0.0/run.log" = { stages = [
   "local-checks start", "local-checks done", "candidate-download start", "candidate-download done",
-] }
+], stages_absent = ["worktree-audit", "history-audit"] }
 ".git/relkit/releases/v1.0.0/state.json" = { json = """
-{"stages": {"local-checks": "passed"}}
+{"stages": {"local-checks": "passed"}, "reused_stages": ["worktree-audit", "history-audit"]}
 """ }

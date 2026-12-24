@@ -152,17 +152,57 @@ relkit release run 1.0.0 --publish --prepare --plan-hash REVIEWED
 ```
 
 `run --prepare` prepares the candidate and publishes it in one process, so the
-checks, both audits, the build and the smoke run once. A check result is never
-reused across invocations, because a commit does not identify the dependencies,
-tools, hooks or owner policy a later process runs under; inside one invocation
-nothing runs between the gate and the tag, so that rule is kept without a second
-pass. The hash to review is the one `plan` prints before a candidate exists; the
-candidate is bound to the plan after preparation, and its receipt is written as
-usual. The run receipt records `preparation.invocation = "same"`. A `resume`
-after an interruption is a new invocation and runs the gate again before the tag.
+checks, both audits, the build and the smoke run once. Nothing runs between the gate
+and the tag there, so the result needs no second look. The hash to review is the one
+`plan` prints before a candidate exists; the candidate is bound to the plan after
+preparation, and its receipt is written as usual. The run receipt records `preparation.invocation = "same"`. A `resume`
+after an interruption is a new invocation: before the tag it runs each stage of the gate
+whose inputs changed or are not known, as
+[below](#stages-a-later-invocation-does-not-repeat).
 The Actions adapter's candidate comes from CI, so there the flag needs the run that
 built it: `run VERSION --publish --prepare --ci-run ID`. See
 [one invocation](release-coordinator.md#one-invocation) for what is downloaded once.
+
+### Stages a later invocation does not repeat
+
+`prepare` followed by a separate `run`, a `resume` after a lost connection and a second
+`prepare` each go through the gate. A stage that passed earlier counts there, and does
+not run, when everything it read is unchanged. The commit alone does not say so: ignored
+dependencies, tools, the environment and the owner policy can differ at the same commit.
+
+| Stage | Counts while these are unchanged |
+|---|---|
+| each | the commit, the version, `relkit` itself, the machine and its OS build, the owner policy, the Git configuration |
+| `local-checks` | also the interpreter `{python}` stands for and what `[release.reuse]` declares |
+| `worktree-audit` | also the engines and the `RELKIT_*`, `BETTERLEAKS_*`, `GITLEAKS_*`, `LYCHEE_*` and `GIT_CONFIG*` variables |
+| `history-audit` | the same as `worktree-audit`, and every ref |
+
+The audits need no configuration. `relkit` cannot know what your checks read, so they run
+every time until the project declares it, in full:
+
+```toml
+[release.reuse]
+# Commands that print the version of each tool the checks run.
+tools = [["{python}", "--version"], ["node", "--version"]]
+# "installed-by-checks" when the checks install their dependencies from committed lock
+# files. Otherwise, commands that print a digest of the installed ones.
+dependencies = "installed-by-checks"
+# Environment variables the checks read; [] when there are none.
+environment = ["NODE_ENV"]
+```
+
+The declaration is a promise: a stage whose undeclared input changed still counts. If the
+checks read something else, such as a service or a database of advisories, add a command
+that prints its state to `tools`. The commands run before the checks would, in the same
+directory with the same placeholders. When one fails or prints nothing, the checks run.
+
+The clean checkout and the managed guard are examined every time. A stage also runs when
+its record cannot be read, when it failed last time, or when its inputs changed while it
+ran. The output names what changed, or when the counted pass was and where its log is.
+The records are `.git/relkit/stages/STAGE.json`; they hold digests, not the values of variables or the
+text of the policy. Deleting one makes its stage run again.
+
+To run every stage in every invocation, set `enabled = false` in `[release.reuse]`.
 
 Directory delivery writes `VERSION/assets/` and `VERSION/relkit-release.json`
 below the destination, staging the complete set before a directory rename.

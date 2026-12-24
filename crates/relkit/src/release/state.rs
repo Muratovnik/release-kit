@@ -246,6 +246,7 @@ const RECORDED: &[&str] = &[
     "process_cleanup",
     "stage",
     "stages",
+    "reused_stages",
     "preparation",
     "ci",
     "release_id",

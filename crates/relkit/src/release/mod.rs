@@ -34,6 +34,7 @@ pub mod prune;
 pub mod publication;
 pub mod repo;
 pub mod republish;
+pub mod reuse;
 pub mod saved;
 pub mod scratch;
 pub mod semver;

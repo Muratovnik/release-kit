@@ -34,7 +34,12 @@ const RELEASE_KEYS: &[&str] = &[
     "timeout",
     "command_timeout",
     "candidate_jobs",
+    "reuse",
 ];
+const REUSE_KEYS: &[&str] = &["enabled", "tools", "dependencies", "environment"];
+/// `dependencies` when the checks install them themselves, from lock files the commit
+/// holds, so the commit covers them.
+const INSTALLED_BY_CHECKS: &str = "installed-by-checks";
 const REQUIRED_RELEASE_KEYS: &[&str] = &[
     "version_file",
     "version_pattern",
@@ -78,6 +83,131 @@ pub struct Release {
     pub timeout: u32,
     pub command_timeout: u32,
     pub candidate_jobs: Vec<String>,
+    pub reuse: Reuse,
+}
+
+/// `[release.reuse]`: whether a gate stage an earlier invocation passed on the same
+/// inputs counts in a later one, and what `checks` read besides the commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reuse {
+    pub enabled: bool,
+    /// `None` when the project declares nothing: its checks then run every time.
+    pub checks: Option<CheckInputs>,
+}
+
+impl Default for Reuse {
+    fn default() -> Reuse {
+        Reuse {
+            enabled: true,
+            checks: None,
+        }
+    }
+}
+
+/// What the project's `checks` read besides the commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckInputs {
+    /// Commands whose output names the version of each tool the checks run.
+    pub tools: Vec<Vec<String>>,
+    /// Commands whose output identifies the installed dependencies; empty when the checks
+    /// install them from lock files the commit holds.
+    pub dependencies: Vec<Vec<String>>,
+    /// Names of the environment variables the checks read.
+    pub environment: Vec<String>,
+}
+
+impl Reuse {
+    /// The table as relkit.toml holds it, or `None` for the default, which a plan leaves
+    /// out.
+    pub fn to_json(&self) -> Option<serde_json::Value> {
+        if *self == Reuse::default() {
+            return None;
+        }
+        let mut fields = serde_json::Map::new();
+        fields.insert("enabled".into(), self.enabled.into());
+        if let Some(checks) = &self.checks {
+            fields.insert("tools".into(), serde_json::json!(checks.tools));
+            fields.insert(
+                "dependencies".into(),
+                if checks.dependencies.is_empty() {
+                    INSTALLED_BY_CHECKS.into()
+                } else {
+                    serde_json::json!(checks.dependencies)
+                },
+            );
+            fields.insert("environment".into(), serde_json::json!(checks.environment));
+        }
+        Some(fields.into())
+    }
+}
+
+/// `[release.reuse]`. The three inputs are declared together or not at all: a project
+/// that names its tools and forgets its dependencies would count a stale result.
+fn reuse(value: Option<&Value>) -> Result<Reuse> {
+    let table = match value {
+        None => return Ok(Reuse::default()),
+        Some(Value::Table(table)) => table,
+        Some(_) => return Err(ConfigError::new("[release.reuse] must be a table")),
+    };
+    unknown_keys(table, REUSE_KEYS, &[], "unknown [release.reuse] keys")?;
+    let enabled = match table.get("enabled") {
+        None => true,
+        Some(Value::Boolean(flag)) => *flag,
+        Some(_) => {
+            return Err(ConfigError::new(
+                "release.reuse.enabled must be true or false",
+            ));
+        }
+    };
+    let missing: Vec<&str> = REUSE_KEYS[1..]
+        .iter()
+        .copied()
+        .filter(|key| !table.contains_key(*key))
+        .collect();
+    if missing.len() == REUSE_KEYS.len() - 1 {
+        return Ok(Reuse {
+            enabled,
+            checks: None,
+        });
+    }
+    if !missing.is_empty() {
+        return Err(ConfigError::new(format!(
+            "[release.reuse] declares what checks read only as a whole: missing {}",
+            missing.join(", ")
+        )));
+    }
+    let dependencies = match table.get("dependencies") {
+        Some(Value::String(text)) if text == INSTALLED_BY_CHECKS => Vec::new(),
+        Some(Value::String(_)) => {
+            return Err(ConfigError::new(format!(
+                "release.reuse.dependencies must be \"{INSTALLED_BY_CHECKS}\" or a nonempty list \
+                 of argv arrays"
+            )));
+        }
+        probes => command_phase(probes, "reuse.dependencies")?,
+    };
+    let environment = table
+        .get("environment")
+        .and_then(string_list)
+        .filter(|names| {
+            names
+                .iter()
+                .all(|name| !name.is_empty() && !name.contains(['=', '\0']))
+                && !has_duplicates(names.iter())
+        })
+        .ok_or_else(|| {
+            ConfigError::new(
+                "release.reuse.environment must be a list of unique environment variable names",
+            )
+        })?;
+    Ok(Reuse {
+        enabled,
+        checks: Some(CheckInputs {
+            tools: command_phase(table.get("tools"), "reuse.tools")?,
+            dependencies,
+            environment,
+        }),
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -346,6 +476,7 @@ pub(crate) fn release(raw: &Value) -> Result<Release> {
         owner_audit,
         require_provenance,
         candidate_jobs,
+        reuse: reuse(table.get("reuse"))?,
     })
 }
 
