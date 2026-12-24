@@ -151,7 +151,9 @@ leading `#`, literal glob characters and, where the filesystem permits them, lin
 breaks. Relative links keep their original parent directory. Ordinary names use an
 owned input list; names with line breaks use bounded argument batches sharing one
 600-second engine deadline. An operational error in any batch refuses the audit.
-Scanner caches and temporary files occupy a separate owned directory. Completed
+Scanner caches and temporary files occupy a separate owned directory. On Windows
+Betterleaks keeps its compiled regular expressions in `%LOCALAPPDATA%`, and in the
+run's own directory when that cache refuses a write, as in a sandbox. Completed
 scans remove that scratch; operational failures preserve available diagnostic files.
 Timeouts stop owned engine descendants. If their cleanup cannot be confirmed,
 audit refuses with `engine_cleanup_unconfirmed` and retains the entire workspace.

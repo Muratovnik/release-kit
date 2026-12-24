@@ -289,6 +289,40 @@ pub fn lychee_inputs(paths: &[&GitPath]) -> (Vec<Vec<u8>>, Vec<Vec<Vec<u8>>>) {
     (file_inputs, argument_batches)
 }
 
+/// Whether Betterleaks can keep its compiled regular expression engine below `local`, the
+/// user's `%LOCALAPPDATA%`. It panics when that cache exists and refuses a write, as in a
+/// sandbox that lets a process write only to its project; elsewhere the shared cache
+/// saves it a quarter of a second in every run, so it is left alone.
+#[cfg(windows)]
+fn regex_cache_takes_writes(local: &Path) -> bool {
+    let cache = local.join("com.github.wasilibs");
+    if !cache.is_dir() {
+        return takes_writes(local);
+    }
+    let Ok(entries) = std::fs::read_dir(&cache) else {
+        return false;
+    };
+    // One directory for each version of the engine's runtime.
+    let versions = entries.flatten().map(|entry| entry.path());
+    takes_writes(&cache)
+        && versions
+            .filter(|path| path.is_dir())
+            .all(|path| takes_writes(&path))
+}
+
+/// Whether a file can be written in `directory`, renamed there and removed, which is what
+/// the cache does with each entry.
+#[cfg(windows)]
+fn takes_writes(directory: &Path) -> bool {
+    let name = format!(".relkit-probe-{}", std::process::id());
+    let (written, renamed) = (directory.join(format!("{name}.tmp")), directory.join(&name));
+    let moved = std::fs::write(&written, b"probe")
+        .and_then(|()| std::fs::rename(&written, &renamed))
+        .is_ok();
+    let left = if moved { renamed } else { written };
+    std::fs::remove_file(left).is_ok() && moved
+}
+
 /// Run an engine, given by its name and its exit code for findings, with a temporary directory of its own named `runtime_name`, which a
 /// successful run discards and an operational failure keeps as the diagnostic.
 fn run_owned(
@@ -304,6 +338,12 @@ fn run_owned(
     context.workspace.remember_directory(&runtime)?;
     context.workspace.scratch(&runtime)?;
     command.envs(storage::confinement(&runtime)?);
+    #[cfg(windows)]
+    if let Some(local) = std::env::var_os("LOCALAPPDATA")
+        && !regex_cache_takes_writes(Path::new(&local))
+    {
+        command.env("LOCALAPPDATA", &runtime);
+    }
     let timeout = deadline.saturating_duration_since(Instant::now());
     let timed_out = || {
         Fault::Failed(format!(
@@ -363,6 +403,35 @@ mod tests {
             ]
         );
         assert_eq!(batches, vec![vec![b"./line\nbreak.md".to_vec()]]);
+    }
+
+    /// A sandboxed audit stopped with Betterleaks's panic: the user's cache of its regular
+    /// expression engine was there and refused the write.
+    #[cfg(windows)]
+    #[test]
+    fn a_regex_cache_that_refuses_a_write_is_not_used() {
+        let directory = tempfile::tempdir().expect("directory");
+        let local = directory.path();
+        assert!(regex_cache_takes_writes(local));
+        let version = local.join("com.github.wasilibs").join("wazero-v0-windows");
+        std::fs::create_dir_all(&version).expect("a cache");
+        assert!(regex_cache_takes_writes(local));
+        let icacls = |arguments: &[&str]| {
+            let output = Command::new("icacls")
+                .arg(&version)
+                .args(arguments)
+                .output()
+                .expect("icacls");
+            assert!(output.status.success(), "{output:?}");
+        };
+        // Everyone, by its identifier, which no language of Windows renames.
+        icacls(&["/deny", "*S-1-1-0:(OI)(CI)(W)"]);
+        let refused = regex_cache_takes_writes(local);
+        icacls(&["/remove:d", "*S-1-1-0"]);
+        assert!(!refused);
+        assert!(regex_cache_takes_writes(local));
+        let left = std::fs::read_dir(&version).expect("listing").count();
+        assert_eq!(left, 0);
     }
 
     #[test]
