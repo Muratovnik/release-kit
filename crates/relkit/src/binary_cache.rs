@@ -16,6 +16,12 @@
 //! relkit keeps its file (Windows holds it, a Unix inode stays), and of two runs that
 //! publish one entry at once the loser drops its copy and uses the winner's. An entry
 //! never changes, because its name is the digest of what it came from.
+//!
+//! The archive is kept beside the executable ([`Staging::keep`]). A run whose own cache is
+//! empty, such as one in an isolated profile, can name this cache in
+//! `RELKIT_PINNED_CACHE` and gets the build without the network ([`shared_archive`]). It
+//! takes the archive, never the executable: only the archive can be checked against the
+//! pin.
 
 use std::ffi::OsString;
 use std::fs::OpenOptions;
@@ -159,6 +165,18 @@ pub fn verify(archive: &Path, asset: &Asset) -> Result<(), Fault> {
     Ok(())
 }
 
+/// Another binary cache, only read, whose archive of the pinned build stands in for a
+/// download.
+pub const PINNED_CACHE: &str = "RELKIT_PINNED_CACHE";
+
+/// The archive of `asset` that the cache `named`, the value of [`PINNED_CACHE`], keeps.
+/// Nothing vouches for it until [`verify`] has.
+pub fn shared_archive(named: Option<OsString>, asset: &Asset) -> Option<PathBuf> {
+    let root = named.filter(|value| !value.is_empty())?;
+    let archive = Path::new(&root).join(&asset.sha256).join(&asset.file);
+    archive.is_file().then_some(archive)
+}
+
 /// Remove what runs killed more than `age` ago left below `<root>/.partial/`: a live
 /// run's directory is younger. A link is never followed or removed, and what cannot be
 /// removed, such as a directory Windows still holds, is left for a later run.
@@ -257,6 +275,17 @@ impl Staging {
         drop(file);
         make_executable(&staged)?;
         Ok(staged)
+    }
+
+    /// Keep `archive`, checked against `asset` and in this directory, beside the entry it
+    /// is about to be published as. The entry works without it, so a failure is no error.
+    pub fn keep(&self, archive: &Path, root: &Path, asset: &Asset) {
+        let kept = root.join(&asset.sha256).join(&asset.file);
+        if let Some(directory) = kept.parent()
+            && std::fs::create_dir_all(directory).is_ok()
+        {
+            let _ = std::fs::hard_link(archive, &kept);
+        }
     }
 
     /// Publish `staged`, a file of this directory, as the entry for `sha256` below

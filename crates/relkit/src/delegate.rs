@@ -17,7 +17,8 @@
 //!    in the cache, by the wrappers' rules: the download from the pin's `url` or from
 //!    `RELKIT_DOWNLOAD_URL`, three attempts, the size and then the digest checked, a
 //!    staging directory of its own below `.partial/`, and publication that never writes
-//!    over an entry. That build then runs with the same arguments, standard streams and
+//!    over an entry; an archive the cache `RELKIT_PINNED_CACHE` names keeps instead of a
+//!    download, and no download at all with `--no-download`. That build then runs with the same arguments, standard streams and
 //!    environment: on Unix in place of this process, on Windows as a child in a job
 //!    object whose exit code becomes this process's. A failure at this level exits 3
 //!    with a message starting `relkit wrapper:` and nothing on standard output, as a
@@ -43,7 +44,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::Duration;
 
-use crate::binary_cache::{self, Staging};
+use crate::binary_cache::{self, PINNED_CACHE, Staging};
 pub use crate::engines::download::ATTEMPTS;
 use crate::engines::download::{self, Failure, Network, Received};
 use crate::git;
@@ -233,7 +234,7 @@ pub fn run(arguments: &[OsString]) -> Option<ExitCode> {
         Ok(Decision::Delegate { top, cwd }) => (top, cwd),
         Err(message) => return Some(refuse(&message)),
     };
-    let entry = match provision(&top) {
+    let entry = match provision(&top, downloads(arguments)) {
         Ok(entry) => entry,
         Err(message) => return Some(refuse(&message)),
     };
@@ -241,6 +242,14 @@ pub fn run(arguments: &[OsString]) -> Option<ExitCode> {
         &entry,
         delegated(&entry, arguments, cwd.as_deref()),
     ))
+}
+
+/// Whether the invocation lets relkit download: `--no-download` covers the pinned build
+/// as it covers what that build would fetch.
+fn downloads(arguments: &[OsString]) -> bool {
+    !options(arguments)
+        .iter()
+        .any(|argument| argument == "--no-download")
 }
 
 fn refuse(message: &str) -> ExitCode {
@@ -259,9 +268,10 @@ pub fn delegated(entry: &Path, arguments: &[OsString], cwd: Option<&Path>) -> Co
     command
 }
 
-/// The cache entry of the build the pin at `top` names for this system, downloaded and
-/// published first when the cache does not hold it.
-pub fn provision(top: &Path) -> Result<PathBuf, String> {
+/// The cache entry of the build the pin at `top` names for this system. When the cache
+/// does not hold it, it is published first, from the archive another cache keeps or,
+/// when `downloads` allows it, from a download.
+pub fn provision(top: &Path, downloads: bool) -> Result<PathBuf, String> {
     let bytes = std::fs::read(top.join(pin::PIN_PATH))
         .map_err(|error| format!("cannot read {}: {error}", pin::PIN_PATH))?;
     let pin = pin::parse(&bytes).map_err(|error| format!("{}: {error}", pin::PIN_PATH))?;
@@ -271,13 +281,44 @@ pub fn provision(top: &Path) -> Result<PathBuf, String> {
     if entry.is_file() {
         return Ok(entry);
     }
+    let shared = binary_cache::shared_archive(std::env::var_os(PINNED_CACHE), asset);
+    if shared.is_none() && !downloads {
+        let elsewhere = match std::env::var_os(PINNED_CACHE) {
+            Some(value) if !value.is_empty() => {
+                format!(", nor its {} in {PINNED_CACHE}", asset.file)
+            }
+            _ => String::new(),
+        };
+        return Err(format!(
+            "relkit {} is not in the cache {}{elsewhere}, and --no-download forbids \
+             downloading it; run it once without --no-download, or name a cache that keeps \
+             {} in {PINNED_CACHE}",
+            pin.version,
+            root.display(),
+            asset.file
+        ));
+    }
     binary_cache::sweep_stale(&root, STALE);
     let staging = Staging::create(&root).map_err(|fault| fault.to_string())?;
     let archive = staging.path().join(&asset.file);
-    download(&pin, asset, &archive, process::interrupts())?;
+    match shared {
+        // A file there that is not the pinned one is a reason to stop, not to download.
+        Some(shared) => {
+            std::fs::copy(&shared, &archive)
+                .map_err(|_| format!("cannot read {} of {PINNED_CACHE}", shared.display()))?;
+            binary_cache::verify(&archive, asset).map_err(|fault| {
+                format!(
+                    "{PINNED_CACHE} does not hold the pinned relkit {}: {fault}",
+                    pin.version
+                )
+            })?;
+        }
+        None => download(&pin, asset, &archive, process::interrupts())?,
+    }
     let staged = staging
         .extract(&archive, asset)
         .map_err(|fault| fault.to_string())?;
+    staging.keep(&archive, &root, asset);
     let published = staging
         .publish(&staged, &root, &asset.sha256)
         .map_err(|fault| fault.to_string())?;

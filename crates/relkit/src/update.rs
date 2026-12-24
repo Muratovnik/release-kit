@@ -535,12 +535,13 @@ fn update(
     let entry = match (staging, host_archive) {
         (Some(staging), Some((asset, archive))) => {
             let staged = staging.extract(&archive, &asset)?;
+            staging.keep(&archive, &cache, &asset);
             staging
                 .publish(&staged, &cache, &asset.sha256)?
                 .path()
                 .to_owned()
         }
-        _ => delegate::provision(root).map_err(Stop::Refused)?,
+        _ => delegate::provision(root, !request.no_download).map_err(Stop::Refused)?,
     };
 
     let written = Written::of(&files);

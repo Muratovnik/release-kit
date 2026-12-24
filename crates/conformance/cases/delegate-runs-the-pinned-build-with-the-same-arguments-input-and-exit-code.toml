@@ -5,7 +5,12 @@ of the relkit under test from the release mirror RELKIT_DOWNLOAD_URL names, chec
 and publishes it in the cache, and the pinned build runs with the same arguments and the
 same standard input, its exit code the command's: the pre-push lines name one pushed
 commit, whose message names a private value, and the audit fails with exit 1 and its
-JSON envelope. The second run takes the build from the cache and downloads nothing."""
+JSON envelope. The next run takes the build from the cache and downloads nothing. Before
+any of this, --no-download on the empty cache is refused, exit 3, without a request.
+
+In a profile of its own, whose cache is empty, the build comes from the archive the first
+cache keeps, named in RELKIT_PINNED_CACHE, and still nothing is downloaded. An archive
+there that is not the pinned one is refused, even where a download is allowed."""
 
 [fixture]
 remote = true
@@ -35,6 +40,18 @@ args = ["audit", "--push", "--remote", "origin", "--no-download", "--json"]
 stdin = "refs/heads/main ${rev:HEAD} refs/heads/main ${rev:refs/remotes/origin/main}\n"
 [steps.env]
 RELKIT_DOWNLOAD_URL = "${mirror}"
+
+[steps.expect]
+exit = 3
+stdout_exact = ""
+stderr = ["relkit wrapper: relkit 0.0.0-conformance is not in the cache", "--no-download forbids downloading it"]
+mirror_requests = []
+
+[[steps]]
+args = ["audit", "--push", "--remote", "origin", "--json"]
+stdin = "refs/heads/main ${rev:HEAD} refs/heads/main ${rev:refs/remotes/origin/main}\n"
+[steps.env]
+RELKIT_DOWNLOAD_URL = "${mirror}"
 RELKIT_PRIVATE_ROOT = "${private}"
 RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
 STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
@@ -77,3 +94,41 @@ json = """
   ]
 }
 """
+
+[[steps]]
+args = ["audit", "--push", "--remote", "origin", "--no-download", "--json"]
+stdin = ""
+[steps.env]
+LOCALAPPDATA = "${scratch}/isolated"
+XDG_CACHE_HOME = "${scratch}/isolated"
+HOME = "${scratch}/isolated"
+RELKIT_PINNED_CACHE = "${bin_cache}"
+RELKIT_DOWNLOAD_URL = "${mirror}"
+
+[steps.expect]
+exit = 0
+stderr = ["relkit audit: nothing is being pushed; passed"]
+stderr_absent = ["relkit wrapper:"]
+mirror_requests = ["GET ${archive} 200"]
+
+[[steps]]
+program = "relkit-case-command"
+args = ["write", "${bin_cache}/${archive_sha256}/${archive}", "not the pinned archive"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["audit", "--push", "--remote", "origin", "--json"]
+stdin = ""
+[steps.env]
+LOCALAPPDATA = "${scratch}/another"
+XDG_CACHE_HOME = "${scratch}/another"
+HOME = "${scratch}/another"
+RELKIT_PINNED_CACHE = "${bin_cache}"
+RELKIT_DOWNLOAD_URL = "${mirror}"
+
+[steps.expect]
+exit = 3
+stdout_exact = ""
+stderr = ["relkit wrapper: RELKIT_PINNED_CACHE does not hold the pinned relkit 0.0.0-conformance"]
+mirror_requests = ["GET ${archive} 200"]

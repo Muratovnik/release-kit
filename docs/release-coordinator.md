@@ -382,8 +382,9 @@ In a repository that pins its build in `.github/relkit.pin`, an installed `relki
 hands each command to the pinned build, and the wrappers `.github/relkit` (POSIX sh)
 and `.github/relkit.ps1` run that build without an installed `relkit`. In a tree still
 on the zipapp layout, the actions that write release state refuse and name
-`relkit update`, which moves the tree to the pin. `--root` selects the owning project. `--no-download` prevents audit-engine downloads,
-not the release asset downloads needed for verification.
+`relkit update`, which moves the tree to the pin. `--root` selects the owning project.
+`--no-download` prevents downloads of audit engines and of the pinned build, not the
+release asset downloads needed for verification.
 
 `plan` performs read-only Git and GitHub queries. The terminal shows the source
 SHA, previous tag, steps, asset names, caveats and command with the plan fingerprint.

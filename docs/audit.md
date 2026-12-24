@@ -313,7 +313,8 @@ download takes its proxy from `HTTPS_PROXY` and its relatives only: a proxy set 
 the Windows system settings is not used. A download is tried up to three times, whether
 the network failed or the archive did not match its digest, and each failed attempt is
 reported on standard error with the bytes received and the host it ended at after any
-redirects. `--no-download` makes an engine missing from the cache an operational failure.
+redirects. `--no-download` makes an engine missing from the cache an operational failure,
+and so a [pinned relkit](updates.md) missing from its cache.
 
 relkit provisions the engines for the platform it was compiled for, not the one it runs
 on. The release builds it for Linux GNU on x64 and arm64, macOS on x64 and arm64, and

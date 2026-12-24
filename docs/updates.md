@@ -29,6 +29,21 @@ and adds the build to the cache without writing over an entry. A failure of the
 wrapper itself exits `3` with a message starting `relkit wrapper:` and nothing on
 standard output: relkit has not run.
 
+With `--no-download` a wrapper downloads nothing either: a build missing from the cache
+is refused before any request. A run in a profile of its own, such as a test gate that
+redirects `LOCALAPPDATA`, starts with an empty cache. Give it the cache of the profile
+that started it in `RELKIT_PINNED_CACHE`:
+
+```text
+RELKIT_PINNED_CACHE="$HOME/.cache/relkit/bin" .github/relkit audit --no-download
+```
+
+The cache keeps each archive beside the build. The run takes the archive, checks it
+against the pin as it would a download and publishes the build in its own cache; the
+named cache is only read. An archive there that is not the pinned one is refused, never
+replaced by a download. A build that an earlier release-kit put in the cache has no
+archive beside it: remove its `<sha256>` directory and run the wrapper once to get both.
+
 `relkit update` writes all three files, adds lines to `.gitattributes` that keep them
 LF in every checkout, and indexes `.github/relkit` with mode 100755. Review a change to
 them like code: the [repository guard](audit.md#repository-guard) pins them.

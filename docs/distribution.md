@@ -110,14 +110,17 @@ is checked, so their independent verification belongs to the operator.
 `RELKIT_GIT-CLIFF`, the name earlier releases read for git-cliff, still works when
 `RELKIT_GIT_CLIFF` is not set.
 
-`--no-download` refuses missing verified engine archives. Release and update downloads
-are separate; the flag is not a general offline promise. See [updates](updates.md) and
+`--no-download` refuses missing verified engine archives and a pinned `relkit` missing
+from its cache. Release and update downloads are separate; the flag is not a general
+offline promise. See [updates](updates.md) and
 [local releases](local-releases.md).
 
 Pinned `relkit` builds have a cache of their own, per user: `<cache>/<sha256>/relkit`,
 named by the digest of the archive the build came from, under
 `${XDG_CACHE_HOME:-~/.cache}/relkit/bin` on Linux, `~/Library/Caches/relkit/bin` on
-macOS and `%LOCALAPPDATA%\relkit\bin` on Windows. An entry is never written over.
+macOS and `%LOCALAPPDATA%\relkit\bin` on Windows. An entry is never written over. The
+archive is kept beside the build, for a run that names this cache in
+`RELKIT_PINNED_CACHE` ([the pin and the wrappers](updates.md)).
 
 ## Command lifetime
 

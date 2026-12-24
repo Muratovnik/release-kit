@@ -55,7 +55,7 @@ args = ["copy", ".git/relkit-kept.pin", ".github/relkit.pin"]
 exit = 0
 
 [[steps]]
-args = ["audit", "--push", "--remote", "origin", "--no-download", "--json"]
+args = ["audit", "--push", "--remote", "origin", "--json"]
 stdin = ""
 [steps.env]
 RELKIT_DOWNLOAD_URL = "${mirror}"

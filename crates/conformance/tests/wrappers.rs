@@ -356,6 +356,100 @@ fn no_cache_and_no_network_is_refused(shell: &Shell) -> Outcome {
     nothing_published(&tree)
 }
 
+fn no_download_and_no_cache_is_refused_before_any_request(shell: &Shell) -> Outcome {
+    let tree = host_tree()?;
+    let run = tree.run(shell, &["audit", "--no-download"], &[], b"")?;
+
+    run.refused(&[
+        "is not in the cache",
+        "--no-download forbids downloading it",
+    ])?;
+    ensure(tree.requests().is_empty(), || {
+        format!("requests {:?}", tree.requests())
+    })?;
+    ensure(!tree.cache().exists(), || "the cache was made".to_owned())?;
+    // After `--` it is an argument of another program, not relkit's option.
+    let run = tree.run(shell, &["audit", "--", "--no-download"], &[], b"")?;
+    ensure(run.code == Some(0), || format!("{run}"))
+}
+
+/// The cache of the user a run in an isolated profile was started by: filled by an
+/// ordinary run of the wrapper, and the variable that names it.
+fn shared_cache(tree: &Tree, shell: &Shell) -> Result<PathBuf, String> {
+    let run = tree.run(shell, &["fill"], &[], b"")?;
+    ensure(run.code == Some(0), || format!("{run}"))?;
+    let shared = tree.scratch.base.join("shared-cache");
+    std::fs::rename(tree.cache(), &shared).map_err(|error| error.to_string())?;
+    Ok(shared)
+}
+
+fn a_shared_cache_gives_its_archive_without_a_request(shell: &Shell) -> Outcome {
+    let tree = host_tree()?;
+    let shared = shared_cache(&tree, shell)?;
+    let kept = shared
+        .join(&tree.archive().sha256)
+        .join(&tree.archive().file);
+    ensure(kept.is_file(), || {
+        format!("{} was not kept", kept.display())
+    })?;
+    // What the shared cache runs is not what this run may trust: only the archive is
+    // checked against the pin.
+    let executable = shared
+        .join(&tree.archive().sha256)
+        .join(tree.entry().file_name().expect("a name"));
+    std::fs::write(&executable, "not relkit").map_err(|error| error.to_string())?;
+    let requests = tree.requests().len();
+    let shared = shared.to_string_lossy().into_owned();
+    let arguments = ["audit", "--no-download"];
+    let run = tree.run(
+        shell,
+        &arguments,
+        &[("RELKIT_PINNED_CACHE", Some(&shared))],
+        b"",
+    )?;
+
+    ensure(run.code == Some(0), || format!("{run}"))?;
+    ran_entry(&run, &tree.entry(), &arguments)?;
+    ensure(tree.requests().len() == requests, || {
+        format!("requests {:?}", tree.requests())
+    })?;
+    let untouched = std::fs::read(&executable).map_err(|error| error.to_string())?;
+    ensure(untouched == b"not relkit", || {
+        "the shared cache was written".to_owned()
+    })
+}
+
+fn a_replaced_archive_of_a_shared_cache_is_refused(shell: &Shell) -> Outcome {
+    let tree = host_tree()?;
+    let shared = shared_cache(&tree, shell)?;
+    let kept = shared
+        .join(&tree.archive().sha256)
+        .join(&tree.archive().file);
+    let requests = tree.requests().len();
+    let shared = shared.to_string_lossy().into_owned();
+    let size = tree.archive().size as usize;
+    for (bytes, said) in [
+        (vec![0; size], "has SHA-256 "),
+        (vec![0; 10], "is 10 bytes"),
+    ] {
+        std::fs::write(&kept, bytes).map_err(|error| error.to_string())?;
+        // Even a run that may download stops: the cache it was told to trust is wrong.
+        for arguments in [&["audit", "--no-download"][..], &["audit"]] {
+            let run = tree.run(
+                shell,
+                arguments,
+                &[("RELKIT_PINNED_CACHE", Some(&shared))],
+                b"",
+            )?;
+            run.refused(&["RELKIT_PINNED_CACHE does not hold the pinned relkit", said])?;
+            nothing_published(&tree)?;
+        }
+    }
+    ensure(tree.requests().len() == requests, || {
+        format!("requests {:?}", tree.requests())
+    })
+}
+
 fn a_foreign_digest_is_refused(shell: &Shell) -> Outcome {
     let tree = host_tree()?;
     let archive = tree.archive().clone();
@@ -879,6 +973,21 @@ const CASES: &[(&str, CaseFn, Applies)] = &[
     (
         "no_cache_and_no_network_is_refused",
         no_cache_and_no_network_is_refused,
+        Applies::Everywhere,
+    ),
+    (
+        "no_download_and_no_cache_is_refused_before_any_request",
+        no_download_and_no_cache_is_refused_before_any_request,
+        Applies::Everywhere,
+    ),
+    (
+        "a_shared_cache_gives_its_archive_without_a_request",
+        a_shared_cache_gives_its_archive_without_a_request,
+        Applies::Everywhere,
+    ),
+    (
+        "a_replaced_archive_of_a_shared_cache_is_refused",
+        a_replaced_archive_of_a_shared_cache_is_refused,
         Applies::Everywhere,
     ),
     (
