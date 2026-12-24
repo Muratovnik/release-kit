@@ -7,10 +7,13 @@
 //! is removed as soon as they are done. The policy scan is a seam: [`PolicyScan`] is
 //! what the exposure scan (`exposure::scan::ExposureScan`) implements, and [`NoRules`]
 //! runs nothing.
+//!
+//! An engine that could not finish leaves the audit without a verdict whatever the
+//! history holds, so the history scan is then stopped rather than read to its end.
 
 use std::io::Write;
 use std::path::Path;
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{Map, Value, json};
 
@@ -228,6 +231,10 @@ impl EngineOutcomes {
     }
 }
 
+/// Said when the history scan is stopped because an engine could not finish.
+const HISTORY_STOPPED: &str = "the history stage was stopped: an engine could not finish, so \
+                               this run gives no verdict on the history; run the audit again";
+
 fn run_logged(
     audit: &Worktree,
     scan: &dyn PolicyScan,
@@ -263,6 +270,7 @@ fn run_logged(
         );
     }
     let mut engines = EngineOutcomes::default();
+    let stop = Cancel::new();
     let (raised, policy, history) = std::thread::scope(|scope| {
         let rules = scope.spawn(|| {
             log.stage("policy-rules", |_| {
@@ -270,13 +278,27 @@ fn run_logged(
             })
         });
         let history = audit.history.map(|history| {
-            scope.spawn(|| log.stage("history", |_| history.scan(audit.root, audit.cancel)))
+            scope.spawn(|| log.stage("history", |_| history.scan(audit.root, &stop)))
         });
         let mut workspace = None;
         let raised = run_engines(audit, &inventory, log, &mut engines, &mut workspace).err();
         // The snapshot goes as soon as the engines are done, not after the scan.
         if let Some(workspace) = workspace {
             workspace.finish(raised.as_ref());
+        }
+        if let Some(history) = &history {
+            let refused = raised.is_some() || !engines.errors.is_empty();
+            if refused && !audit.cancel.requested() && !history.is_finished() {
+                eprintln!("relkit audit: {HISTORY_STOPPED}");
+                stop.request();
+            }
+            // The engines ended at once on an interrupt; the history scan is told of it here.
+            while !history.is_finished() {
+                if audit.cancel.requested() {
+                    stop.request();
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
         }
         let policy = rules
             .join()
@@ -288,9 +310,10 @@ fn run_logged(
         });
         (raised, policy, history)
     });
+    let history_stopped = matches!(history, Some(Err(Fault::Interrupted)));
     if raised == Some(Fault::Interrupted)
         || policy == Err(Fault::Interrupted)
-        || matches!(history, Some(Err(Fault::Interrupted)))
+        || history_stopped && audit.cancel.requested()
     {
         return Verdict::Interrupted;
     }
@@ -306,7 +329,11 @@ fn run_logged(
     if audit.strict {
         failures.extend(policy.baselined.iter().cloned());
     }
-    if let Some(history) = history {
+    if history_stopped {
+        report
+            .warnings
+            .push(json!({"code": "history_stopped", "message": HISTORY_STOPPED}));
+    } else if let Some(history) = history {
         let history = match history {
             Ok(history) => history,
             Err(fault) => return refuse(report, "check_error", &fault),
@@ -689,6 +716,71 @@ mod tests {
         assert!(left.join("evidence.txt").is_file());
         // A commit hook audits the index each time and stays quiet about them.
         let (_, report) = audit_scope(&fixture, &NoRules, Scope::Index, false);
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    }
+
+    /// A history scan that would go on for minutes and ends only when it is told to.
+    struct EndlessHistory;
+
+    impl HistoryScan for EndlessHistory {
+        fn scan<'a>(&self, _: &'a Path, cancel: &'a Cancel) -> Result<HistoryOutcome<'a>, Fault> {
+            let until = Instant::now() + Duration::from_secs(60);
+            while Instant::now() < until {
+                if cancel.requested() {
+                    return Err(Fault::Interrupted);
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(Fault::failed("nothing stopped the history scan"))
+        }
+    }
+
+    /// An engine that ran out of time, or could not run, refuses the audit at once: the
+    /// history scan is stopped, and what the other stages found is still reported.
+    #[test]
+    fn an_engine_that_could_not_finish_stops_the_history_scan() {
+        let audit_with = |fixture: &Fixture, cancel: &Cancel| {
+            let worktree = Worktree {
+                root: &fixture.root,
+                scope: Scope::Worktree,
+                betterleaks_config: ".betterleaks.toml",
+                owner_policy: false,
+                strict: false,
+                guards: crate::guard::Checked::default(),
+                history: Some(&EndlessHistory),
+                engines: &fixture.engines,
+                console: Console { json: true },
+                cancel,
+            };
+            let found = PolicyOutcome {
+                failures: vec!["notes.txt: home-directory".into()],
+                ..PolicyOutcome::nothing_found()
+            };
+            let mut report = Report::default();
+            let verdict = run(&worktree, &Found(Ok(found)), &mut report);
+            (verdict, report)
+        };
+        let finding = "check_failed: notes.txt: home-directory";
+        let timed_out = "engine_error: publication engine timed out: Betterleaks did not finish \
+                         within 600s";
+        let failed = "engine_error: Betterleaks could not complete (exit 17)";
+        for (exit, ends, expected) in [
+            (0, Some(Err(RunError::TimedOut)), [timed_out, finding]),
+            (17, None, [failed, finding]),
+        ] {
+            let fixture = fixture(exit, 0);
+            let _ends = ends.map(|end| stand_in::ends("betterleaks", "git", [end]));
+            let (verdict, report) = audit_with(&fixture, &Cancel::new());
+            assert_eq!(verdict, Verdict::Exit(2));
+            assert_eq!(errors(&report), expected);
+            assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+            assert_eq!(report.warnings[0]["code"], "history_stopped");
+        }
+        // A stop that was asked for is an interrupt, not an engine's refusal.
+        let cancel = Cancel::new();
+        cancel.request();
+        let (verdict, report) = audit_with(&fixture(0, 0), &cancel);
+        assert_eq!(verdict, Verdict::Interrupted);
         assert!(report.warnings.is_empty(), "{:?}", report.warnings);
     }
 

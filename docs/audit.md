@@ -156,6 +156,11 @@ scans remove that scratch; operational failures preserve available diagnostic fi
 Timeouts stop owned engine descendants. If their cleanup cannot be confirmed,
 audit refuses with `engine_cleanup_unconfirmed` and retains the entire workspace.
 
+An engine that could not finish, for example at its 600-second limit, ends the audit
+with exit `2` whatever the history holds. `audit --history` then stops reading the
+history, says so and adds the warning `history_stopped` under `--json`. The worktree's
+findings are still reported; the history has no verdict until the audit runs again.
+
 relkit tells its own temporary files from others by what it recorded when it wrote
 them, not by reading them back. For each file it writes there (the snapshot of the
 tree or index the engines read, an engine's configuration and input lists) it records

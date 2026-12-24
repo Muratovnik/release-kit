@@ -69,7 +69,7 @@ pub fn betterleaks(
     run_owned(
         context,
         command,
-        BETTERLEAKS_FINDINGS_EXIT,
+        ("Betterleaks", BETTERLEAKS_FINDINGS_EXIT),
         "runtime-betterleaks",
         deadline,
     )
@@ -94,7 +94,7 @@ pub fn betterleaks_git(
     run_owned(
         context,
         command,
-        BETTERLEAKS_FINDINGS_EXIT,
+        ("Betterleaks", BETTERLEAKS_FINDINGS_EXIT),
         "runtime-betterleaks",
         deadline,
     )
@@ -209,7 +209,13 @@ pub fn lychee(
         } else {
             format!("runtime-lychee-{index}")
         };
-        let code = run_owned(context, command, LYCHEE_FINDINGS_EXIT, &runtime, deadline)?;
+        let code = run_owned(
+            context,
+            command,
+            ("Lychee", LYCHEE_FINDINGS_EXIT),
+            &runtime,
+            deadline,
+        )?;
         if code != 0 && code != LYCHEE_FINDINGS_EXIT {
             return Ok(code);
         }
@@ -283,12 +289,12 @@ pub fn lychee_inputs(paths: &[&GitPath]) -> (Vec<Vec<u8>>, Vec<Vec<Vec<u8>>>) {
     (file_inputs, argument_batches)
 }
 
-/// Run an engine with a temporary directory of its own named `runtime_name`, which a
+/// Run an engine, given by its name and its exit code for findings, with a temporary directory of its own named `runtime_name`, which a
 /// successful run discards and an operational failure keeps as the diagnostic.
 fn run_owned(
     context: &mut Context,
     mut command: Command,
-    findings_exit: i64,
+    (engine, findings_exit): (&str, i64),
     runtime_name: &str,
     deadline: Instant,
 ) -> Result<i64, Fault> {
@@ -299,8 +305,14 @@ fn run_owned(
     context.workspace.scratch(&runtime)?;
     command.envs(storage::confinement(&runtime)?);
     let timeout = deadline.saturating_duration_since(Instant::now());
+    let timed_out = || {
+        Fault::Failed(format!(
+            "publication engine timed out: {engine} did not finish within {}s",
+            TIMEOUT.as_secs()
+        ))
+    };
     if timeout.is_zero() {
-        return Err(Fault::failed("publication engine timed out"));
+        return Err(timed_out());
     }
     let options = Options {
         timeout,
@@ -312,7 +324,7 @@ fn run_owned(
     let program = command.get_program().to_owned();
     let code = match process::run(command, options) {
         Ok(finished) => finished.returncode(),
-        Err(RunError::TimedOut) => return Err(Fault::failed("publication engine timed out")),
+        Err(RunError::TimedOut) => return Err(timed_out()),
         Err(RunError::Spawn(error) | RunError::Io(error)) => {
             return Err(Fault::Failed(format!(
                 "could not run {}: {error}",
