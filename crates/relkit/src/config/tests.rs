@@ -337,6 +337,54 @@ fn portable_paths_answer_as_the_reference_does() {
 }
 
 #[test]
+fn a_check_branch_names_its_jobs_and_another_branch_than_the_publication() {
+    const HOSTED: &str = "publisher = \"github\"\nrepository = \"o/r\"\n";
+    let release = parsed(&release_with(&format!(
+        "{HOSTED}branch = \"main\"\ncheck_branch = \"ci/candidate\"\n\
+         check_jobs = [\"check (linux)\"]"
+    )))
+    .expect("valid")
+    .release
+    .expect("declared");
+    assert_eq!(release.check_branch, "ci/candidate");
+    assert_eq!(release.check_jobs, ["check (linux)"]);
+
+    const TOGETHER: &str = "release.check_branch and release.check_jobs are set together: the \
+                            branch the release commit is checked on and the jobs that must pass \
+                            there";
+    const APART: &str = "release.check_branch must differ from release.branch, which it checks \
+                         the release commit for";
+    for (change, refusal_text) in [
+        ("branch = \"main\"\ncheck_branch = \"candidate\"", TOGETHER),
+        ("branch = \"main\"\ncheck_jobs = [\"check\"]", TOGETHER),
+        (
+            "branch = \"main\"\ncheck_branch = \"main\"\ncheck_jobs = [\"check\"]",
+            APART,
+        ),
+        // Without the branch it publishes to, the check branch checks for nothing.
+        (
+            "check_branch = \"candidate\"\ncheck_jobs = [\"check\"]",
+            APART,
+        ),
+        (
+            "branch = \"main\"\ncheck_branch = \"+candidate\"\ncheck_jobs = [\"check\"]",
+            "release.check_branch must be a branch name of ASCII letters, digits, '.', '_', '/' \
+             and '-'",
+        ),
+        (
+            "branch = \"main\"\ncheck_branch = \"candidate\"\ncheck_jobs = [\"a\", \"a\"]",
+            "release.check_jobs must be a list of unique job names",
+        ),
+    ] {
+        assert_eq!(
+            refusal(&release_with(&format!("{HOSTED}{change}"))),
+            refusal_text,
+            "{change}"
+        );
+    }
+}
+
+#[test]
 fn release_settings_answer_as_the_reference_does() {
     let release = parsed(VALID_RELEASE)
         .expect("valid")

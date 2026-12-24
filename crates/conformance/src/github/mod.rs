@@ -97,7 +97,16 @@ pub struct RunSeed {
     /// The run of this tag's push: invisible to every call until `refs/tags/TAG` is in
     /// `${remote}`, then created at the moment it is read, so a case needs no clock.
     pub tag: Option<String>,
-    /// The ref it reports: the tag, else `main`, when absent.
+    /// The run of a push of this branch: invisible to every call until the branch is at
+    /// `head_sha` in `${remote}`.
+    pub branch: Option<String>,
+    /// How many readings of its commit's runs find it, and its jobs, still in progress.
+    #[serde(default)]
+    pub in_progress_for: usize,
+    /// It and its jobs are in progress until this branch is in `${remote}`, where a step
+    /// of the case pushes it: a run that outlasts a command, however fast that one reads.
+    pub in_progress_until: Option<String>,
+    /// The ref it reports: the tag, else the branch, else `main`, when absent.
     pub head_branch: Option<String>,
     /// Whether it signed build provenance for the assets of its tag's release; true for
     /// a run of a tag when absent.
@@ -157,6 +166,9 @@ pub struct Run {
     pub jobs: Vec<JobSeed>,
     pub artifacts: Vec<Artifact>,
     pub tag: Option<String>,
+    pub branch: Option<String>,
+    pub in_progress_for: usize,
+    pub in_progress_until: Option<String>,
     pub head_branch: String,
     pub provenance: bool,
     pub provenance_attempt: u32,
@@ -460,10 +472,14 @@ pub fn seed(
             jobs: seed.jobs.clone(),
             artifacts,
             tag: seed.tag.clone(),
+            branch: seed.branch.clone(),
+            in_progress_for: seed.in_progress_for,
+            in_progress_until: seed.in_progress_until.clone(),
             head_branch: seed
                 .head_branch
                 .clone()
                 .or_else(|| seed.tag.clone())
+                .or_else(|| seed.branch.clone())
                 .unwrap_or_else(|| "main".to_owned()),
             provenance: seed.provenance.unwrap_or(seed.tag.is_some()),
             provenance_attempt: seed.provenance_attempt.unwrap_or(seed.run_attempt),
@@ -576,9 +592,14 @@ fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
 /// The tags of the bare repository, name to object and its type; none when there is
 /// no repository.
 pub fn remote_tags(remote: &Path) -> BTreeMap<String, (String, String)> {
-    let mut tags = BTreeMap::new();
+    remote_refs(remote, "refs/tags")
+}
+
+/// The refs below `namespace` of the bare repository, as [`remote_tags`] gives its tags.
+pub fn remote_refs(remote: &Path, namespace: &str) -> BTreeMap<String, (String, String)> {
+    let mut refs = BTreeMap::new();
     if !remote.is_dir() {
-        return tags;
+        return refs;
     }
     let output = Command::new("git")
         .arg("--git-dir")
@@ -586,7 +607,7 @@ pub fn remote_tags(remote: &Path) -> BTreeMap<String, (String, String)> {
         .args([
             "for-each-ref",
             "--format=%(refname:strip=2) %(objectname) %(objecttype)",
-            "refs/tags",
+            namespace,
         ])
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
@@ -600,9 +621,9 @@ pub fn remote_tags(remote: &Path) -> BTreeMap<String, (String, String)> {
             if let (Some(name), Some(object), Some(kind)) =
                 (fields.next(), fields.next(), fields.next())
             {
-                tags.insert(name.to_owned(), (object.to_owned(), kind.to_owned()));
+                refs.insert(name.to_owned(), (object.to_owned(), kind.to_owned()));
             }
         }
     }
-    tags
+    refs
 }

@@ -205,8 +205,12 @@ impl Settings {
         ] {
             fields.insert(key.to_owned(), value);
         }
-        // Only what departs from the default, so that a plan of a project without the
-        // table is the one an earlier relkit made.
+        // Only what departs from the default, so that a plan of a project without these
+        // settings is the one an earlier relkit made.
+        if !release.check_branch.is_empty() {
+            fields.insert("check_branch".to_owned(), json!(release.check_branch));
+            fields.insert("check_jobs".to_owned(), json!(release.check_jobs));
+        }
         if let Some(reuse) = release.reuse.to_json() {
             fields.insert("reuse".to_owned(), reuse);
         }

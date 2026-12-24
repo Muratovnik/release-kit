@@ -1,0 +1,114 @@
+description = """
+When the publication branch took another commit while the checks ran, the run refuses
+before it makes the tag: the push would be rejected, and the tag would stay behind.
+"""
+
+[fixture]
+remote = true
+remote_url = "git@github.com:example/project.git"
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[[fixture.commits]]
+message = "feat: start the project"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"VERSION" = "0.0.0\n"
+
+[[fixture.commits]]
+message = "feat: try something else"
+branch = "topic"
+[fixture.commits.files]
+"other.txt" = "another line of work\n"
+
+[[fixture.commits]]
+message = "feat: prepare the first release"
+branch = "main"
+[fixture.commits.files]
+"VERSION" = "1.0.0\n"
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.0.0](https://github.com/example/project/releases/tag/v1.0.0) - 2026-11-27
+
+### Added
+
+- The first release.
+"""
+"relkit.toml" = """
+[changelog]
+profile = "strict"
+first_version = "1.0.0"
+
+[release]
+publisher = "github"
+repository = "example/project"
+branch = "main"
+check_branch = "candidate"
+check_jobs = ["check (linux)", "check (windows)"]
+timeout = 1
+version_file = "VERSION"
+version_pattern = "^([0-9]+[.][0-9]+[.][0-9]+)$"
+assets = []
+checks = [["relkit-case-command", "expect-file", "VERSION"]]
+smoke = [["relkit-case-command", "expect-file", "VERSION"]]
+smoke_platforms = ["linux", "darwin", "win32"]
+"""
+
+[fixture.github]
+repository = "example/project"
+repository_id = 4242
+
+[[fixture.github.workflows]]
+id = 7
+path = ".github/workflows/check.yml"
+
+[[fixture.github.runs]]
+id = 31
+event = "push"
+head_sha = "${rev:refs/heads/main}"
+path = ".github/workflows/check.yml"
+branch = "candidate"
+in_progress_until = "ended"
+jobs = [{ name = "check (linux)" }, { name = "check (windows)" }]
+
+[[steps]]
+args = ["release", "run", "v1.0.0", "--publish", "--prepare"]
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 3
+stderr = ["on candidate have not ended in 1 s"]
+
+# The run ends, and someone else publishes.
+[[steps]]
+program = "git"
+args = ["push", "origin", "HEAD~1:refs/heads/ended", "refs/heads/topic:refs/heads/main"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["release", "resume", "v1.0.0", "--publish"]
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 1
+stderr = ["main moved to ", "no tag was made"]
+[steps.expect.github]
+mutations = []
+[steps.expect.remote]
+refs = { "refs/heads/main" = "${rev:refs/heads/topic}" }
+absent = ["refs/tags/v1.0.0"]
+
+[[steps]]
+program = "git"
+args = ["tag", "--list"]
+[steps.expect]
+exit = 0
+stdout_exact = ""

@@ -26,6 +26,8 @@ const RELEASE_KEYS: &[&str] = &[
     "directory",
     "remote",
     "branch",
+    "check_branch",
+    "check_jobs",
     "changelog",
     "checksum_file",
     "require_guard",
@@ -75,6 +77,11 @@ pub struct Release {
     pub directory: String,
     pub remote: String,
     pub branch: String,
+    /// The branch the release commit is pushed to first, for `check_jobs` to run on it,
+    /// when `branch` takes only commits that passed them; empty without this step.
+    pub check_branch: String,
+    /// The GitHub Actions jobs that must pass there, a matrix leg by its full name.
+    pub check_jobs: Vec<String>,
     pub changelog: String,
     pub checksum_file: String,
     pub require_guard: bool,
@@ -288,6 +295,7 @@ pub(crate) fn release(raw: &Value) -> Result<Release> {
     let version_pattern = text("version_pattern", "")?;
     let remote = text("remote", "origin")?;
     let branch = text("branch", "")?;
+    let check_branch = text("check_branch", "")?;
     let changelog = text("changelog", "CHANGELOG.md")?;
     let checksum_file = text("checksum_file", "")?;
     // Every string key is checked for its type before any value is judged.
@@ -343,16 +351,28 @@ pub(crate) fn release(raw: &Value) -> Result<Release> {
     }
     release_path(&version_file)?;
     release_path(&changelog)?;
-    let candidate_jobs = match table.get("candidate_jobs") {
-        None => Some(Vec::new()),
-        Some(value) => string_list(value),
+    let candidate_jobs = job_names(table.get("candidate_jobs"), "candidate_jobs")?;
+    let check_jobs = job_names(table.get("check_jobs"), "check_jobs")?;
+    if check_branch.is_empty() != check_jobs.is_empty() {
+        return Err(ConfigError::new(
+            "release.check_branch and release.check_jobs are set together: the branch the \
+             release commit is checked on and the jobs that must pass there",
+        ));
     }
-    .filter(|jobs| {
-        jobs.iter()
-            .all(|job| !pystr::strip(job).is_empty() && pystr::strip(job) == job)
-            && !has_duplicates(jobs.iter())
-    })
-    .ok_or_else(|| ConfigError::new("release.candidate_jobs must be a list of unique job names"))?;
+    if !check_branch.is_empty() {
+        if branch.is_empty() || check_branch == branch {
+            return Err(ConfigError::new(
+                "release.check_branch must differ from release.branch, which it checks the \
+                 release commit for",
+            ));
+        }
+        if !fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]*", &check_branch) {
+            return Err(ConfigError::new(
+                "release.check_branch must be a branch name of ASCII letters, digits, '.', '_', \
+                 '/' and '-'",
+            ));
+        }
+    }
     let version_regex = compile_expression(&version_pattern, true)
         .map_err(|error| ConfigError::new(format!("invalid release.version_pattern: {error}")))?;
     if version_regex.captures_len() != 2 {
@@ -470,6 +490,8 @@ pub(crate) fn release(raw: &Value) -> Result<Release> {
         directory,
         remote,
         branch,
+        check_branch,
+        check_jobs,
         changelog,
         checksum_file,
         require_guard,
@@ -478,6 +500,20 @@ pub(crate) fn release(raw: &Value) -> Result<Release> {
         candidate_jobs,
         reuse: reuse(table.get("reuse"))?,
     })
+}
+
+/// The job names `release.KEY` lists; none when it is absent.
+fn job_names(value: Option<&Value>, key: &str) -> Result<Vec<String>> {
+    match value {
+        None => Some(Vec::new()),
+        Some(value) => string_list(value),
+    }
+    .filter(|jobs| {
+        jobs.iter()
+            .all(|job| !pystr::strip(job).is_empty() && pystr::strip(job) == job)
+            && !has_duplicates(jobs.iter())
+    })
+    .ok_or_else(|| ConfigError::new(format!("release.{key} must be a list of unique job names")))
 }
 
 /// Whether the whole of `text` matches `pattern`, an ASCII expression of this file.

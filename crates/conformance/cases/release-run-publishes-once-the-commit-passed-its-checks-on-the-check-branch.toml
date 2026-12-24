@@ -1,0 +1,136 @@
+description = """
+With release.check_branch, the run pushes the release commit to that branch, in place
+of what an earlier check left there, waits for release.check_jobs and only then makes the
+tag and pushes the publication branch and the tag. The plan names the step, the receipt
+records it as a stage, and the branch is removed once the release commit is published.
+"""
+
+[fixture]
+remote = true
+remote_url = "git@github.com:example/project.git"
+pushes = ["refs/heads/topic:refs/heads/candidate"]
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[[fixture.commits]]
+message = "feat: start the project"
+push = true
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"VERSION" = "0.0.0\n"
+
+[[fixture.commits]]
+message = "feat: try something else"
+branch = "topic"
+[fixture.commits.files]
+"other.txt" = "another line of work\n"
+
+[[fixture.commits]]
+message = "feat: prepare the first release"
+branch = "main"
+[fixture.commits.files]
+"VERSION" = "1.0.0\n"
+"CHANGELOG.md" = """
+# Changelog
+
+## [1.0.0](https://github.com/example/project/releases/tag/v1.0.0) - 2026-11-27
+
+### Added
+
+- The first release.
+"""
+"relkit.toml" = """
+[changelog]
+profile = "strict"
+first_version = "1.0.0"
+
+[release]
+publisher = "github"
+repository = "example/project"
+branch = "main"
+check_branch = "candidate"
+check_jobs = ["check (linux)", "check (windows)"]
+version_file = "VERSION"
+version_pattern = "^([0-9]+[.][0-9]+[.][0-9]+)$"
+assets = []
+checks = [["relkit-case-command", "expect-file", "VERSION"]]
+smoke = [["relkit-case-command", "expect-file", "VERSION"]]
+smoke_platforms = ["linux", "darwin", "win32"]
+"""
+
+[fixture.github]
+repository = "example/project"
+repository_id = 4242
+
+[[fixture.github.workflows]]
+id = 7
+path = ".github/workflows/check.yml"
+
+[[fixture.github.runs]]
+id = 31
+event = "push"
+head_sha = "${rev:refs/heads/main}"
+path = ".github/workflows/check.yml"
+branch = "candidate"
+in_progress_for = 2
+jobs = [{ name = "check (linux)" }, { name = "check (windows)" }]
+
+[[steps]]
+args = ["release", "plan", "v1.0.0", "--json"]
+capture = { plan = "/data/plan/plan_sha256" }
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 0
+json = """
+{"data": {"plan": {
+  "settings": {"check_branch": "candidate", "check_jobs": ["check (linux)", "check (windows)"]},
+  "pushes": ["${rev:HEAD}:refs/heads/main", "refs/tags/v1.0.0:refs/tags/v1.0.0"],
+  "actions": [
+    "project checks",
+    "audit worktree + history",
+    "protect check if configured",
+    "push the release commit to candidate and wait for its checks (needs --publish)",
+    "annotated tag + tag metadata audit",
+    "atomic exact-ref push (needs --publish)",
+    "publish the tag and notes with the selected adapter",
+    "verify immutable release, notes, assets, signatures",
+    "smoke the pinned source snapshot",
+    "cleanup inventoried temporary files"
+  ]
+}}}
+"""
+
+[[steps]]
+args = ["release", "run", "v1.0.0", "--publish", "--prepare", "--plan-hash", "${captured:plan}"]
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+[steps.expect]
+exit = 0
+stdout = [
+  "relkit release: [5/9] branch-checks",
+  " to candidate in place of ",
+  "relkit release: waiting for the checks of ",
+  " on candidate: check (linux): in_progress, check (windows): in_progress",
+  " on candidate passed: check (linux), check (windows)",
+  "relkit release: [6/9] annotated-tag",
+  "relkit release: removed the check branch candidate",
+  "acceptance=accepted",
+]
+[steps.expect.files]
+".git/relkit/releases/v1.0.0/state.json" = { json = """
+{
+  "stages": {"branch-checks": "passed", "push": "passed"},
+  "branch_checks": {"branch": "candidate", "verdict": "passed", "removed": true}
+}
+""" }
+[steps.expect.github]
+mutations = ["create-draft v1.0.0", "publish v1.0.0"]
+[steps.expect.remote]
+refs = { "refs/heads/main" = "${rev:HEAD}", "refs/tags/v1.0.0" = "${rev:v1.0.0}", "refs/tags/v1.0.0^{}" = "${rev:HEAD}" }
+absent = ["refs/heads/candidate"]

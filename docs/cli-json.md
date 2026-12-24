@@ -253,7 +253,9 @@ parses a particular tool.
 tool version, complete plan, CI identity, artifacts, stage/stages, publication,
 verification, cleanup, verification time/platform, local-change flag, retained
 scratch, `reused_stages` (the stages whose earlier pass on the same inputs counted, so
-they did not run; `stages` still says `passed`), `candidate_files` (`removed` or `retained` once a verified version's locally
+they did not run; `stages` still says `passed`), `branch_checks` (with `release.check_branch`:
+the `branch`, the `verdict` `pending`, `passed` or `failed`, and whether the branch was
+`removed`; after `failed`, `next_action` is `null`), `candidate_files` (`removed` or `retained` once a verified version's locally
 prepared files were dealt with) and, when `run --prepare` made the candidate, `preparation`. Unknown fields
 are `null`. A publication may exist while verification
 fails; retained cleanup is independent of both.

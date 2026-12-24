@@ -21,6 +21,7 @@
 //! error, an invalid or missing receipt included), 3 for work still pending.
 
 pub mod actions;
+mod branch_checks;
 pub mod candidate;
 pub mod checks;
 pub mod ci_verdicts;

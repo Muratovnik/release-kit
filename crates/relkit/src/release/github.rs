@@ -445,6 +445,13 @@ impl<'a> GitHub<'a> {
         Ok(listed(&pages, "workflow_runs"))
     }
 
+    /// The runs of every workflow that a push of the commit `sha` started, whatever the
+    /// branch.
+    pub fn commit_runs(&self, sha: &str) -> Result<Vec<Value>> {
+        let suffix = format!("/actions/runs?event=push&head_sha={sha}&per_page=100");
+        Ok(listed(&self.pages(&suffix)?, "workflow_runs"))
+    }
+
     /// The newest hundred runs of every workflow, newest first; none when the repository is
     /// not there for this credential.
     pub fn recent_runs(&self) -> Result<Vec<Value>> {

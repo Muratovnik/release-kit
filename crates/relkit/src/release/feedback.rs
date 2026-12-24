@@ -98,7 +98,9 @@ pub fn next_action(state: &Value, root: &Path) -> Option<Vec<String>> {
     if text(state, "publication") == "published" && text(state, "verification") != "passed" {
         return Some(words(&["relkit", "release", "verify", tag, "--root", root]));
     }
-    if ci_verdict(state) == "failed" {
+    // A failed check judged the commit: what follows is a fix or a rerun, and a person's
+    // decision between them, not the same command again.
+    if ci_verdict(state) == "failed" || state["branch_checks"]["verdict"] == "failed" {
         return None;
     }
     Some(words(&[
@@ -213,6 +215,16 @@ mod tests {
             json!({"publication": "draft", "ci_verdict": "failed"}),
         );
         assert_eq!(next_action(&failed, Path::new(MOVED)), None);
+        // A failed check on the check branch asks for a fix or a rerun first.
+        for (verdict, resumes) in [("pending", true), ("failed", false)] {
+            let checked = receipt(
+                Some("github"),
+                json!({"publication": "not-pushed", "ci_verdict": null,
+                       "branch_checks": {"branch": "candidate", "verdict": verdict}}),
+            );
+            let next = next_action(&checked, Path::new(MOVED));
+            assert_eq!(next.is_some(), resumes, "{verdict}");
+        }
         let abandoned = receipt(
             Some("github"),
             json!({"publication": "draft", "outcome": {"status": "abandoned"}}),

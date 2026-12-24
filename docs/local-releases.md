@@ -318,6 +318,47 @@ and the adapter's declared jobs and signature obligations apply. Actions quotas 
 account policy may block that optional mode. Configuring a self-hosted runner is another operator-owned option, not a
 prerequisite introduced by release-kit.
 
+### Release through a protected branch
+
+A GitHub branch with required status checks takes a commit only after those checks passed
+on that same commit. A release pushes its commit to `branch` together with the tag, so
+without this step GitHub rejects the push. Name a branch for the checks to run on first and
+the jobs that must pass there:
+
+```toml
+[release]
+branch = "main"
+check_branch = "candidate"
+check_jobs = ["check (ubuntu-latest)", "check (windows-latest)"]
+```
+
+- The workflow with these jobs must run on a push to `check_branch`. GitHub's rule does not
+  count the jobs of a manually dispatched run.
+- Name the jobs as GitHub shows them, the same ones the branch rule requires. A matrix job
+  has a name for each leg. The name without the parentheses stands for every leg that
+  started, so a leg missing from the workflow goes unnoticed.
+- The branch belongs to these checks. A run replaces whatever commit is there and removes the
+  branch after publication, unless it holds another commit by then.
+
+After the local gate and before the tag, `run` pushes the release commit to `check_branch`,
+prints which jobs it is waiting for and checks them until they pass. A commit whose newest
+checks already passed is not pushed there again. Then `run` makes the tag and pushes that
+same commit and the tag, as it does without these settings.
+
+| What happens | Result |
+|---|---|
+| A job failed | Exit `1`. Fix the commit: `release abandon VERSION --reason TEXT`, a new commit, a new run. If the commit is not at fault, rerun the job on GitHub, then `resume` |
+| A job was cancelled, timed out or was skipped | Exit `1`, as it did not judge the commit. Rerun it, then `resume` |
+| No run started a job within five minutes of the push | Exit `1`, with the names of the jobs that did run |
+| The jobs still run after `timeout` seconds | Exit `3`. `resume` waits for the same run |
+| `branch` took another commit meanwhile | Exit `1`. Fetch it and prepare a new release commit |
+
+None of these leaves a tag or changes `branch`. `resume` asks GitHub about the commit first
+and does not push it to `check_branch` again while it is there. release-kit does not create
+or change the branch rule.
+
+### Costs and native commands
+
 The native capabilities and cost boundary are documented by
 [GitHub Actions billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions),
 [gh release create](https://cli.github.com/manual/gh_release_create) and

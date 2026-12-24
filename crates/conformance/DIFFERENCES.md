@@ -954,6 +954,21 @@ history see nothing a build adds.
 
 Approved by the maintainer on 2026-11-27.
 
+## <a id="dx-release-8"></a>dx-release-8. The release commit passes the checks of a protected branch first
+
+**What differs.** With `release.check_branch` and `release.check_jobs`, a run pushes the
+release commit to that branch and waits for those GitHub Actions jobs before it makes the
+tag, then pushes the same commit to `release.branch` with the tag and removes the check
+branch. A job that did not pass stops the run with nothing published. The reference pushes
+the publication branch and the tag at once. Without the two settings nothing changes, the
+fingerprint of a plan included. The cases named in the row of these settings in
+[COVERAGE.md](COVERAGE.md) hold it.
+
+**Why.** GitHub rejects that push when the branch requires status checks, since the commit
+was on no remote branch before and so has none.
+
+Approved by the maintainer on 2026-12-24.
+
 ## <a id="dx-audit-4"></a>dx-audit-4. A push names the red runs of earlier pushes
 
 **What differs.** `audit --push`, once it passes, and the push of a release read the

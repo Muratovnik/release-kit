@@ -465,6 +465,10 @@ pub fn plan(runner: &Runner, version: &str, candidate_receipt: bool) -> Result<V
         }
         pushes.push(format!("{sha}:{branch}"));
     }
+    if !release.check_branch.is_empty() {
+        let branch = format!("refs/heads/{}", release.check_branch);
+        repo.git(&["check-ref-format", &branch])?;
+    }
     if !directory {
         pushes.push(format!("{tag_ref}:{tag_ref}"));
     }

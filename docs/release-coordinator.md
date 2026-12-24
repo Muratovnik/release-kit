@@ -107,10 +107,14 @@ owner_audit = false
 require_provenance = true
 # Optional: also push this existing branch, which must point to the release SHA.
 # branch = "main"
+# Optional, when that branch requires status checks: run these jobs on this branch first.
+# check_branch = "candidate"
+# check_jobs = ["test"]
 ```
 
 `timeout` defaults to 1800 seconds. A publishing push gets its own budget of
-that length, with a minimum of 120 seconds. Time spent in the repository's
+that length, with a minimum of 120 seconds, and so does the wait for the
+[checks of a protected branch](local-releases.md#release-through-a-protected-branch). Time spent in the repository's
 pre-push hook counts toward the push budget.
 
 For GitHub release files, each upload and download gets at least 600 seconds.
@@ -613,6 +617,7 @@ says when it passed and names its log.
 | `candidate-download` | Downloading the CI candidate artifact |
 | `candidate-smoke` | Smoke commands before a tag exists |
 | `candidate-audit` | Secrets and personal traces in the files to publish, before a tag exists |
+| `branch-checks` | Pushing the release commit to `check_branch` and waiting for `check_jobs`, when they are set |
 | `annotated-tag` | Creating the tag and checking its metadata |
 | `push` | The atomic push, including any pre-push hook. Before it the output names [what GitHub Actions left on earlier pushes](audit.md#earlier-github-actions-runs) |
 | `publish` | Draft, upload and publication by the local GitHub or directory adapter |

@@ -20,6 +20,7 @@
 //! | `workflow` | `gh api repos/R/actions/workflows/FILE`, by the workflow's file name |
 //! | `workflow-runs` | `gh api repos/R/actions/workflows/ID/runs[?event=E&head_sha=SHA&per_page=N] [--paginate [--slurp]]` |
 //! | `recent-runs` | `gh api repos/R/actions/runs[?per_page=N]`: the runs of every workflow, the highest id first |
+//! | `commit-runs` | `gh api repos/R/actions/runs?head_sha=SHA[&event=E&per_page=N] [--paginate [--slurp]]`: the runs of every workflow on one commit |
 //! | `run` | `gh api repos/R/actions/runs/ID` |
 //! | `jobs` | `gh api repos/R/actions/runs/ID/attempts/N/jobs[?per_page=N] [--paginate [--slurp]]`: the jobs of the run's latest attempt; another attempt has none modelled (404) |
 //! | `run-download` | `gh run download ID --repo R --name NAME --dir DIR`: the artifact's files into DIR |
@@ -29,7 +30,7 @@
 //! `--slurp` and that one `Accept` header; `release`, `run` and `attestation` commands
 //! take `--repo`/`-R` as `OWNER/REPO` or `github.com/OWNER/REPO`. A run of a tag's push
 //! is invisible to every Actions call until the tag is in `${remote}`, as a release of
-//! `on_tag_push` is. Any other call, option or field is unmodelled: refused, so the
+//! `on_tag_push` is; a run of a branch's push, until the branch is at its commit there. Any other call, option or field is unmodelled: refused, so the
 //! suite fails the case.
 //!
 //! To model another call, add a variant to [`Op`], its name in [`Op::name`], its
@@ -43,7 +44,8 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value, json};
 
 use super::{
-    Asset, Call, Effect, Paths, Release, Run, State, journal, load, remote_tags, save, visible,
+    Asset, Call, Effect, Paths, Release, Run, State, journal, load, remote_refs, remote_tags, save,
+    visible,
 };
 use crate::sha256;
 use crate::stand_in::{REFUSED_EXIT, record_refusal};
@@ -113,6 +115,11 @@ enum Op {
         slurp: bool,
     },
     RecentRuns,
+    CommitRuns {
+        head_sha: String,
+        event: Option<String>,
+        slurp: bool,
+    },
     Run {
         id: u64,
     },
@@ -157,6 +164,7 @@ impl Op {
             Op::Workflow { .. } => "workflow",
             Op::WorkflowRuns { .. } => "workflow-runs",
             Op::RecentRuns => "recent-runs",
+            Op::CommitRuns { .. } => "commit-runs",
             Op::Run { .. } => "run",
             Op::Jobs { .. } => "jobs",
             Op::RunDownload { .. } => "run-download",
@@ -237,6 +245,7 @@ pub fn serve(arguments: &[String], scratch: &Path) -> Reply {
         paths: &paths,
         remote: scratch.join("remote.git"),
         tags: None,
+        reads_commit: matches!(op, Op::CommitRuns { .. }),
     };
     let fail_by_fault = |effect: &str| Failure {
         stdout: Vec::new(),
@@ -626,7 +635,14 @@ fn parse_api(arguments: &[String]) -> Result<(Op, Option<String>), String> {
             head_sha: filters.remove("head_sha"),
             slurp,
         },
-        ("GET", ["actions", "runs"], false) => Op::RecentRuns,
+        ("GET", ["actions", "runs"], false) => match filters.remove("head_sha") {
+            Some(head_sha) => Op::CommitRuns {
+                head_sha,
+                event: filters.remove("event"),
+                slurp,
+            },
+            None => Op::RecentRuns,
+        },
         ("GET", ["actions", "runs", run], false) => Op::Run { id: id(run)? },
         ("GET", ["actions", "runs", run, "attempts", attempt, "jobs"], false) => Op::Jobs {
             id: id(run)?,
@@ -760,6 +776,20 @@ fn decode(segment: &str) -> Result<String, String> {
     String::from_utf8(decoded).map_err(|_| format!("{segment:?} is not UTF-8"))
 }
 
+/// `run` and its jobs before they ended.
+fn in_progress(mut run: Run) -> Run {
+    for (status, conclusion) in run
+        .jobs
+        .iter_mut()
+        .map(|job| (&mut job.status, &mut job.conclusion))
+        .chain([(&mut run.status, &mut run.conclusion)])
+    {
+        *status = "in_progress".to_owned();
+        conclusion.clear();
+    }
+    run
+}
+
 /// The state of one call and what it reads lazily.
 struct World<'a> {
     state: State,
@@ -767,6 +797,8 @@ struct World<'a> {
     remote: PathBuf,
     /// Tag name to (object, object type) in `${remote}`.
     tags: Option<BTreeMap<String, (String, String)>>,
+    /// Whether the call answered is itself a reading of a commit's runs.
+    reads_commit: bool,
 }
 
 impl World<'_> {
@@ -790,15 +822,53 @@ impl World<'_> {
             .collect()
     }
 
-    /// The visible runs: a run of a tag's push once the tag is in `${remote}`.
+    /// The visible runs: a run of a tag's push once the tag is in `${remote}`, one of a
+    /// branch's push once the branch is at its commit there.
     fn runs(&mut self) -> Vec<Run> {
         let tags = self.tag_names();
+        let reads_heads = |run: &Run| run.branch.is_some() || run.in_progress_until.is_some();
+        let heads = if self.state.runs.iter().any(reads_heads) {
+            remote_refs(&self.remote, "refs/heads")
+        } else {
+            BTreeMap::new()
+        };
         self.state
             .runs
             .iter()
             .filter(|run| run.tag.as_ref().is_none_or(|tag| tags.contains_key(tag)))
+            .filter(|run| {
+                run.branch.as_ref().is_none_or(|branch| {
+                    heads.get(branch).is_some_and(|(at, _)| *at == run.head_sha)
+                })
+            })
             .cloned()
+            .map(|run| {
+                let until = run.in_progress_until.as_ref();
+                let going = until.is_some_and(|branch| !heads.contains_key(branch));
+                if going || self.read_too_early(&run) {
+                    in_progress(run)
+                } else {
+                    run
+                }
+            })
             .collect()
+    }
+
+    /// Whether the readings of the commit's runs so far still find `run` in progress. The
+    /// call being answered is not in the journal yet.
+    fn read_too_early(&self, run: &Run) -> bool {
+        if run.in_progress_for == 0 {
+            return false;
+        }
+        let read = journal(self.paths)
+            .map(|calls| {
+                calls
+                    .iter()
+                    .filter(|call| call.operation == "commit-runs")
+                    .count()
+            })
+            .unwrap_or_default();
+        read + usize::from(self.reads_commit) <= run.in_progress_for
     }
 
     fn workflow_id(&self, path: &str) -> Option<u64> {
@@ -1149,6 +1219,25 @@ fn apply(op: &Op, world: &mut World, changes: &mut Vec<String>) -> Result<Vec<u8
             Ok(body(
                 &json!({"total_count": runs.len(), "workflow_runs": runs}),
             ))
+        }
+        Op::CommitRuns {
+            head_sha,
+            event,
+            slurp,
+        } => {
+            let runs: Vec<Value> = world
+                .runs()
+                .iter()
+                .filter(|run| run.head_sha == *head_sha)
+                .filter(|run| event.as_ref().is_none_or(|event| run.event == *event))
+                .map(|run| world.run_json(run))
+                .collect();
+            let page = json!({"total_count": runs.len(), "workflow_runs": runs});
+            Ok(if *slurp {
+                body(&json!([page]))
+            } else {
+                body(&page)
+            })
         }
         Op::Run { id } => match world.runs().iter().find(|run| run.id == *id) {
             Some(run) => Ok(body(&world.run_json(run))),

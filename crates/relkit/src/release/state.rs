@@ -248,6 +248,7 @@ const RECORDED: &[&str] = &[
     "stages",
     "reused_stages",
     "preparation",
+    "branch_checks",
     "ci",
     "release_id",
     "artifacts",
@@ -319,10 +320,18 @@ pub fn described_plan(plan: &Value) -> Value {
             described.insert(key.clone(), value.clone());
         }
     }
-    let actions = [
-        "project checks",
-        "audit worktree + history",
-        "protect check if configured",
+    let mut actions = vec![
+        "project checks".to_owned(),
+        "audit worktree + history".to_owned(),
+        "protect check if configured".to_owned(),
+    ];
+    let check_branch = settings["check_branch"].as_str().unwrap_or_default();
+    if !check_branch.is_empty() {
+        actions.push(format!(
+            "push the release commit to {check_branch} and wait for its checks (needs --publish)"
+        ));
+    }
+    let after = [
         "annotated tag + tag metadata audit",
         if directory {
             "export to the configured directory (needs --publish)"
@@ -346,6 +355,7 @@ pub fn described_plan(plan: &Value) -> Value {
         },
         "cleanup inventoried temporary files",
     ];
+    actions.extend(after.map(str::to_owned));
     described.insert("actions".into(), json!(actions));
     described.insert("caveats".into(), json!(caveats(plan)));
     Value::Object(described)
@@ -363,11 +373,18 @@ pub fn caveats(plan: &Value) -> Vec<String> {
     if !saved::hosted(settings) {
         return vec![
             format!(
-                "{}; no hosted CI or paid build-provenance service is required.",
+                "{}; {}",
                 if files {
                     "Build, checks and smoke run locally"
                 } else {
                     "Checks and smoke run locally"
+                },
+                match settings["check_branch"].as_str() {
+                    Some(branch) => format!(
+                        "GitHub Actions must also pass the release commit on {branch} before \
+                         the tag exists."
+                    ),
+                    None => "no hosted CI or paid build-provenance service is required.".to_owned(),
                 }
             ),
             if files {

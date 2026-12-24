@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value, json};
 
 use super::actions::{self, Hold};
+use super::branch_checks;
 use super::candidate::{checksums, digest, report_retained};
 use super::checks::{Phase, Runner, clean, commands, list2cmdline, local_checks, require_guard};
 use super::github::{GitHub, Provenance};
@@ -44,12 +45,13 @@ use crate::text::pystr;
 use crate::text::unicode::casefold;
 
 /// The stages a run performs, in order, as the receipt records them; `ci` only for the
-/// hosted publisher.
-const STAGE_ORDER: [&str; 9] = [
+/// hosted publisher, `branch-checks` only with `release.check_branch`.
+const STAGE_ORDER: [&str; 10] = [
     "local-checks",
     "worktree-audit",
     "history-audit",
     "candidate-audit",
+    branch_checks::STAGE,
     "annotated-tag",
     "push",
     "ci",
@@ -477,6 +479,9 @@ fn publish_and_verify(
                 held.as_deref(),
             )?;
         }
+        if !verify {
+            branch_checks::discard(runner, &settings.release, state, path)?;
+        }
         let published = if saved::hosted(&value["settings"]) {
             let timeout = value["settings"]["timeout"].as_f64().unwrap_or_default();
             let deadline = Instant::now() + Duration::from_secs_f64(timeout.max(0.0));
@@ -693,12 +698,15 @@ fn prepare_and_bind(
     Ok((value, held))
 }
 
-/// The stages of the run `state` records, the hosted `ci` only for the hosted publisher.
+/// The stages of the run `state` records, without those its settings do not have.
 fn stages_of(state: &Value) -> Vec<&'static str> {
-    let hosted = saved::hosted(&state["plan"]["settings"]);
+    let settings = &state["plan"]["settings"];
+    let hosted = saved::hosted(settings);
+    let checked = !text(&settings["check_branch"]).is_empty();
     STAGE_ORDER
         .into_iter()
         .filter(|name| hosted || *name != "ci")
+        .filter(|name| checked || *name != branch_checks::STAGE)
         .collect()
 }
 
@@ -1082,8 +1090,17 @@ fn prepare(
         )?;
         clean(repo, sha)?;
     }
+    if !release.check_branch.is_empty() {
+        // After the audits, since this push publishes the commit, and before the tag, so a
+        // commit that fails leaves none.
+        branch_checks::pass(runner, &release, state, path)?;
+        clean(repo, sha)?;
+    }
     runner.stage("preflight", || {
         let refs = publication_refs(repo, &release)?;
+        if !release.check_branch.is_empty() {
+            still_ahead(repo, &release, &refs, text(&plan["sha"]))?;
+        }
         let policy = config::load(&repo.root)?;
         let unchanged = match &policy.release {
             Some(current) if saved_settings(current) == plan["settings"] => {
@@ -1159,6 +1176,29 @@ fn prepare(
     let push_timeout = Duration::from_secs(u64::from(release.timeout)).max(TIMEOUT);
     push(runner, store, state, path, &release.remote, push_timeout)?;
     Ok(candidate_assets)
+}
+
+/// Refuse when the publication branch in `refs` took a commit that `sha` does not follow:
+/// minutes pass while the checks run, and the push would be rejected with the tag made.
+fn still_ahead(
+    repo: &Repo,
+    release: &crate::config::Release,
+    refs: &BTreeMap<String, String>,
+    sha: &str,
+) -> Result<()> {
+    let Some(tip) = refs.get(&format!("refs/heads/{}", release.branch)) else {
+        return Ok(());
+    };
+    match repo.ancestor(tip, sha) {
+        Ok(true) => Ok(()),
+        // Git does not know a commit that was never fetched, so that one is not behind.
+        Ok(false) | Err(Error::Refused(_)) => Err(refused(format!(
+            "{} moved to {tip} on {} while the release was prepared, and the release commit \
+             does not follow it; no tag was made. Fetch it and prepare a new release commit",
+            release.branch, release.remote
+        ))),
+        Err(error) => Err(error),
+    }
 }
 
 /// Push the plan's refs to `remote` in one atomic push, and prove from the remote that
