@@ -268,6 +268,15 @@ It changes no ref. A subsequent run reports `data.archived_receipt`.
 cannot prove stale is a `release_error` with exit `2` that names the unmet condition and
 the lock path, and the lock is left untouched.
 
+`release prune [VERSION] [--remove]` shows the prepared files of every version, or
+removes those of the published ones
+(see [local releases](local-releases.md#commands)). `data.prune` has
+`directory`, `removes`, `bytes`, `removable_bytes`, `removed_bytes` and `versions`, each
+with `tag`, `attempts`, the same three sizes, `status` and `reasons`. Without `--remove`,
+`next_action` is the removing command when something can go. A version whose publication
+could not be compared or whose files could not be removed is a `release_error` with exit
+`1`; the other versions are still handled.
+
 ### Release status: read a saved receipt
 
 ```text

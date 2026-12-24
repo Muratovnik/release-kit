@@ -11,7 +11,8 @@
 //! build and smoke and records nothing, and `release run`, `resume` and
 //! `verify` publish it with a local publisher and verify the publication
 //! (`publication`). `release notes` republishes a published release's notes from a later
-//! committed changelog entry (`republish`).
+//! committed changelog entry (`republish`). `release prune` shows what the prepared files
+//! of every version take and removes those of the published ones (`prune`).
 //!
 //! A tree on the zipapp layout runs its releases with the Python implementation, so the
 //! actions that write release state refuse there; the reading ones stay available.
@@ -29,6 +30,7 @@ pub mod github;
 pub mod local;
 pub mod lock;
 pub mod plan;
+pub mod prune;
 pub mod publication;
 pub mod repo;
 pub mod republish;
@@ -273,6 +275,7 @@ pub enum Action {
     Status,
     Unlock,
     Abandon,
+    Prune,
 }
 
 impl Action {
@@ -292,6 +295,7 @@ impl Action {
             Action::Status => "status",
             Action::Unlock => "unlock",
             Action::Abandon => "abandon",
+            Action::Prune => "prune",
         }
     }
 }
@@ -312,6 +316,8 @@ pub struct Request<'a> {
     pub assets: &'a str,
     pub prepare: bool,
     pub reason: &'a str,
+    /// `--remove`: `prune` removes what it otherwise only shows.
+    pub remove: bool,
     /// Progress lines go to standard error, so standard output stays the envelope.
     pub json: bool,
 }
@@ -365,6 +371,9 @@ fn act(
     if request.commit.is_some() && request.action != Action::Rehearse {
         return Err(refused("--commit is accepted only by release rehearse"));
     }
+    if request.remove && request.action != Action::Prune {
+        return Err(refused("--remove is accepted only by release prune"));
+    }
     let spelled = storage::root_spelling(request.root)
         .map_err(|error| refused(format!("{}: {error}", request.root.display())))?;
     let root = storage::checked(&spelled)?;
@@ -388,6 +397,14 @@ fn act(
         Action::Status => status(request, &repo, report),
         Action::Unlock => unlock(request, &repo, report),
         Action::Abandon => abandon(request, &repo, report, held),
+        Action::Prune => {
+            if other_options(request) {
+                return Err(refused(
+                    "release prune accepts only an optional VERSION, --remove and --root",
+                ));
+            }
+            prune::run(request, &repo, report, written)
+        }
     }
 }
 
@@ -658,8 +675,10 @@ fn status(request: &Request, repo: &Repo, report: &mut Report) -> Result<()> {
     Ok(())
 }
 
-fn unlock(request: &Request, repo: &Repo, report: &mut Report) -> Result<()> {
-    if request.publish
+/// Whether `request` carries an option of a release run, which the actions on local
+/// files alone do not take.
+fn other_options(request: &Request) -> bool {
+    request.publish
         || request.bump.is_some()
         || !request.plan_hash.is_empty()
         || request.no_download
@@ -668,7 +687,10 @@ fn unlock(request: &Request, repo: &Repo, report: &mut Report) -> Result<()> {
         || !request.assets.is_empty()
         || request.prepare
         || !request.prerelease.is_empty()
-    {
+}
+
+fn unlock(request: &Request, repo: &Repo, report: &mut Report) -> Result<()> {
+    if other_options(request) {
         return Err(refused(
             "release unlock accepts only an optional VERSION and --root",
         ));

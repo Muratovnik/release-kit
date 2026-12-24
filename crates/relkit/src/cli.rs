@@ -249,7 +249,7 @@ struct Release {
     #[arg(long, value_name = "REV")]
     commit: Option<String>,
     action: ReleaseAction,
-    /// SemVer version or v-prefixed tag; omitted for next
+    /// SemVer version or v-prefixed tag; omitted for next, optional for unlock and prune
     #[arg(default_value = "")]
     version: String,
     #[arg(long)]
@@ -281,6 +281,10 @@ struct Release {
     /// Abandon only: why this recorded, unpublished attempt will never be published
     #[arg(long, default_value = "")]
     reason: String,
+    /// Prune only: remove the prepared files of each version whose publication is found
+    /// identical again; without it prune only shows them
+    #[arg(long)]
+    remove: bool,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -299,6 +303,8 @@ enum ReleaseAction {
     Notes,
     Unlock,
     Abandon,
+    /// Show the prepared files of every version, or remove the published ones
+    Prune,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -526,6 +532,7 @@ fn run_release(arguments: &Release, json: bool) -> Ended {
         ReleaseAction::Status => release::Action::Status,
         ReleaseAction::Unlock => release::Action::Unlock,
         ReleaseAction::Abandon => release::Action::Abandon,
+        ReleaseAction::Prune => release::Action::Prune,
     };
     let name = action.name();
     let request = release::Request {
@@ -546,6 +553,7 @@ fn run_release(arguments: &Release, json: bool) -> Ended {
         assets: &arguments.assets,
         prepare: arguments.prepare,
         reason: &arguments.reason,
+        remove: arguments.remove,
         json,
     };
     let mut report = Report::default();

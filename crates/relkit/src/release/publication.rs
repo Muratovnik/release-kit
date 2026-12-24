@@ -598,7 +598,7 @@ fn discard_prepared(runner: &Runner, state: &mut Value, report: &mut Report) {
 }
 
 /// Create `log` if it is missing, readable by its owner only.
-fn touch_private(log: &Path) -> Result<()> {
+pub(super) fn touch_private(log: &Path) -> Result<()> {
     let log = storage::checked(log).map_err(Error::from)?;
     if let Some(parent) = log.parent() {
         std::fs::create_dir_all(parent)
@@ -1514,6 +1514,100 @@ fn from_candidate(candidate_assets: Option<&Path>, destination: &Path, asset: &V
     })
 }
 
+/// A publication compared with the candidate of its plan.
+pub(super) struct Compared {
+    identity: Value,
+    /// Its files, downloaded again into the workspace.
+    directory: PathBuf,
+    notes: String,
+}
+
+/// Compare the publication `release` of the run `state` records with its plan: its
+/// identity, which `identified` hears before anything is downloaded, its files,
+/// downloaded into `workspace` and checked against the candidate, and its signatures.
+pub(super) fn published_files(
+    runner: &Runner,
+    store: &Publisher,
+    state: &Value,
+    release: &Published,
+    workspace: &mut Scratch,
+    candidate_assets: Option<&Path>,
+    identified: &mut dyn FnMut(&Value) -> Result<()>,
+) -> Result<Compared> {
+    let plan = &state["plan"];
+    let notes = republish::expected_notes(runner.repo, state)?;
+    let identity = published_identity(store, plan, release, text(&state["tag_oid"]), &notes)?;
+    if let Some(recorded) = state
+        .get("artifacts")
+        .filter(|recorded| versions::truthy(recorded))
+        && !same_artifacts(state, recorded, &identity)
+    {
+        return Err(refused("published artifact identity changed across resume"));
+    }
+    identified(&identity)?;
+    let directory = workspace.path().join("assets");
+    std::fs::create_dir(&directory)
+        .map_err(|error| refused(format!("{}: {error}", directory.display())))?;
+    // Recorded now: with no files to download nothing below would record it.
+    workspace.remember(&directory)?;
+    let assets = identity["assets"].as_array().cloned().unwrap_or_default();
+    runner.stage("asset-download", || {
+        for asset in &assets {
+            let name = text(&asset["name"]);
+            let destination = directory.join(name);
+            if !from_candidate(candidate_assets, &destination, asset) {
+                store.download(text(&plan["tag"]), asset, &destination)?;
+            }
+            workspace.remember(&destination)?;
+            check_download(&destination, asset)?;
+        }
+        Ok(())
+    })?;
+    checksums(plan, &directory, &assets)?;
+    if let Some(proof) = plan
+        .get("candidate")
+        .filter(|proof| versions::truthy(proof))
+    {
+        let mut files: Vec<Value> = assets
+            .iter()
+            .map(|asset| {
+                json!({"name": asset["name"], "size": asset["size"], "digest": asset["digest"]})
+            })
+            .collect();
+        files.sort_by(|first, second| text(&first["name"]).cmp(text(&second["name"])));
+        if Some(&Value::from(files)) != proof.get("files") {
+            return Err(refused(
+                "published files differ from the prepared candidate",
+            ));
+        }
+    }
+    if let Publisher::GitHub(github) = store {
+        let paths: Vec<PathBuf> = assets
+            .iter()
+            .map(|asset| directory.join(text(&asset["name"])))
+            .collect();
+        let ci = state.get("ci").cloned().unwrap_or_else(|| json!({}));
+        let provenance = Provenance {
+            sha: text(&plan["sha"]),
+            workflow: text(&plan["settings"]["workflow"]),
+            ci: &ci,
+            repository_id: &plan["repository_id"],
+        };
+        runner.stage("signatures", || {
+            github.signatures(
+                text(&plan["tag"]),
+                &paths,
+                required_provenance(plan).then_some(&provenance),
+            )
+        })?;
+    }
+    Ok(Compared {
+        identity,
+        directory,
+        notes,
+    })
+}
+
 /// Verify the publication `release` of the run `state` records: its identity, its
 /// files downloaded and checked against the candidate, the smoke from the pinned source,
 /// and the publication read again afterwards.
@@ -1534,75 +1628,23 @@ fn verify_publication(
     state["verification"] = "running".into();
     stage(runner, path, state, "publication-verification", "running")?;
     let tag_oid = text(&state["tag_oid"]).to_owned();
-    let (identity, directory, notes) = runner.stage("publication-verification", || {
-        let notes = republish::expected_notes(runner.repo, state)?;
-        let identity = published_identity(store, &plan, release, &tag_oid, &notes)?;
-        if let Some(recorded) = state
-            .get("artifacts")
-            .filter(|recorded| versions::truthy(recorded))
-            && !same_artifacts(state, recorded, &identity)
-        {
-            return Err(refused("published artifact identity changed across resume"));
-        }
-        state["artifacts"] = identity.clone();
-        save(path, state)?;
-        let directory = workspace.path().join("assets");
-        std::fs::create_dir(&directory)
-            .map_err(|error| refused(format!("{}: {error}", directory.display())))?;
-        // Recorded now: with no files to download nothing below would record it.
-        workspace.remember(&directory)?;
-        let assets = identity["assets"].as_array().cloned().unwrap_or_default();
-        runner.stage("asset-download", || {
-            for asset in &assets {
-                let name = text(&asset["name"]);
-                let destination = directory.join(name);
-                if !from_candidate(candidate_assets, &destination, asset) {
-                    store.download(text(&plan["tag"]), asset, &destination)?;
-                }
-                workspace.remember(&destination)?;
-                check_download(&destination, asset)?;
-            }
-            Ok(())
-        })?;
-        checksums(&plan, &directory, &assets)?;
-        if let Some(proof) = plan
-            .get("candidate")
-            .filter(|proof| versions::truthy(proof))
-        {
-            let mut files: Vec<Value> = assets
-                .iter()
-                .map(|asset| {
-                    json!({"name": asset["name"], "size": asset["size"], "digest": asset["digest"]})
-                })
-                .collect();
-            files.sort_by(|first, second| text(&first["name"]).cmp(text(&second["name"])));
-            if Some(&Value::from(files)) != proof.get("files") {
-                return Err(refused(
-                    "published files differ from the prepared candidate",
-                ));
-            }
-        }
-        if let Publisher::GitHub(github) = store {
-            let paths: Vec<PathBuf> = assets
-                .iter()
-                .map(|asset| directory.join(text(&asset["name"])))
-                .collect();
-            let ci = state.get("ci").cloned().unwrap_or_else(|| json!({}));
-            let provenance = Provenance {
-                sha: text(&plan["sha"]),
-                workflow: text(&plan["settings"]["workflow"]),
-                ci: &ci,
-                repository_id: &plan["repository_id"],
-            };
-            runner.stage("signatures", || {
-                github.signatures(
-                    text(&plan["tag"]),
-                    &paths,
-                    required_provenance(&plan).then_some(&provenance),
-                )
-            })?;
-        }
-        Ok((identity, directory, notes))
+    let Compared {
+        identity,
+        directory,
+        notes,
+    } = runner.stage("publication-verification", || {
+        published_files(
+            runner,
+            store,
+            &state.clone(),
+            release,
+            workspace,
+            candidate_assets,
+            &mut |identity| {
+                state["artifacts"] = identity.clone();
+                save(path, state)
+            },
+        )
     })?;
     stage(runner, path, state, "publication-verification", "passed")?;
     let snapshot = snapshot(runner, &plan, workspace)?;

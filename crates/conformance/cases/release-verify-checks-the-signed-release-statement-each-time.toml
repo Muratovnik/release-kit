@@ -1,7 +1,10 @@
 description = """
 release verify asks GitHub for the signed release statement on every run: while GitHub
 cannot give it, the release run and the verify after it fail, exit 1, with the release
-published and its verification failed; once it can, verify passes."""
+published and its verification failed; once it can, verify passes.
+
+release prune --remove compares a hosted publication the same way, without a write to
+GitHub, before it removes prepared files."""
 
 [fixture]
 remote = true
@@ -55,6 +58,7 @@ effect = "error"
 
 [[steps]]
 args = ["release", "prepare", "v1.0.0", "--json"]
+capture = { attempt = "/data/candidate/attempt" }
 [steps.env]
 RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
 STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
@@ -114,5 +118,22 @@ exit = 0
 json = """
 {"data": {"release": {"verification": "passed", "acceptance": "accepted"}}}
 """
+[steps.expect.github]
+mutations = []
+
+[[steps]]
+program = "relkit-case-command"
+args = ["write", ".git/relkit/candidates/v1.0.0/${captured:attempt}/assets/app-1.0.0.txt", "application 1.0.0"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["release", "prune", "--remove", "--json"]
+[steps.expect]
+exit = 0
+json = """
+{"data": {"prune": {"removed_bytes": 17, "versions": [{"tag": "v1.0.0", "status": "removed"}]}}}
+"""
+files_absent = [".git/relkit/candidates/v1.0.0/${captured:attempt}"]
 [steps.expect.github]
 mutations = []

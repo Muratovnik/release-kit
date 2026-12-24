@@ -1,0 +1,206 @@
+description = """
+release prune shows what the prepared files of every version take and removes nothing.
+With --remove it compares each published and verified version with its publication again
+and only then removes its files; a version never released stays with the reason. A
+publication that no longer matches fails the command with exit 1 and keeps the files, and
+so does a receipt that cannot be read, without a failure: it is no published version."""
+
+[fixture]
+# The maintainer's identity, which the annotated tag is made with.
+config = [["user.name", "Example Maintainer"], ["user.email", "maintainer@example.invalid"]]
+
+[[fixture.commits]]
+message = "feat: prepare example release"
+push = false
+[fixture.commits.files]
+".gitignore" = ".cache/\n"
+"VERSION" = "1.0.0\n"
+"CHANGELOG.md" = """
+## [1.0.0] (2026-09-02)
+
+### Highlights
+
+- First useful release.
+"""
+"relkit.toml" = """
+[changelog]
+profile = "conventional-changelog"
+first_version = "1.0.0"
+
+[release]
+version_file = "VERSION"
+version_pattern = "^(.+)$"
+assets = ["application.bin", "SHA256SUMS"]
+checksum_file = "SHA256SUMS"
+build = [
+  ["relkit-case-command", "write", "{assets}/application.bin", "application"],
+  ["relkit-case-command", "write", "{assets}/SHA256SUMS", "1fe289205936c3fdb61158223892c7a8bee6ff4dfa085ea1c094ce0294e32114  application.bin\\n"],
+]
+checks = [["relkit-case-command", "expect-file", "VERSION", "1.0.0\\n"]]
+smoke = [["relkit-case-command", "expect-file", "{assets}/application.bin", "application"]]
+smoke_platforms = ["win32", "linux", "darwin"]
+"""
+
+[[steps]]
+args = ["release", "prune", "--json"]
+
+[steps.expect]
+exit = 0
+json = """{"data": {"prune": {"bytes": 0, "versions": []}}, "next_action": null}"""
+
+[[steps]]
+args = ["release", "prepare", "v1.0.0", "--json"]
+capture = { attempt = "/data/candidate/attempt" }
+
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["release", "prune", "--remove"]
+
+[steps.expect]
+exit = 0
+stdout = ["unpublished", "stays: no release run of it is recorded", "removed 0.0 MB"]
+[steps.expect.files]
+".git/relkit/candidates/v1.0.0/${captured:attempt}/assets/application.bin" = "application"
+
+[[steps]]
+args = ["release", "run", "v1.0.0", "--publish"]
+
+[steps.env]
+RELKIT_BETTERLEAKS = "${stand_in_betterleaks}"
+STAND_IN_BETTERLEAKS_VERSION = "1.8.1"
+RELKIT_LYCHEE = "${stand_in_lychee}"
+STAND_IN_LYCHEE_VERSION = "0.24.2"
+
+[steps.expect]
+exit = 0
+files_absent = [".git/relkit/candidates/v1.0.0/${captured:attempt}"]
+
+[[steps]]
+program = "relkit-case-command"
+args = ["write", ".git/relkit/candidates/v1.0.0/${captured:attempt}/assets/application.bin", "application"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "relkit-case-command"
+args = ["write", ".git/relkit/candidates/v0.9.0/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/assets/draft.bin", "draft"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["release", "prune", "--json"]
+
+[steps.expect]
+exit = 0
+json = """
+{
+  "command": ["release", "prune"],
+  "data": {"prune": {
+    "removes": false,
+    "bytes": 16,
+    "removable_bytes": 11,
+    "removed_bytes": 0,
+    "versions": [
+      {"tag": "v0.9.0", "attempts": 1, "bytes": 5, "removable_bytes": 0, "removed_bytes": 0,
+       "status": "unpublished", "reasons": ["no release run of it is recorded"]},
+      {"tag": "v1.0.0", "attempts": 1, "bytes": 11, "removable_bytes": 11, "removed_bytes": 0,
+       "status": "removable", "reasons": []}
+    ]
+  }},
+  "warnings": [],
+  "next_action": ["relkit", "release", "prune", "--remove", "--root", "${root}"]
+}
+"""
+[steps.expect.files]
+".git/relkit/candidates/v1.0.0/${captured:attempt}/assets/application.bin" = "application"
+".git/relkit/candidates/v0.9.0/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/assets/draft.bin" = "draft"
+
+[[steps]]
+args = ["release", "prune", "--remove", "--json"]
+
+[steps.expect]
+exit = 0
+json = """
+{
+  "data": {"prune": {
+    "removes": true,
+    "removable_bytes": 0,
+    "removed_bytes": 11,
+    "versions": [
+      {"tag": "v0.9.0", "status": "unpublished"},
+      {"tag": "v1.0.0", "status": "removed", "removed_bytes": 11}
+    ]
+  }},
+  "next_action": null
+}
+"""
+files_absent = [".git/relkit/candidates/v1.0.0/${captured:attempt}", ".git/relkit/release.lock"]
+[steps.expect.files]
+".git/relkit/candidates/v1.0.0/${captured:attempt}.json" = { json = """{"status": "passed"}""" }
+".git/relkit/releases/v1.0.0/state.json" = { json = """{"verification": "passed", "candidate_files": "removed"}""" }
+".git/relkit/candidates/v0.9.0/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/assets/draft.bin" = "draft"
+
+[[steps]]
+program = "relkit-case-command"
+args = ["write", ".git/relkit/candidates/v1.0.0/${captured:attempt}/assets/application.bin", "application"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+program = "relkit-case-command"
+args = ["write", ".cache/releases/v1.0.0/assets/application.bin", "replaced"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["release", "prune", "v1.0.0", "--remove", "--json"]
+
+[steps.expect]
+exit = 1
+json = """
+{
+  "data": {"prune": {"removed_bytes": 0, "versions": [{"tag": "v1.0.0", "status": "failed"}]}},
+  "errors": [{"code": "release_error"}]
+}
+"""
+files_absent = [".git/relkit/release.lock"]
+[steps.expect.files]
+".git/relkit/candidates/v1.0.0/${captured:attempt}/assets/application.bin" = "application"
+".git/relkit/releases/v1.0.0/state.json" = { json = """{"verification": "passed", "publication": "published"}""" }
+
+[[steps]]
+program = "relkit-case-command"
+args = ["write", ".git/relkit/releases/v1.0.0/state.json", "{}"]
+[steps.expect]
+exit = 0
+
+[[steps]]
+args = ["release", "prune", "v1.0.0", "--remove"]
+
+[steps.expect]
+exit = 0
+stdout = ["damaged", "stays: unsupported saved release state schema"]
+[steps.expect.files]
+".git/relkit/candidates/v1.0.0/${captured:attempt}/assets/application.bin" = "application"
+
+[[steps]]
+args = ["release", "prune", "--publish"]
+
+[steps.expect]
+exit = 2
+stderr = ["release prune accepts only an optional VERSION, --remove and --root"]
+
+[[steps]]
+args = ["release", "status", "v1.0.0", "--remove"]
+
+[steps.expect]
+exit = 2
+stderr = ["--remove is accepted only by release prune"]

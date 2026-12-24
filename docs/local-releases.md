@@ -183,11 +183,36 @@ publication that is not verified yet, or fails verification, keeps its files for
 - `status`, `verify` and `next` work without the files. `run` refuses such a version and
   `resume` only verifies its publication again; both say that the files were removed.
 - `release verify TAG` also removes the files that an earlier release-kit kept for a
-  version it published.
+  version it published. `release prune` does it for every version at once.
 - Files that release-kit cannot account for stay: an attempt without a readable receipt
   or whose preparation is not recorded as ended, a link, or a file beside the prepared
   ones. The output names them, the JSON report has the warning
   `candidate_files_retained`, and the release still passes.
+
+To see what the prepared files of all versions take, and which of them can go:
+
+```text
+relkit release prune
+```
+
+It lists each version with prepared files, their size and its status, contacts no host
+and removes nothing. Add `--remove` to remove the files of every `removable` version, or
+name one: `relkit release prune 1.0.0 --remove`. Before each removal it compares the
+publication again as `verify` does, with a new download of every published file, but does
+not run the smoke. The receipts and logs stay.
+
+| Status | Its files |
+|---|---|
+| `removable` | published and verified; `--remove` compares the publication and removes them |
+| `removed` | removed by this command |
+| `unpublished` | stay: no run of it is recorded, or the run did not finish or was abandoned |
+| `unverified` | stay: its publication was never found identical to files prepared here |
+| `damaged` | stay: its receipt cannot be read, or the folder is not one release-kit made |
+| `retained` | stay: release-kit cannot account for them, as above |
+| `failed` | stay: the publication could not be compared or differs; the exit code is `1` |
+
+One version's failure does not stop the others. Prepared files that stay for any other
+reason do not change the exit code `0`.
 
 Inspect a reported partial export stage before removing it; release-kit never overwrites
 unknown output to recover.

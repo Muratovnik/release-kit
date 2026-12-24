@@ -164,6 +164,45 @@ fn attempts(repo: &super::repo::Repo, tag: &str) -> Result<PathBuf> {
     Ok(ready.parent().map(Path::to_path_buf).unwrap_or(ready))
 }
 
+/// The folder every version's attempts are below.
+pub(super) fn candidates(repo: &super::repo::Repo) -> Result<PathBuf> {
+    let attempts = attempts(repo, "any")?;
+    Ok(attempts.parent().map(Path::to_path_buf).unwrap_or(attempts))
+}
+
+/// The folders of the attempts of `tag` that have one, refused when a folder above them
+/// is a link.
+pub(super) fn folders(repo: &super::repo::Repo, tag: &str) -> Result<Vec<PathBuf>> {
+    let parent = storage::inside(&repo.root, &attempts(repo, tag)?).map_err(Error::from)?;
+    // `inside` trusts a directory it has seen before, and the project's commands ran
+    // since: what is about to lose files is looked at again.
+    for directory in parent.ancestors().take_while(|path| *path != repo.root) {
+        let found = storage::entry(directory)
+            .map_err(|error| refused(format!("{}: {error}", directory.display())))?;
+        if found == storage::Entry::Missing {
+            return Ok(Vec::new());
+        }
+        if found != storage::Entry::Directory {
+            return Err(refused(format!(
+                "{}: {} is not a folder relkit made",
+                parent.display(),
+                directory.display()
+            )));
+        }
+    }
+    let unreadable = |error: std::io::Error| refused(format!("{}: {error}", parent.display()));
+    let mut folders = Vec::new();
+    for entry in std::fs::read_dir(&parent).map_err(unreadable)? {
+        let path = entry.map_err(unreadable)?.path();
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if is_attempt(&name) {
+            folders.push(path);
+        }
+    }
+    folders.sort();
+    Ok(folders)
+}
+
 /// What [`discard`] did with the prepared files of one version.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Discarded {
@@ -185,41 +224,7 @@ pub fn discard(repo: &super::repo::Repo, plan: &Value) -> Discarded {
     if plan["candidate"]["kind"] != "local" {
         return done;
     }
-    let listed = attempts(repo, text(&plan["tag"]))
-        .and_then(|parent| storage::inside(&repo.root, &parent).map_err(Error::from))
-        .and_then(|parent| {
-            // `inside` trusts a directory it has seen before, and the project's commands
-            // ran since: what is about to lose files is looked at again.
-            for directory in parent.ancestors().take_while(|path| *path != repo.root) {
-                let found = storage::entry(directory)
-                    .map_err(|error| refused(format!("{}: {error}", directory.display())))?;
-                if found == storage::Entry::Missing {
-                    return Ok(Vec::new());
-                }
-                if found != storage::Entry::Directory {
-                    return Err(refused(format!(
-                        "{}: {} is not a folder relkit made",
-                        parent.display(),
-                        directory.display()
-                    )));
-                }
-            }
-            let mut folders = Vec::new();
-            for entry in std::fs::read_dir(&parent)
-                .map_err(|error| refused(format!("{}: {error}", parent.display())))?
-            {
-                let path = entry
-                    .map_err(|error| refused(format!("{}: {error}", parent.display())))?
-                    .path();
-                let name = path.file_name().unwrap_or_default().to_string_lossy();
-                if is_attempt(&name) {
-                    folders.push(path);
-                }
-            }
-            folders.sort();
-            Ok(folders)
-        });
-    let folders = match listed {
+    let folders = match folders(repo, text(&plan["tag"])) {
         Ok(folders) => folders,
         Err(error) => {
             done.kept.push(error.to_string());
@@ -245,7 +250,7 @@ pub fn discard(repo: &super::repo::Repo, plan: &Value) -> Discarded {
 
 /// The size of what the attempt folder `folder` holds, when all of it is the prepared
 /// files its receipt beside it accounts for; otherwise why not.
-fn disposable(folder: &Path, plan: &Value) -> std::result::Result<u64, String> {
+pub(super) fn disposable(folder: &Path, plan: &Value) -> std::result::Result<u64, String> {
     let kind = |path: &Path| storage::entry(path).map_err(|error| error.to_string());
     if kind(folder)? != storage::Entry::Directory {
         return Err("not a folder relkit made".into());
