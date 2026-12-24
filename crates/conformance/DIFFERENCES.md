@@ -967,7 +967,7 @@ fingerprint of a plan included. The cases named in the row of these settings in
 **Why.** GitHub rejects that push when the branch requires status checks, since the commit
 was on no remote branch before and so has none.
 
-Approved by the maintainer on 2026-12-24.
+Made on the maintainer's decision of 2026-12-24.
 
 ## <a id="dx-audit-4"></a>dx-audit-4. A push names the red runs of earlier pushes
 
