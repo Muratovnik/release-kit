@@ -136,8 +136,11 @@ checks and the bytes they checked. See the separate
 Manually dispatch the release workflow with the version to build and test the
 release set on every target's runner. A push of a `v*` tag drafts the release
 from that set. The maintainer's local `relkit release run` checks and publishes
-the draft. The separate check workflow runs only on a manual dispatch. Neither
-workflow runs on pushes of branches or on PRs, and neither publishes a release.
+the draft. In the separate check workflow, a push of a branch starts one job: it
+provisions and starts every pinned engine on the Ubuntu 22.04 images, the oldest glibc
+the Linux builds support, so a pin that needs a newer one fails there and not in the
+release run. Its complete matrix runs only on a manual dispatch. Neither workflow runs
+on PRs, and neither publishes a release.
 
 ### Publication audit
 

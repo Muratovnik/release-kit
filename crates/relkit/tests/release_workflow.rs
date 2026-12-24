@@ -162,6 +162,41 @@ fn every_dist_target_is_built_and_smoked_on_a_runner_of_its_own() {
     }
 }
 
+#[test]
+fn every_push_starts_the_engines_on_the_images_linux_is_built_on() {
+    // A pin that needs a newer glibc than relkit's Linux builds passes on every other
+    // machine; without this job the release run is the first to notice.
+    let linux = |labels: Vec<String>, job: &str| -> BTreeSet<String> {
+        let prefix = format!("{job} (ubuntu-");
+        labels
+            .iter()
+            .filter(|label| label.starts_with(&prefix))
+            .map(|label| {
+                let image = label.split(['(', ',', ')']).nth(1);
+                image.expect("an image").to_owned()
+            })
+            .collect()
+    };
+    let built = linux(labels(&read(&release().workflow)), "build");
+    assert!(!built.is_empty());
+    let text = read(".github/workflows/check.yml");
+    // The matrix of `check` is no `include` list, which is all `labels` reads.
+    let (floor, _) = text.split_once("\n  check:\n").expect("the check job");
+    assert_eq!(linux(labels(floor), "floor"), built);
+
+    let workflow = &YamlLoader::load_from_str(&text).expect("YAML")[0];
+    assert_eq!(workflow["on"]["push"]["branches"][0].as_str(), Some("**"));
+    let job = &workflow["jobs"]["floor"];
+    assert!(job["if"].is_badvalue(), "the job runs on every push");
+    let provisions = job["steps"]
+        .as_vec()
+        .expect("steps")
+        .iter()
+        .any(|step| step["uses"].as_str() == Some("./.github/actions/gates"));
+    assert!(provisions, "the job provisions the engines");
+    assert!(read(".github/actions/gates/action.yml").contains("run: cargo xtask engines"));
+}
+
 /// The workflow's lines that run something, without comments.
 fn commands(workflow: &str) -> Vec<&str> {
     workflow

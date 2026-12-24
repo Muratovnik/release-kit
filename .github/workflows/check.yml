@@ -1,13 +1,37 @@
 name: check
 
-# Optional hosted matrix. The same complete gate can run locally without Actions.
+# `floor` runs on every push of a branch, `check`, an optional hosted matrix, only by
+# hand: the same complete gate runs locally without Actions.
 on:
+  push:
+    branches: ["**"]
   workflow_dispatch:
 
 permissions: {}
 
 jobs:
+  # Every pinned engine starts on the oldest glibc the README promises, that of the
+  # images the release builds Linux on. No gate on Windows, macOS or a newer Linux
+  # notices a pin that needs a later one.
+  floor:
+    runs-on: ${{ matrix.image }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: ubuntu-22.04
+          - image: ubuntu-22.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Provisions each engine and refuses one that does not report its version.
+      - uses: ./.github/actions/gates
+
   check:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
