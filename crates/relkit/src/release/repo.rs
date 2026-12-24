@@ -316,7 +316,10 @@ impl<'a> Repo<'a> {
     /// Every tag and branch `remote` advertises, by ref name.
     pub fn remote_refs(&self, remote: &str) -> Result<BTreeMap<String, String>> {
         let mut refs = BTreeMap::new();
-        for line in pystr::splitlines(&self.git(&["ls-remote", "--tags", "--heads", remote])?) {
+        for line in self
+            .git(&["ls-remote", "--tags", "--heads", remote])?
+            .lines()
+        {
             let (oid, name) = line.split_once('\t').ok_or_else(invalid_remote_ref)?;
             if name.contains('\t') || !is_object_id(oid) || refs.contains_key(name) {
                 return Err(invalid_remote_ref());
@@ -333,8 +336,8 @@ impl<'a> Repo<'a> {
             "--format=%(refname)\t%(objectname)",
             "refs/tags",
         ])?;
-        Ok(pystr::splitlines(&listed)
-            .into_iter()
+        Ok(listed
+            .lines()
             .filter_map(|line| line.split_once('\t'))
             .map(|(name, oid)| (name.to_owned(), oid.to_owned()))
             .collect())
@@ -351,7 +354,7 @@ impl<'a> Repo<'a> {
             ],
         )?;
         let mut commits = BTreeMap::new();
-        for line in pystr::splitlines(&listed) {
+        for line in listed.lines() {
             let fields: Vec<&str> = line.split('\t').collect();
             let [name, object, peeled] = fields[..] else {
                 return Err(Error::Refused("unexpected git for-each-ref output".into()));
@@ -371,10 +374,7 @@ impl<'a> Repo<'a> {
             commit,
             "refs/tags",
         ])?;
-        Ok(pystr::splitlines(&listed)
-            .into_iter()
-            .map(str::to_owned)
-            .collect())
+        Ok(listed.lines().map(str::to_owned).collect())
     }
 
     /// The commits the object names `names`, full or abbreviated, stand for, looked up in
@@ -781,6 +781,44 @@ mod tests {
                 "git rev-parse exited 128; see the release log"
             );
         }
+    }
+
+    #[test]
+    fn a_tag_name_with_a_unicode_line_separator_is_one_tag() {
+        let directory = tempfile::tempdir().expect("scratch");
+        let root = dunce::canonicalize(directory.path()).expect("root");
+        let cancel = Cancel::new();
+        let repo = Repo::new(root, &cancel);
+        let person = [
+            "-c",
+            "user.name=Example",
+            "-c",
+            "user.email=dev@example.invalid",
+        ];
+        repo.git(&["init", "-q"]).expect("init");
+        let commit = [
+            &person[..],
+            &["commit", "-q", "--allow-empty", "-m", "first"],
+        ]
+        .concat();
+        repo.git(&commit).expect("commit");
+        let commit = repo.git(&["rev-parse", "HEAD"]).expect("commit");
+        let name = "nightly\u{2028}build";
+        repo.git(&["tag", name]).expect("tag");
+        let expected = BTreeMap::from([(format!("refs/tags/{name}"), commit.clone())]);
+        assert_eq!(repo.local_tags().expect("tags"), expected);
+        assert_eq!(repo.tag_commits().expect("tags"), expected);
+        assert_eq!(
+            repo.remote_refs(".")
+                .expect("refs")
+                .get(&format!("refs/tags/{name}")),
+            Some(&commit)
+        );
+        assert!(
+            repo.merged_tags(&commit)
+                .expect("tags")
+                .contains(&format!("refs/tags/{name}"))
+        );
     }
 
     #[test]

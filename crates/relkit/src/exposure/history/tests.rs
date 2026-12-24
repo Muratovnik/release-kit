@@ -511,3 +511,105 @@ fn a_history_git_cannot_walk_is_refused_in_gits_words() {
     assert_eq!(refused.len(), 1, "{refused:?}");
     assert!(refused[0].starts_with("fatal: "), "{refused:?}");
 }
+
+/// A commit of the empty tree with these raw fields, and a branch at it: Git's own
+/// commands would clean some of them.
+fn raw_commit(root: &Path, name: &str, author: &str, committer: &str, message: &[u8]) -> String {
+    let cancel = Cancel::new();
+    let written = |arguments: &[&str], content: Vec<u8>| {
+        let output = git::run(root, arguments, Some(content), &cancel).expect("git");
+        assert!(output.success(), "{}", output.message("git failed"));
+        strip(&text(&output.stdout)).to_owned()
+    };
+    let tree = written(&["hash-object", "-t", "tree", "-w", "--stdin"], Vec::new());
+    let mut content = format!(
+        "tree {tree}\nauthor {author} 1700000000 +0000\ncommitter {committer} 1700000000 +0000\n\n"
+    )
+    .into_bytes();
+    content.extend_from_slice(message);
+    let commit = written(
+        &[
+            "hash-object",
+            "-t",
+            "commit",
+            "-w",
+            "--stdin",
+            "--literally",
+        ],
+        content,
+    );
+    git_in(
+        root,
+        &["update-ref", &format!("refs/heads/{name}"), &commit],
+    );
+    commit
+}
+
+/// The sorted verdict of the whole history under `exposure` and one private value.
+fn verdict(root: &Path, exposure: &str) -> Vec<String> {
+    let policy = Policy {
+        config: crate::config::parse(root, exposure).expect("relkit.toml"),
+        owner: None,
+        rules: crate::owner::OwnerRules {
+            private_values: vec!["Someservice".into()],
+            ..crate::owner::OwnerRules::default()
+        },
+    };
+    let mut failures = History::new(&policy)
+        .failures(root, None, None, &Cancel::new())
+        .expect("a verdict");
+    failures.sort();
+    failures
+}
+
+/// A message may hold the control characters a listing could separate its records with,
+/// and even a NUL, where Git ends every message it prints. A ref name may hold U+2028,
+/// which ends a line for some readers.
+#[test]
+fn no_character_of_a_message_or_a_ref_name_hides_what_follows_it() {
+    let directory = tempfile::tempdir().expect("directory");
+    let root = dunce::canonicalize(directory.path()).expect("canonical");
+    git_in(&root, &["init", "-q", "-b", "main"]);
+    git_in(&root, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    let owner = "Example Maintainer <maintainer@example.invalid>";
+    let mut expected: Vec<String> = ["\u{1e}", "\u{1f}", "\u{1c}", "\u{c}", "\u{2028}", "\0"]
+        .iter()
+        .enumerate()
+        .map(|(index, separator)| {
+            let message = format!("docs: tidy{separator}describe Someservice\n");
+            let name = format!("b{index}");
+            let commit = raw_commit(&root, &name, owner, owner, message.as_bytes());
+            format!("history {}: commit-message: private-value", short(&commit))
+        })
+        .collect();
+    git_in(&root, &["branch", "tidy\u{2028}Someservice"]);
+    expected.push("history ref refs/heads/tidy\u{2028}Someservice: private-value".into());
+    expected.sort();
+    assert_eq!(verdict(&root, "[exposure]\n"), expected);
+}
+
+/// A name in an identity may hold the same control characters.
+#[test]
+fn no_character_of_an_identity_hides_the_agent_beside_it() {
+    let directory = tempfile::tempdir().expect("directory");
+    let root = dunce::canonicalize(directory.path()).expect("canonical");
+    git_in(&root, &["init", "-q", "-b", "main"]);
+    git_in(&root, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    let owner = "Example Maintainer <maintainer@example.invalid>";
+    let mut expected: Vec<String> = ["\u{1e}", "\u{1f}", "\u{2028}"]
+        .iter()
+        .enumerate()
+        .map(|(index, separator)| {
+            let agent = format!("Bot{separator}Clau\u{64}e <bot@example.invalid>");
+            let commit = raw_commit(&root, &format!("b{index}"), owner, &agent, b"docs: tidy\n");
+            format!(
+                "history {}: commit-identity: ai-attribution",
+                short(&commit)
+            )
+        })
+        .collect();
+    expected.sort();
+    let exposure =
+        format!("[exposure]\nforbid_ai_attribution = true\nowner_identities = [\"{owner}\"]\n");
+    assert_eq!(verdict(&root, &exposure), expected);
+}

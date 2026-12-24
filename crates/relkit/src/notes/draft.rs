@@ -679,14 +679,15 @@ impl History {
         .collect();
         let log = history_git(
             root,
-            &["log", "--no-color", "--format=%H%x1f%P%x1f%s", &revisions],
+            &["log", "-z", "--no-color", "--format=%H%n%P%n%s", &revisions],
             cancel,
         )?;
         let mut parents: HashMap<String, Vec<String>> = HashMap::new();
         let mut subjects = HashMap::new();
         let mut position = HashMap::new();
-        for record in pystr::splitlines(&log) {
-            let fields: Vec<&str> = record.split('\x1f').collect();
+        // No character of a subject ends its record: only a NUL does, or a line break.
+        for record in log.split('\0') {
+            let fields: Vec<&str> = record.split('\n').collect();
             let &[commit, parent_list, subject] = fields.as_slice() else {
                 continue;
             };

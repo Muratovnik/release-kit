@@ -109,6 +109,17 @@ fn short(object: &str) -> &str {
     object.get(..12).unwrap_or(object)
 }
 
+/// `git log` arguments that print the commits `revisions` select by `format`, each ended
+/// by a NUL: the one byte no text Git prints can hold, so neither a name nor a message
+/// ends its record. Separate the fields with `%n`, which only a message may hold. A
+/// configured signature check would print its own lines into the records.
+fn log_records<'a>(revisions: &'a [String], format: &'a str) -> Vec<&'a str> {
+    let mut arguments = vec!["log", "-z", "--no-show-signature", "--encoding=UTF-8"];
+    arguments.extend(revisions.iter().map(String::as_str));
+    arguments.push(format);
+    arguments
+}
+
 /// Run Git with text on standard input.
 fn git_with(
     root: &Path,
@@ -368,8 +379,9 @@ fn public_references(root: &Path, cancel: &Cancel) -> Result<Result<Vec<String>,
             output.message("Git reference metadata inventory failed")
         ));
     }
-    Ok(Ok(splitlines(&text(&output.stdout))
-        .into_iter()
+    // A ref name may hold U+2028, which ends a line for Python and not for Git.
+    Ok(Ok(String::from_utf8_lossy(&output.stdout)
+        .lines()
         .map(str::to_owned)
         .collect()))
 }
@@ -787,9 +799,7 @@ impl<'p> History<'p> {
         if owners.is_empty() {
             return Ok(HashSet::new());
         }
-        let mut arguments = vec!["log"];
-        arguments.extend(revisions.iter().map(String::as_str));
-        arguments.push("--format=%H%x1f%an <%ae>%x1f%cn <%ce>");
+        let arguments = log_records(revisions, "--format=%H%n%an <%ae>%n%cn <%ce>");
         let identities = git::run(root, &arguments, None, cancel)?;
         if !identities.success() {
             failures.push(identities.message("Git history identity inventory failed"));
@@ -797,12 +807,12 @@ impl<'p> History<'p> {
         }
         let mut exempt = HashSet::new();
         let mut owner_authored = false;
-        for record in splitlines(&text(&identities.stdout)) {
-            let Some((commit, people)) = record.split_once('\u{1f}') else {
+        for record in String::from_utf8_lossy(&identities.stdout).split('\0') {
+            let Some((commit, people)) = record.split_once('\n') else {
                 continue;
             };
             // A record that does not parse stays judged: exempting it would fail open.
-            let Some((author, committer)) = people.split_once('\u{1f}') else {
+            let Some((author, committer)) = people.split_once('\n') else {
                 continue;
             };
             if owners.contains(author) {
@@ -826,10 +836,16 @@ impl<'p> History<'p> {
         if scope.is_some() && !owner_authored {
             // A push of other people's commits holds no owner commit by design; the
             // misspelling this guards against shows in the history the owner is on.
-            let people = git::run(root, &["log", "HEAD", "--format=%an <%ae>"], None, cancel)?;
+            let head = ["HEAD".to_owned()];
+            let people = git::run(
+                root,
+                &log_records(&head, "--format=%an <%ae>"),
+                None,
+                cancel,
+            )?;
             owner_authored = people.success()
-                && splitlines(&text(&people.stdout))
-                    .into_iter()
+                && String::from_utf8_lossy(&people.stdout)
+                    .split('\0')
                     .any(|person| owners.contains(person));
         }
         if !owner_authored {
@@ -852,10 +868,12 @@ impl<'p> History<'p> {
         listed: Option<&PublishedFindings>,
         cancel: &Cancel,
     ) -> Result<Vec<String>, Fault> {
-        let mut arguments = vec!["log", "--encoding=UTF-8"];
-        arguments.extend(revisions.iter().map(String::as_str));
-        arguments.push("--format=%H%x1f%B%x1e");
-        let messages = git::run(root, &arguments, None, cancel)?;
+        let messages = git::run(
+            root,
+            &log_records(revisions, "--format=%H%n%B"),
+            None,
+            cancel,
+        )?;
         if std::str::from_utf8(&messages.stdout).is_err()
             || std::str::from_utf8(&messages.stderr).is_err()
         {
@@ -871,8 +889,8 @@ impl<'p> History<'p> {
         let stdout = text(&messages.stdout);
         let forbid_ai = self.policy.config.exposure.forbid_ai_attribution;
         let mut failures = Vec::new();
-        for record in stdout.split('\u{1e}') {
-            let Some((commit, message)) = strip(record).split_once('\u{1f}') else {
+        for record in stdout.split('\0') {
+            let Some((commit, message)) = record.split_once('\n') else {
                 continue;
             };
             let options = self.message_options(forbid_ai && !exempt.contains(commit));
@@ -888,7 +906,7 @@ impl<'p> History<'p> {
     }
 
     /// `audit._commit_metadata_failures`: each raw commit header, merge-tag metadata
-    /// included.
+    /// included, and what a message holds after a NUL, where Git stops printing it.
     fn header_failures(
         &self,
         root: &Path,
@@ -911,17 +929,22 @@ impl<'p> History<'p> {
                     .windows(2)
                     .position(|pair| pair == b"\n\n")
                     .unwrap_or(payload.len());
-                let headers = String::from_utf8_lossy(&payload[..end]);
+                let (headers, message) = payload.split_at(end);
+                let unprinted = message
+                    .iter()
+                    .position(|byte| *byte == 0)
+                    .map_or(&[][..], |nul| &message[nul..]);
                 let options = self.message_options(forbid_ai && !exempt.contains(&object));
-                for kind in rules::kinds_in_text(&headers, &options) {
-                    if MESSAGE_KINDS.contains(&kind.as_str())
-                        && listed
-                            .is_none_or(|listed| !listed.commit(&kind, &object, "commit header"))
-                    {
-                        failures.push(format!(
-                            "history {}: commit-metadata: {kind}",
-                            short(&object)
-                        ));
+                for (part, finding, place) in [
+                    (headers, "commit-metadata", "commit header"),
+                    (unprinted, "commit-message", "commit message"),
+                ] {
+                    for kind in rules::kinds_in_text(&String::from_utf8_lossy(part), &options) {
+                        if MESSAGE_KINDS.contains(&kind.as_str())
+                            && listed.is_none_or(|listed| !listed.commit(&kind, &object, place))
+                        {
+                            failures.push(format!("history {}: {finding}: {kind}", short(&object)));
+                        }
                     }
                 }
             }

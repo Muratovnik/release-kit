@@ -1,7 +1,8 @@
 description = """
 Commits are judged beyond their files: a message naming a private value is a
 commit-message finding, and an author identity naming it is a commit-metadata finding
-of the commit's raw header. Both refuse audit --history with exit 1."""
+of the commit's raw header. Both refuse audit --history with exit 1. A control
+character in a message hides nothing that follows it."""
 
 [fixture.private]
 ".publication-private-values" = "Someservice\n"
@@ -26,6 +27,11 @@ author = "Someservice Bot <bot@example.invalid>"
 [fixture.commits.files]
 "docs/more.md" = "Nothing private either.\n"
 
+[[fixture.commits]]
+message = "docs: tidy the notes\u001edescribe Someservice"
+[fixture.commits.files]
+"docs/more.md" = "Still nothing private.\n"
+
 [run]
 args = ["audit", "--history", "--no-download", "--json"]
 
@@ -43,8 +49,9 @@ json = """
   "data": {"scope": "history"},
   "errors": [
     "<any order>",
-    {"code": "check_failed", "message": "history ${short:HEAD~1}: commit-message: private-value"},
-    {"code": "check_failed", "message": "history ${short:HEAD}: commit-metadata: private-value"}
+    {"code": "check_failed", "message": "history ${short:HEAD~2}: commit-message: private-value"},
+    {"code": "check_failed", "message": "history ${short:HEAD}: commit-message: private-value"},
+    {"code": "check_failed", "message": "history ${short:HEAD~1}: commit-metadata: private-value"}
   ]
 }
 """

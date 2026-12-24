@@ -243,3 +243,36 @@ fn a_run_that_did_not_finish_is_no_draft_and_names_a_process_that_may_be_left() 
         Fault::CleanupUnconfirmed("a process is left".into())
     );
 }
+
+/// A subject may hold any control character but a line break, and none of them drops its
+/// commit from the draft or cuts its subject.
+#[test]
+fn a_control_character_in_a_subject_keeps_its_commit() {
+    let directory = tempfile::tempdir().expect("scratch");
+    let root = dunce::canonicalize(directory.path()).expect("canonical");
+    let git = |arguments: &[&str]| {
+        let mut all = vec![
+            "-c",
+            "user.name=Example",
+            "-c",
+            "user.email=dev@example.invalid",
+        ];
+        all.extend(arguments);
+        let output = crate::git::run(&root, &all, None, &Cancel::new()).expect("git");
+        assert!(output.success(), "{}", output.message("git failed"));
+        String::from_utf8(output.stdout)
+            .expect("UTF-8")
+            .trim()
+            .to_owned()
+    };
+    git(&["init", "-q", "-b", "main"]);
+    for subject in ["feat: one\u{1f}two", "fix: three\u{c}four"] {
+        git(&["commit", "-q", "--allow-empty", "-m", subject]);
+        let commit = git(&["rev-parse", "HEAD"]);
+        let history = History::read(&root, "", &Cancel::new()).expect("history");
+        assert_eq!(
+            history.subjects.get(&commit).map(String::as_str),
+            Some(subject)
+        );
+    }
+}
