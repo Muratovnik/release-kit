@@ -182,6 +182,22 @@ in `[release] candidate_jobs`:
 
 The workflow keeps its artifacts for 14 days, so prepare and publish within that time.
 
+When a job of this run failed for a reason outside the commit (GitHub found no runner
+for it, or a download failed), rerun the failed jobs instead of starting another run.
+Wait until the whole run has finished, then:
+
+```sh
+gh run rerun RUN_ID --failed
+```
+
+This repeats the failed and cancelled jobs and the jobs that need them, `candidate`
+always among them, on the same commit. GitHub carries the results of the passed jobs
+into the new attempt, and `candidate` records that attempt, so `release prepare
+--ci-run` takes the same `RUN_ID`. Rerun as often as needed before `prepare`; an attempt
+started after it invalidates the prepared candidate. A failure the commit caused needs a
+new commit and a new run. The rerun is for the tagless run only: `release run` and
+`resume` refuse a tag run whose attempt changed after they had observed it.
+
 ### The local path
 
 Release coordination runs from the main checkout; it refuses a linked worktree. Use one

@@ -8,7 +8,10 @@ and pushing nothing; release plan then carries the candidate's fingerprint. Once
 annotated tag names that candidate and is pushed, release promote in the tag's run
 downloads the artifact again, checks it against the tag annotation, writes
 promoted.json and drops the manifest from the assets, and release draft checks the
-draft the workflow created against those exact files and the committed notes."""
+draft the workflow created against those exact files and the committed notes.
+
+The candidate comes from the run's second attempt, as after a rerun of its failed jobs:
+every step names that attempt."""
 
 [fixture]
 remote = true
@@ -69,6 +72,7 @@ path = ".github/workflows/release.yml"
 id = 35
 head_sha = "${rev:HEAD}"
 path = ".github/workflows/release.yml"
+run_attempt = 2
 jobs = [{ name = "publish" }]
 artifacts = [{ name = "release-candidate", directory = "${root}/.cache/bundle" }]
 
@@ -100,7 +104,7 @@ GITHUB_EVENT_NAME = "workflow_dispatch"
 GITHUB_SHA = "${rev:HEAD}"
 GITHUB_REPOSITORY = "example/project"
 GITHUB_RUN_ID = "35"
-GITHUB_RUN_ATTEMPT = "1"
+GITHUB_RUN_ATTEMPT = "2"
 [steps.expect]
 exit = 0
 json = """
@@ -115,7 +119,7 @@ json = """
       "workflow": ".github/workflows/release.yml",
       "assets": ["app-1.0.0.txt", "SHA256SUMS"],
       "checksum_file": "SHA256SUMS",
-      "ci": {"id": 35, "attempt": 1},
+      "ci": {"id": 35, "attempt": 2},
       "files": [
         {"name": "SHA256SUMS", "size": 80, "digest": "sha256:dbbe1b9240a70b7ff1cbeb916b78a2db29460936759ea5c6d6aa94192e5dad7c"},
         {"name": "app-1.0.0.txt", "size": 17, "digest": "sha256:806efab2581c77120846a2df047dd51ffa536149785f7cf9ee2cd40050e8640f"}
@@ -126,7 +130,7 @@ json = """
 """
 [steps.expect.files]
 ".cache/bundle/relkit-candidate.json" = { json = """
-{"sha": "${rev:HEAD}", "version": "1.0.0", "ci": {"id": 35, "attempt": 1}}
+{"sha": "${rev:HEAD}", "version": "1.0.0", "ci": {"id": 35, "attempt": 2}}
 """ }
 [steps.expect.github]
 mutations = []
@@ -148,14 +152,14 @@ json = """
       "status": "passed",
       "ci_run": 35,
       "plan": {"tag": "v1.0.0", "sha": "${rev:HEAD}"},
-      "candidate": {"sha": "${rev:HEAD}", "ci": {"id": 35, "attempt": 1}}
+      "candidate": {"sha": "${rev:HEAD}", "ci": {"id": 35, "attempt": 2}}
     }
   }
 }
 """
 [steps.expect.files]
 ".git/relkit/candidates/v1.0.0/ready.json" = { json = """
-{"schema": 1, "status": "passed", "ci_run": 35, "candidate": {"ci": {"id": 35, "attempt": 1}}}
+{"schema": 1, "status": "passed", "ci_run": 35, "candidate": {"ci": {"id": 35, "attempt": 2}}}
 """ }
 [steps.expect.github]
 mutations = []
@@ -173,7 +177,7 @@ json = """
       "tag": "v1.0.0",
       "sha": "${rev:HEAD}",
       "workflow_id": 77,
-      "candidate": {"ci": {"id": 35, "attempt": 1}, "sha256": "${captured:digest}"}
+      "candidate": {"ci": {"id": 35, "attempt": 2}, "sha256": "${captured:digest}"}
     }
   }
 }
@@ -184,7 +188,7 @@ mutations = []
 # The tag release run would make, naming the prepared candidate, and its push.
 [[steps]]
 program = "git"
-args = ["tag", "--annotate", "v1.0.0", "--message", "Release 1.0.0\n\nRelease candidate: 35/1 ${captured:digest}"]
+args = ["tag", "--annotate", "v1.0.0", "--message", "Release 1.0.0\n\nRelease candidate: 35/2 ${captured:digest}"]
 [steps.expect]
 exit = 0
 
@@ -201,12 +205,12 @@ args = ["release", "promote", "v1.0.0", "--assets", ".cache/promoted", "--json"]
 [steps.expect]
 exit = 0
 json = """
-{"data": {"promote": {"sha": "${rev:HEAD}", "ci": {"id": 35, "attempt": 1}}}}
+{"data": {"promote": {"sha": "${rev:HEAD}", "ci": {"id": 35, "attempt": 2}}}}
 """
 files_absent = [".cache/promoted/relkit-candidate.json"]
 [steps.expect.files]
 ".git/relkit/candidates/v1.0.0/promoted.json" = { json = """
-{"sha": "${rev:HEAD}", "tag": "v1.0.0", "ci": {"id": 35, "attempt": 1}}
+{"sha": "${rev:HEAD}", "tag": "v1.0.0", "ci": {"id": 35, "attempt": 2}}
 """ }
 ".cache/promoted/app-1.0.0.txt" = "application 1.0.0"
 [steps.expect.github]
