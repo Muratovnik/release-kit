@@ -2,6 +2,45 @@
 
 ## [Unreleased]
 
+## [1.2.0](https://github.com/Muratovnik/release-kit/compare/v1.1.2...v1.2.0) (2026-12-25)
+
+### Features
+
+- **audit:** name the line and column of a home-directory finding ([e182068](https://github.com/Muratovnik/release-kit/commit/e18206854adf0534c65fb05880f90df8f650ea9f))
+- **audit:** name the temporary directories earlier runs left ([c03fcd9](https://github.com/Muratovnik/release-kit/commit/c03fcd93ff883c2e7017725f6bde25b4416b955f))
+- **audit:** name a ref that will fail the history audit before the history is read ([a360fbf](https://github.com/Muratovnik/release-kit/commit/a360fbf6c61adc27529f84dc439a15a568f0bb5b))
+- **release:** accept the receipts of a project whose folder was renamed or moved ([642441f](https://github.com/Muratovnik/release-kit/commit/642441f5241325fb7cc4a6cc76d894231a480db2))
+- **audit:** stop reading the history once an engine could not finish ([4960d43](https://github.com/Muratovnik/release-kit/commit/4960d4337501aa6f2a05ad94e6b5cdcbccc59b42))
+- **release:** remove a version's prepared files once its publication is verified ([b44506e](https://github.com/Muratovnik/release-kit/commit/b44506e6074967584b056c48bba2a678fd85531d))
+- **release:** show the prepared files of every version and remove the published ones ([4e133e3](https://github.com/Muratovnik/release-kit/commit/4e133e3ee997952c7b235f5f2be201098e542ce1))
+- **wrappers:** download no pinned relkit with --no-download and take it from another cache ([991e3bf](https://github.com/Muratovnik/release-kit/commit/991e3bf4d374a330b2d73a9c12a83bf7a12ad275))
+- **release:** count a gate stage that passed on the same inputs instead of running it again ([c180ff0](https://github.com/Muratovnik/release-kit/commit/c180ff0d35f76fe8a7c6c49b01862721a084b182))
+- **release:** refuse a candidate whose built files carry a secret or a personal trace ([f46ff43](https://github.com/Muratovnik/release-kit/commit/f46ff43a040ea16d9cd40c2a7a33f3985c06b589))
+- **audit:** name at a push the GitHub Actions runs earlier pushes left red ([19bbd38](https://github.com/Muratovnik/release-kit/commit/19bbd387b20a836bf4ed1f8e8e4a6605697a2ac7))
+- **release:** pass the checks of a protected branch before the tag ([2a12917](https://github.com/Muratovnik/release-kit/commit/2a12917e8fb36e49eecef10c33c474f2170db3dc))
+
+### Bug Fixes
+
+- **audit:** accept a directory rule for a required path that does not exist yet ([8496a74](https://github.com/Muratovnik/release-kit/commit/8496a74bbf3ae83333d61f4f2dd9d4a7de9ea0cc))
+- **release:** read a receipt whose saved notes a later markup rule rejects ([9177f1e](https://github.com/Muratovnik/release-kit/commit/9177f1e3ce5d682b53f0b89fa8550a9344c22385))
+- **release:** name the receipt and both checkouts when a recorded root differs ([14cf844](https://github.com/Muratovnik/release-kit/commit/14cf844eef73fac82362f6c80fc3b90be4d8fd43))
+- **wrapper:** print relkit's diagnostics in PowerShell as plain lines ([c534c51](https://github.com/Muratovnik/release-kit/commit/c534c51cadc0ad45a64d29baa56f9b47915c6f28))
+- **xtask:** run the gates beside a shared engine cache nobody approved for writing ([10b410d](https://github.com/Muratovnik/release-kit/commit/10b410d2b0fbd9dca0c8280a4593b000869a5d37))
+- **release:** remove what project commands left in the source copy after a success ([813b01e](https://github.com/Muratovnik/release-kit/commit/813b01e4a14e1091411e8f92ce985cd369dbe26c))
+- **audit:** remove the snapshot of an audit that failed or was interrupted while writing it ([30fd99f](https://github.com/Muratovnik/release-kit/commit/30fd99ff1ab7ac9178f8cbe45fff9b77ee2e8534))
+- **audit:** refuse a directory in which Git lists nothing to publish ([091daea](https://github.com/Muratovnik/release-kit/commit/091daea64022c59c04077f298b10abba8f8afae9))
+- **audit:** run Betterleaks where the user's cache refuses writes ([70fb9d7](https://github.com/Muratovnik/release-kit/commit/70fb9d7853e874b9578bc2d67ee66e577810b44b))
+- **audit:** judge a commit message and identity past any control character ([bfa0eee](https://github.com/Muratovnik/release-kit/commit/bfa0eee7f1fcc3b247ec77c1cdcde86800b5aacf))
+- **engines:** keep Betterleaks' compiled engine in a cache each run publishes whole ([f434edb](https://github.com/Muratovnik/release-kit/commit/f434edb5f89848f3756119dc8141a1c950e045a7))
+- **audit:** refuse a link to a heading its Markdown file does not have ([dca23ba](https://github.com/Muratovnik/release-kit/commit/dca23bacaf1f260f135fdc08a88b44e2822f9d13))
+
+### Performance Improvements
+
+- **release:** look up the commits an entry links in one process ([5b1c311](https://github.com/Muratovnik/release-kit/commit/5b1c311a981e59e36ca3cc76a96e298d5ad0d5d5))
+- let child processes share the console on Windows ([bb776b5](https://github.com/Muratovnik/release-kit/commit/bb776b5ad70993506af2bd171f1e4a363618067b))
+- **audit:** judge a push with fewer git processes and only its own files ([969e0ce](https://github.com/Muratovnik/release-kit/commit/969e0cee043e8d40a75a21c1fcf4d3b2f6351510))
+- **audit:** read each blob once to find what a history search can refuse ([2522900](https://github.com/Muratovnik/release-kit/commit/2522900d0273e2abf985d3145f182ddc0379acc5))
+
 ## [1.1.2](https://github.com/Muratovnik/release-kit/compare/v1.1.1...v1.1.2) (2026-12-23)
 
 ### Bug Fixes

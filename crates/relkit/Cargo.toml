@@ -4,7 +4,7 @@ description = "The relkit publication gate"
 # The version relkit reports and a release publishes: `[release] version_file` in
 # relkit.toml reads it here, and its `version_pattern` matches only X.Y.Z, so a release
 # cannot be planned from a pre-release version.
-version = "1.1.2"
+version = "1.2.0"
 authors = ["Nikolai Muratov <el.muratovnik@gmail.com>"]
 edition.workspace = true
 rust-version.workspace = true
